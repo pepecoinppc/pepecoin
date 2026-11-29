@@ -148,3 +148,9 @@ db4/
 osx_volname
 dist/
 *.background.tiff
+src/pepecoind
+src/pepecoin-cli
+src/pepecoin-tx
+src/pepecoin-wallet
+src/qt/pepecoin-qt
+*~
