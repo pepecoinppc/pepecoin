@@ -3,7 +3,7 @@ BOOST_AUTO_TEST_CASE(pepelab_auxpow_differential)
 {
     REVIEW3_SETUP
     const char* directory=std::getenv("PEPELAB_AUXPOW_INPUTS");
-    BOOST_REQUIRE_MESSAGE(directory,"PEPELAB_AUXPOW_INPUTS required");
+    if (!directory) directory="test/data/pepelab_auxpow"; // run from src/
     std::ifstream cases(std::string(directory)+"/cases.tsv"); BOOST_REQUIRE(cases.good());
     std::ofstream results(std::string(directory)+"/"+REVIEW3_LABEL+"-results.tsv");
     std::string name; int expected; unsigned count=0;

@@ -2104,7 +2104,7 @@ BOOST_AUTO_TEST_CASE(message_sign)
 {
     const std::array<unsigned char, 32> privkey_bytes = {
         // just some random data
-        // derived address from this private key: D9LXVWacjEAqsWLXrsmrUFoWc8MdPuYuMP
+        // derived address from this private key: Pc8D6LL7BvDd8mxnVnS95WsxyF49tct89d
         0xD9, 0x7F, 0x51, 0x08, 0xF1, 0x1C, 0xDA, 0x6E,
         0xEE, 0xBA, 0xAA, 0x42, 0x0F, 0xEF, 0x07, 0x26,
         0xB1, 0xF8, 0x98, 0x06, 0x0B, 0x98, 0x48, 0x9F,
@@ -2114,7 +2114,7 @@ BOOST_AUTO_TEST_CASE(message_sign)
     const std::string message = "Trust no one";
 
     const std::string expected_signature =
-        "IPojfrX2dfPnH26UegfbGQQLrdK844DlHq5157/P6h57WyuS/Qsl+h/WSVGDF4MUi4rWSswW38oimDYfNNUBUOk=";
+        "IAq2g5TtBTE/d8GHJxepL4SUSMxskRwzHOEOrZr+yePELAv0g2oENALumt5k3FnuDUOVGDNlDOIhkMywxUPmc4I=";
 
     CKey privkey;
     std::string generated_signature;
@@ -2154,36 +2154,36 @@ BOOST_AUTO_TEST_CASE(message_verify)
 
     BOOST_CHECK_EQUAL(
         MessageVerify(
-            "DPygj5HcNf4iJTZoo5ZLkyz9ctDE7BFjZB",
+            "PucNbZ9U86DsqGGhEGB7Bpnuq4yBVFm3NJ",
             "invalid signature, not in base64 encoding",
             "message should be irrelevant"),
         MessageVerificationResult::ERR_MALFORMED_SIGNATURE);
 
     BOOST_CHECK_EQUAL(
         MessageVerify(
-            "DPygj5HcNf4iJTZoo5ZLkyz9ctDE7BFjZB",
+            "PucNbZ9U86DsqGGhEGB7Bpnuq4yBVFm3NJ",
             "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
             "message should be irrelevant"),
         MessageVerificationResult::ERR_PUBKEY_NOT_RECOVERED);
 
     BOOST_CHECK_EQUAL(
         MessageVerify(
-            "D9LXVWacjEAqsWLXrsmrUFoWc8MdPuYuMP",
-            "IPojfrX2dfPnH26UegfbGQQLrdK844DlHq5157/P6h57WyuS/Qsl+h/WSVGDF4MUi4rWSswW38oimDYfNNUBUOk=",
+            "PbXEhEtQNfTizFEATdA9euHf1k2A2axZsc",
+            "IBFvDcPtis0j/RwtQmqmGh4vP+9/mrAm5yGTl26hgGrNQrltQHupW9CnerXcoXuiR74+LFOwQGvQttROQWjRthM=",
             "I never signed this"),
         MessageVerificationResult::ERR_NOT_SIGNED);
 
     BOOST_CHECK_EQUAL(
         MessageVerify(
-            "D9LXVWacjEAqsWLXrsmrUFoWc8MdPuYuMP",
-            "IPojfrX2dfPnH26UegfbGQQLrdK844DlHq5157/P6h57WyuS/Qsl+h/WSVGDF4MUi4rWSswW38oimDYfNNUBUOk=",
+            "PbXEhEtQNfTizFEATdA9euHf1k2A2axZsc",
+            "IBFvDcPtis0j/RwtQmqmGh4vP+9/mrAm5yGTl26hgGrNQrltQHupW9CnerXcoXuiR74+LFOwQGvQttROQWjRthM=",
             "Trust no one"),
         MessageVerificationResult::OK);
 
     BOOST_CHECK_EQUAL(
         MessageVerify(
-            "D59i83rM7ZRJuooXwR7Wvca9LuCyx9nAHB",
-            "IIcaIENoYW5jZWxsb3Igb24gYnJpbmsgb2Ygc2Vjb25kIGJhaWxvdXQgZm9yIGJhbmtzIAaHRtbCeDZINyavx14=",
+            "PbXEhEtQNfTizFEATdA9euHf1k2A2axZsc",
+            "IFLI/ePmI3eXpbG7KGFyAgk1JadUOkotebjD3wjiz+UwMF54EZ9uWYupviQ2gQUisQ1PzBRwdLk8kwHho3XdoD8=",
             "Trust me"),
         MessageVerificationResult::OK);
 }

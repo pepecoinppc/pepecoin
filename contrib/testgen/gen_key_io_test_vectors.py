@@ -18,15 +18,15 @@ import random
 from segwit_addr import bech32_encode, decode_segwit_address, convertbits, CHARSET, Encoding
 
 # key types
-PUBKEY_ADDRESS = 30
+PUBKEY_ADDRESS = 56
 SCRIPT_ADDRESS = 22
 PUBKEY_ADDRESS_TEST = 113
 SCRIPT_ADDRESS_TEST = 196
-PUBKEY_ADDRESS_REGTEST = 113
+PUBKEY_ADDRESS_REGTEST = 111
 SCRIPT_ADDRESS_REGTEST = 196
 PRIVKEY = 158
 PRIVKEY_TEST = 241
-PRIVKEY_REGTEST = 241
+PRIVKEY_REGTEST = 239
 
 # script
 OP_0 = 0x00
@@ -72,42 +72,42 @@ templates = [
 # templates for valid bech32 sequences
 bech32_templates = [
   # hrp, version, witprog_size, metadata, encoding, output_prefix
-  ('doge',    0, 20, (False, 'main',    None, True), Encoding.BECH32,  p2wpkh_prefix),
-  ('doge',    0, 32, (False, 'main',    None, True), Encoding.BECH32,  p2wsh_prefix),
-  ('doge',    1, 32, (False, 'main',    None, True), Encoding.BECH32M, p2tr_prefix),
-  ('doge',    2,  2, (False, 'main',    None, True), Encoding.BECH32M, (OP_2, 2)),
-  ('tdge',    0, 20, (False, 'test',    None, True), Encoding.BECH32,  p2wpkh_prefix),
-  ('tdge',    0, 32, (False, 'test',    None, True), Encoding.BECH32,  p2wsh_prefix),
-  ('tdge',    1, 32, (False, 'test',    None, True), Encoding.BECH32M, p2tr_prefix),
-  ('tdge',    3, 16, (False, 'test',    None, True), Encoding.BECH32M, (OP_3, 16)),
+  ('pep',    0, 20, (False, 'main',    None, True), Encoding.BECH32,  p2wpkh_prefix),
+  ('pep',    0, 32, (False, 'main',    None, True), Encoding.BECH32,  p2wsh_prefix),
+  ('pep',    1, 32, (False, 'main',    None, True), Encoding.BECH32M, p2tr_prefix),
+  ('pep',    2,  2, (False, 'main',    None, True), Encoding.BECH32M, (OP_2, 2)),
+  ('tpep',    0, 20, (False, 'test',    None, True), Encoding.BECH32,  p2wpkh_prefix),
+  ('tpep',    0, 32, (False, 'test',    None, True), Encoding.BECH32,  p2wsh_prefix),
+  ('tpep',    1, 32, (False, 'test',    None, True), Encoding.BECH32M, p2tr_prefix),
+  ('tpep',    3, 16, (False, 'test',    None, True), Encoding.BECH32M, (OP_3, 16)),
   ('tdge',    0, 20, (False, 'signet',  None, True), Encoding.BECH32,  p2wpkh_prefix),
   ('tdge',    0, 32, (False, 'signet',  None, True), Encoding.BECH32,  p2wsh_prefix),
   ('tdge',    1, 32, (False, 'signet',  None, True), Encoding.BECH32M, p2tr_prefix),
   ('tdge',    3, 32, (False, 'signet',  None, True), Encoding.BECH32M, (OP_3, 32)),
-  ('dcrt',  0, 20, (False, 'regtest', None, True), Encoding.BECH32,  p2wpkh_prefix),
-  ('dcrt',  0, 32, (False, 'regtest', None, True), Encoding.BECH32,  p2wsh_prefix),
-  ('dcrt',  1, 32, (False, 'regtest', None, True), Encoding.BECH32M, p2tr_prefix),
-  ('dcrt', 16, 40, (False, 'regtest', None, True), Encoding.BECH32M, (OP_16, 40))
+  ('rpep',  0, 20, (False, 'regtest', None, True), Encoding.BECH32,  p2wpkh_prefix),
+  ('rpep',  0, 32, (False, 'regtest', None, True), Encoding.BECH32,  p2wsh_prefix),
+  ('rpep',  1, 32, (False, 'regtest', None, True), Encoding.BECH32M, p2tr_prefix),
+  ('rpep', 16, 40, (False, 'regtest', None, True), Encoding.BECH32M, (OP_16, 40))
 ]
 # templates for invalid bech32 sequences
 bech32_ng_templates = [
   # hrp, version, witprog_size, encoding, invalid_bech32, invalid_checksum, invalid_char
   ('tc',    0, 20, Encoding.BECH32,  False, False, False),
   ('dt',    1, 32, Encoding.BECH32M, False, False, False),
-  ('tdge',   17, 32, Encoding.BECH32M, False, False, False),
-  ('dcrt',  3,  1, Encoding.BECH32M, False, False, False),
-  ('doge',   15, 41, Encoding.BECH32M, False, False, False),
-  ('tdge',    0, 16, Encoding.BECH32,  False, False, False),
-  ('dcrt',  0, 32, Encoding.BECH32,  True,  False, False),
-  ('doge',    0, 16, Encoding.BECH32,  True,  False, False),
-  ('tdge',    0, 32, Encoding.BECH32,  False, True,  False),
-  ('dcrt',  0, 20, Encoding.BECH32,  False, False, True),
-  ('doge',    0, 20, Encoding.BECH32M, False, False, False),
-  ('tdge',    0, 32, Encoding.BECH32M, False, False, False),
-  ('dcrt',  0, 20, Encoding.BECH32M, False, False, False),
-  ('doge',    1, 32, Encoding.BECH32,  False, False, False),
-  ('tdge',    2, 16, Encoding.BECH32,  False, False, False),
-  ('dcrt', 16, 20, Encoding.BECH32,  False, False, False),
+  ('tpep',   17, 32, Encoding.BECH32M, False, False, False),
+  ('rpep',  3,  1, Encoding.BECH32M, False, False, False),
+  ('pep',   15, 41, Encoding.BECH32M, False, False, False),
+  ('tpep',    0, 16, Encoding.BECH32,  False, False, False),
+  ('rpep',  0, 32, Encoding.BECH32,  True,  False, False),
+  ('pep',    0, 16, Encoding.BECH32,  True,  False, False),
+  ('tpep',    0, 32, Encoding.BECH32,  False, True,  False),
+  ('rpep',  0, 20, Encoding.BECH32,  False, False, True),
+  ('pep',    0, 20, Encoding.BECH32M, False, False, False),
+  ('tpep',    0, 32, Encoding.BECH32M, False, False, False),
+  ('rpep',  0, 20, Encoding.BECH32M, False, False, False),
+  ('pep',    1, 32, Encoding.BECH32,  False, False, False),
+  ('tpep',    2, 16, Encoding.BECH32,  False, False, False),
+  ('rpep', 16, 20, Encoding.BECH32,  False, False, False),
 ]
 
 def is_valid(v):
@@ -127,7 +127,7 @@ def is_valid(v):
 
 def is_valid_bech32(v):
     '''Check vector v for bech32 validity'''
-    for hrp in ['doge', 'tdge', 'dcrt']:
+    for hrp in ['pep', 'tpep', 'tdge', 'rpep']:
         if decode_segwit_address(hrp, v) != (None, None):
             return True
     return False
