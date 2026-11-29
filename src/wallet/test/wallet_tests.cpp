@@ -556,8 +556,9 @@ BOOST_FIXTURE_TEST_CASE(ListCoins, ListCoinsTestingSetup)
 {
     std::string coinbaseAddress = coinbaseKey.GetPubKey().GetID().ToString();
 
-    // Confirm ListCoins initially returns 1 coin grouped under coinbaseKey
-    // address.
+    // Confirm ListCoins initially returns the mature coinbase coins grouped under
+    // coinbaseKey's address. Pepecoin: regtest's coinbase maturity is 60, so the
+    // 240-block test chain has 240 - 60 + 1 mature coinbases (Bitcoin: 1).
     std::map<CTxDestination, std::vector<COutput>> list;
     {
         LOCK(wallet->cs_wallet);
@@ -565,11 +566,11 @@ BOOST_FIXTURE_TEST_CASE(ListCoins, ListCoinsTestingSetup)
     }
     BOOST_CHECK_EQUAL(list.size(), 1U);
     BOOST_CHECK_EQUAL(boost::get<PKHash>(list.begin()->first).ToString(), coinbaseAddress);
-    BOOST_CHECK_EQUAL(list.begin()->second.size(), 1U);
+    const size_t mature = 240 - 60 + 1;
+    BOOST_CHECK_EQUAL(list.begin()->second.size(), mature);
 
-    // Check initial balance from one mature coinbase transaction.
-    // Dogecoin has random rewards so we can only test against maximum
-    BOOST_CHECK(1000000 * COIN >= wallet->GetAvailableBalance());
+    // Check initial balance from the mature coinbase transactions.
+    BOOST_CHECK(int64_t(mature) * 1000000 * COIN >= wallet->GetAvailableBalance());
 
     // Add a transaction creating a change address, and confirm ListCoins still
     // returns the coin associated with the change address underneath the
@@ -582,14 +583,14 @@ BOOST_FIXTURE_TEST_CASE(ListCoins, ListCoinsTestingSetup)
     }
     BOOST_CHECK_EQUAL(list.size(), 1U);
     BOOST_CHECK_EQUAL(boost::get<PKHash>(list.begin()->first).ToString(), coinbaseAddress);
-    BOOST_CHECK_EQUAL(list.begin()->second.size(), 2U);
+    BOOST_CHECK_EQUAL(list.begin()->second.size(), mature + 1);
 
-    // Lock both coins. Confirm number of available coins drops to 0.
+    // Lock all coins. Confirm number of available coins drops to 0.
     {
         LOCK(wallet->cs_wallet);
         std::vector<COutput> available;
         wallet->AvailableCoins(available);
-        BOOST_CHECK_EQUAL(available.size(), 2U);
+        BOOST_CHECK_EQUAL(available.size(), mature + 1);
     }
     for (const auto& group : list) {
         for (const auto& coin : group.second) {
@@ -611,7 +612,7 @@ BOOST_FIXTURE_TEST_CASE(ListCoins, ListCoinsTestingSetup)
     }
     BOOST_CHECK_EQUAL(list.size(), 1U);
     BOOST_CHECK_EQUAL(boost::get<PKHash>(list.begin()->first).ToString(), coinbaseAddress);
-    BOOST_CHECK_EQUAL(list.begin()->second.size(), 2U);
+    BOOST_CHECK_EQUAL(list.begin()->second.size(), mature + 1);
 }
 
 BOOST_FIXTURE_TEST_CASE(wallet_disableprivkeys, TestChain240Setup)
