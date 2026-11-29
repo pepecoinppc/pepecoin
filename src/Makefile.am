@@ -82,7 +82,7 @@ TESTS =
 BENCHMARKS =
 
 if BUILD_BITCOIND
-  bin_PROGRAMS += dogecoind
+  bin_PROGRAMS += pepecoind
 endif
 
 if BUILD_BITCOIN_NODE
@@ -90,14 +90,14 @@ if BUILD_BITCOIN_NODE
 endif
 
 if BUILD_BITCOIN_CLI
-  bin_PROGRAMS += dogecoin-cli
+  bin_PROGRAMS += pepecoin-cli
 endif
 if BUILD_BITCOIN_TX
-  bin_PROGRAMS += dogecoin-tx
+  bin_PROGRAMS += pepecoin-tx
 endif
 if ENABLE_WALLET
 if BUILD_BITCOIN_WALLET
-  bin_PROGRAMS += dogecoin-wallet
+  bin_PROGRAMS += pepecoin-wallet
 endif
 endif
 
@@ -607,11 +607,11 @@ dogecoin_bin_ldadd = \
 
 dogecoin_bin_ldadd += $(BOOST_LIBS) $(BDB_LIBS) $(MINIUPNPC_LIBS) $(EVENT_PTHREADS_LIBS) $(EVENT_LIBS) $(ZMQ_LIBS) $(SQLITE_LIBS)
 
-dogecoind_SOURCES = $(dogecoin_daemon_sources)
-dogecoind_CPPFLAGS = $(dogecoin_bin_cppflags)
-dogecoind_CXXFLAGS = $(dogecoin_bin_cxxflags)
-dogecoind_LDFLAGS = $(dogecoin_bin_ldflags)
-dogecoind_LDADD = $(LIBBITCOIN_SERVER) $(dogecoin_bin_ldadd)
+pepecoind_SOURCES = $(dogecoin_daemon_sources)
+pepecoind_CPPFLAGS = $(dogecoin_bin_cppflags)
+pepecoind_CXXFLAGS = $(dogecoin_bin_cxxflags)
+pepecoind_LDFLAGS = $(dogecoin_bin_ldflags)
+pepecoind_LDADD = $(LIBBITCOIN_SERVER) $(dogecoin_bin_ldadd)
 
 dogecoin_node_SOURCES = $(dogecoin_daemon_sources)
 dogecoin_node_CPPFLAGS = $(dogecoin_bin_cppflags)
@@ -620,35 +620,35 @@ dogecoin_node_LDFLAGS = $(dogecoin_bin_ldflags)
 dogecoin_node_LDADD = $(LIBBITCOIN_SERVER) $(dogecoin_bin_ldadd)
 
 # bitcoin-cli binary #
-dogecoin_cli_SOURCES = bitcoin-cli.cpp
-dogecoin_cli_CPPFLAGS = $(AM_CPPFLAGS) $(BITCOIN_INCLUDES) $(EVENT_CFLAGS)
-dogecoin_cli_CXXFLAGS = $(AM_CXXFLAGS) $(PIE_FLAGS)
-dogecoin_cli_LDFLAGS = $(RELDFLAGS) $(AM_LDFLAGS) $(LIBTOOL_APP_LDFLAGS) $(PTHREAD_FLAGS)
+pepecoin_cli_SOURCES = bitcoin-cli.cpp
+pepecoin_cli_CPPFLAGS = $(AM_CPPFLAGS) $(BITCOIN_INCLUDES) $(EVENT_CFLAGS)
+pepecoin_cli_CXXFLAGS = $(AM_CXXFLAGS) $(PIE_FLAGS)
+pepecoin_cli_LDFLAGS = $(RELDFLAGS) $(AM_LDFLAGS) $(LIBTOOL_APP_LDFLAGS) $(PTHREAD_FLAGS)
 
 if TARGET_WINDOWS
-dogecoin_cli_SOURCES += bitcoin-cli-res.rc
+pepecoin_cli_SOURCES += bitcoin-cli-res.rc
 endif
 
-dogecoin_cli_LDADD = \
+pepecoin_cli_LDADD = \
   $(LIBBITCOIN_CLI) \
   $(LIBUNIVALUE) \
   $(LIBBITCOIN_UTIL) \
   $(LIBBITCOIN_CRYPTO)
 
-dogecoin_cli_LDADD += $(BOOST_LIBS) $(EVENT_LIBS)
+pepecoin_cli_LDADD += $(BOOST_LIBS) $(EVENT_LIBS)
 #
 
 # bitcoin-tx binary #
-dogecoin_tx_SOURCES = bitcoin-tx.cpp
-dogecoin_tx_CPPFLAGS = $(AM_CPPFLAGS) $(BITCOIN_INCLUDES)
-dogecoin_tx_CXXFLAGS = $(AM_CXXFLAGS) $(PIE_FLAGS)
-dogecoin_tx_LDFLAGS = $(RELDFLAGS) $(AM_LDFLAGS) $(LIBTOOL_APP_LDFLAGS) $(PTHREAD_FLAGS)
+pepecoin_tx_SOURCES = bitcoin-tx.cpp
+pepecoin_tx_CPPFLAGS = $(AM_CPPFLAGS) $(BITCOIN_INCLUDES)
+pepecoin_tx_CXXFLAGS = $(AM_CXXFLAGS) $(PIE_FLAGS)
+pepecoin_tx_LDFLAGS = $(RELDFLAGS) $(AM_LDFLAGS) $(LIBTOOL_APP_LDFLAGS) $(PTHREAD_FLAGS)
 
 if TARGET_WINDOWS
-dogecoin_tx_SOURCES += bitcoin-tx-res.rc
+pepecoin_tx_SOURCES += bitcoin-tx-res.rc
 endif
 
-dogecoin_tx_LDADD = \
+pepecoin_tx_LDADD = \
   $(LIBUNIVALUE) \
   $(LIBBITCOIN_COMMON) \
   $(LIBBITCOIN_UTIL) \
@@ -656,18 +656,18 @@ dogecoin_tx_LDADD = \
   $(LIBBITCOIN_CRYPTO) \
   $(LIBSECP256K1)
 
-dogecoin_tx_LDADD += $(BOOST_LIBS)
+pepecoin_tx_LDADD += $(BOOST_LIBS)
 #
 
 # bitcoin-wallet binary #
-dogecoin_wallet_SOURCES = bitcoin-wallet.cpp
-dogecoin_wallet_CPPFLAGS = $(dogecoin_bin_cppflags)
-dogecoin_wallet_CXXFLAGS = $(dogecoin_bin_cxxflags)
-dogecoin_wallet_LDFLAGS = $(dogecoin_bin_ldflags)
-dogecoin_wallet_LDADD = $(LIBBITCOIN_WALLET_TOOL) $(dogecoin_bin_ldadd)
+pepecoin_wallet_SOURCES = bitcoin-wallet.cpp
+pepecoin_wallet_CPPFLAGS = $(dogecoin_bin_cppflags)
+pepecoin_wallet_CXXFLAGS = $(dogecoin_bin_cxxflags)
+pepecoin_wallet_LDFLAGS = $(dogecoin_bin_ldflags)
+pepecoin_wallet_LDADD = $(LIBBITCOIN_WALLET_TOOL) $(dogecoin_bin_ldadd)
 
 if TARGET_WINDOWS
-dogecoin_wallet_SOURCES += bitcoin-wallet-res.rc
+pepecoin_wallet_SOURCES += bitcoin-wallet-res.rc
 endif
 #
 

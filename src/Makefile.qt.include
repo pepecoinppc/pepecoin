@@ -2,7 +2,7 @@
 # Distributed under the MIT software license, see the accompanying
 # file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
-bin_PROGRAMS += qt/dogecoin-qt
+bin_PROGRAMS += qt/pepecoin-qt
 
 if BUILD_BITCOIN_GUI
   bin_PROGRAMS += dogecoin-gui
@@ -303,7 +303,7 @@ QT_FORMS_H=$(join $(dir $(QT_FORMS_UI)),$(addprefix ui_, $(notdir $(QT_FORMS_UI:
 # Most files will depend on the forms and moc files as includes. Generate them
 # before anything else.
 $(QT_MOC): $(QT_FORMS_H)
-$(qt_libbitcoinqt_a_OBJECTS) $(qt_dogecoin_qt_OBJECTS) $(dogecoin_gui_OBJECTS) : | $(QT_MOC)
+$(qt_libbitcoinqt_a_OBJECTS) $(qt_pepecoin_qt_OBJECTS) $(dogecoin_gui_OBJECTS) : | $(QT_MOC)
 
 # bitcoin-qt and bitcoin-gui binaries #
 bitcoin_qt_cppflags = $(AM_CPPFLAGS) $(BITCOIN_INCLUDES) $(BITCOIN_QT_INCLUDES) \
@@ -327,12 +327,12 @@ bitcoin_qt_ldadd += $(LIBBITCOIN_CLI) $(LIBBITCOIN_COMMON) $(LIBBITCOIN_UTIL) $(
 bitcoin_qt_ldflags = $(RELDFLAGS) $(AM_LDFLAGS) $(QT_LDFLAGS) $(LIBTOOL_APP_LDFLAGS) $(PTHREAD_FLAGS)
 bitcoin_qt_libtoolflags = $(AM_LIBTOOLFLAGS) --tag CXX
 
-qt_dogecoin_qt_CPPFLAGS = $(bitcoin_qt_cppflags)
-qt_dogecoin_qt_CXXFLAGS = $(bitcoin_qt_cxxflags)
-qt_dogecoin_qt_SOURCES = $(bitcoin_qt_sources)
-qt_dogecoin_qt_LDADD = $(bitcoin_qt_ldadd)
-qt_dogecoin_qt_LDFLAGS = $(bitcoin_qt_ldflags)
-qt_dogecoin_qt_LIBTOOLFLAGS = $(bitcoin_qt_libtoolflags)
+qt_pepecoin_qt_CPPFLAGS = $(bitcoin_qt_cppflags)
+qt_pepecoin_qt_CXXFLAGS = $(bitcoin_qt_cxxflags)
+qt_pepecoin_qt_SOURCES = $(bitcoin_qt_sources)
+qt_pepecoin_qt_LDADD = $(bitcoin_qt_ldadd)
+qt_pepecoin_qt_LDFLAGS = $(bitcoin_qt_ldflags)
+qt_pepecoin_qt_LIBTOOLFLAGS = $(bitcoin_qt_libtoolflags)
 
 dogecoin_gui_CPPFLAGS = $(bitcoin_qt_cppflags)
 dogecoin_gui_CXXFLAGS = $(bitcoin_qt_cxxflags)
@@ -371,9 +371,9 @@ CLEAN_QT = $(nodist_qt_libbitcoinqt_a_SOURCES) $(QT_QM) $(QT_FORMS_H) qt/*.gcda 
 CLEANFILES += $(CLEAN_QT)
 
 bitcoin_qt_clean: FORCE
-	rm -f $(CLEAN_QT) $(qt_libbitcoinqt_a_OBJECTS) $(qt_dogecoin_qt_OBJECTS) qt/dogecoin-qt$(EXEEXT) $(LIBBITCOINQT)
+	rm -f $(CLEAN_QT) $(qt_libbitcoinqt_a_OBJECTS) $(qt_pepecoin_qt_OBJECTS) qt/pepecoin-qt$(EXEEXT) $(LIBBITCOINQT)
 
-bitcoin_qt : qt/dogecoin-qt$(EXEEXT)
+bitcoin_qt : qt/pepecoin-qt$(EXEEXT)
 
 ui_%.h: %.ui
 	@test -f $(UIC)
