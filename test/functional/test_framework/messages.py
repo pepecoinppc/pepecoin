@@ -23,7 +23,14 @@ import copy
 import hashlib
 from io import BytesIO
 import math
-import ltc_scrypt
+try:
+    import ltc_scrypt
+except ImportError:
+    class ltc_scrypt:
+        """Scrypt proof-of-work hash from the standard library, when the ltc_scrypt module is absent."""
+        @staticmethod
+        def getPoWHash(header):
+            return hashlib.scrypt(header, salt=header, n=1024, r=1, p=1, dklen=32)
 import random
 import socket
 import struct

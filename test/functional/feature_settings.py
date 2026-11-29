@@ -22,7 +22,7 @@ class SettingsTest(BitcoinTestFramework):
     def run_test(self):
         node, = self.nodes
         settings = Path(node.datadir, self.chain, "settings.json")
-        conf = Path(node.datadir, "dogecoin.conf")
+        conf = Path(node.datadir, "pepecoin.conf")
 
         # Assert empty settings file was created
         self.stop_node(0)
