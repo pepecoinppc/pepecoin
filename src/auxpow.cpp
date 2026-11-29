@@ -42,6 +42,10 @@ bool
 CAuxPow::check(const uint256& hashAuxBlock, int nChainId,
                 const Consensus::Params& params) const
 {
+    // P src/auxpow.cpp: CAuxPow::check, restored without changing wire layout.
+    if (params.fAuxpowRequireZeroParentIndex && nIndex != 0)
+        return error("AuxPow is not a generate");
+
     if (params.fStrictChainId && parentBlock.GetChainId() == nChainId)
         return error("Aux POW parent has our chain ID");
 

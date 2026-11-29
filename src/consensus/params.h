@@ -6,6 +6,7 @@
 #ifndef BITCOIN_CONSENSUS_PARAMS_H
 #define BITCOIN_CONSENSUS_PARAMS_H
 
+#include <consensus/consensus.h>
 #include <uint256.h>
 #include <limits>
 
@@ -103,8 +104,23 @@ struct Params {
     bool signet_blocks{false};
     std::vector<uint8_t> signet_challenge;
 
+    // Pepecoin laboratory era metadata; all other networks keep original behavior.
+    bool fPepecoin{false};
+    /** P requires the parent coinbase index to be zero; disabled for Dogecoin. */
+    bool fAuxpowRequireZeroParentIndex{false};
+    /** Validate the complete AuxPoW header using P rules. */
+    bool fValidateAuxpow{false};
+    bool fDigishieldDifficultyCalculation{false};
+    int nHeightEffective{0};
+    int nCoinbaseMaturity{COINBASE_MATURITY};
+    /** Laboratory-only declared maturity; enabled solely by pepereg. */
+    bool fUseDeclaredCoinbaseMaturity{false};
+    bool fAllowLegacyBlocks{true};
+
     bool fSimplifiedRewards;
     bool fShortEarlyCoinbase;
+    /** Creation height at which early coinbase maturity ends (not spend height). */
+    int nCoinbaseMaturitySwitch{COINBASE_MATURITY_SWITCH};
 
     /** Auxpow parameters */
     int32_t nAuxpowChainId;

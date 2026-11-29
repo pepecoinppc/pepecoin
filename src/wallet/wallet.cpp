@@ -1,3 +1,4 @@
+#include <consensus/coinbase_maturity.h>
 // Copyright (c) 2009-2010 Satoshi Nakamoto
 // Copyright (c) 2009-2020 The Bitcoin Core developers
 // Distributed under the MIT software license, see the accompanying
@@ -4181,7 +4182,7 @@ int CWalletTx::GetBlocksToMaturity() const
         return 0;
     int chain_depth = GetDepthInMainChain();
     assert(chain_depth >= 0); // coinbase tx should not be conflicted
-    return std::max(0, (COINBASE_MATURITY+1) - chain_depth);
+    return std::max(0, (Consensus::CoinbaseMaturity(Params().GetConsensus(), m_confirm.block_height, Consensus::MaturityUse::LEGACY_POLICY)+1) - chain_depth);
 }
 
 bool CWalletTx::IsImmatureCoinBase() const

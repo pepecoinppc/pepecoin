@@ -3,6 +3,7 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include <consensus/tx_verify.h>
+#include <consensus/coinbase_maturity.h>
 
 #include <chainparams.h>
 #include <consensus/consensus.h>
@@ -173,10 +174,8 @@ bool Consensus::CheckTxInputs(const CTransaction& tx, TxValidationState& state, 
 
         // If prev is coinbase, check that it's matured
         if (coin.IsCoinBase()) {
-            // Dogecoin: Switch maturity at depth 145,000
-            int nCoinbaseMaturity = params.fShortEarlyCoinbase && coin.nHeight < COINBASE_MATURITY_SWITCH
-                ? COINBASE_MATURITY_OLD
-                : COINBASE_MATURITY;
+            // Select maturity by the creation height of the spent coinbase.
+            int nCoinbaseMaturity = Consensus::CoinbaseMaturity(params, coin.nHeight);
             if (nSpendHeight - coin.nHeight < nCoinbaseMaturity) {
                 return state.Invalid(TxValidationResult::TX_PREMATURE_SPEND, "bad-txns-premature-spend-of-coinbase",
                     strprintf("tried to spend coinbase at depth %d", nSpendHeight - coin.nHeight));

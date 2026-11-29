@@ -8,7 +8,14 @@
 #include <test/util/setup_common.h>
 
 #include <boost/test/unit_test.hpp>
+#include <fstream>
 
+#include <auxpow.h>
+#include <dogecoin.h>
+#include <cstdlib>
+#include <streams.h>
+#include <version.h>
+#include <util/strencodings.h>
 BOOST_FIXTURE_TEST_SUITE(pow_tests, BasicTestingSetup)
 
 /* Test calculation of next difficulty target with no constraints applying */
@@ -180,6 +187,83 @@ BOOST_AUTO_TEST_CASE(ChainParams_TESTNET_sanity)
 BOOST_AUTO_TEST_CASE(ChainParams_SIGNET_sanity)
 {
     sanity_check_chainparams(*m_node.args, CBaseChainParams::SIGNET);
+}
+
+
+BOOST_AUTO_TEST_CASE(pepelab_difficulty_differential)
+{
+    const auto lab = CreateChainParams(*m_node.args, CBaseChainParams::PEPELAB);
+    std::ifstream fixtures("/inputs/fixtures.tsv");
+    std::ofstream result("/work/source/candidate.tsv");
+    std::ifstream oracle("/inputs/oracle.tsv");
+    BOOST_REQUIRE(oracle.good());
+    BOOST_REQUIRE(fixtures.good());
+    BOOST_REQUIRE(result.good());
+    std::vector<CBlockIndex> chain(145002);
+    for (size_t i=0; i<chain.size(); ++i) {
+        chain[i].nHeight=i;
+        chain[i].nTime=1705975200+i*60;
+        chain[i].pprev=i ? &chain[i-1] : nullptr;
+        chain[i].BuildSkip();
+    }
+    int h, delta; uint32_t bits; size_t count=0;
+    while (fixtures >> h >> delta >> bits) {
+        BOOST_REQUIRE(h>=0 && h<static_cast<int>(chain.size()));
+        const auto& params=lab->GetConsensus(h);
+        CBlockIndex* last=h ? &chain[h-1] : nullptr;
+        uint32_t saved_time=h ? last->nTime : 0;
+        if (last) {
+            last->nBits=bits;
+            if (h>1) last->nTime=chain[h-2].nTime+delta;
+        }
+        CBlockHeader block;
+        block.nTime=last ? last->nTime+60 : 1705975200;
+        const uint32_t next=GetNextWorkRequired(last,&block,params);
+        int oracle_h, oracle_delta; uint32_t oracle_bits, expected;
+        BOOST_REQUIRE(static_cast<bool>(oracle >> oracle_h >> oracle_delta >> oracle_bits >> expected));
+        BOOST_REQUIRE(h==oracle_h && delta==oracle_delta && bits==oracle_bits);
+        BOOST_CHECK_MESSAGE(next==expected, "difficulty differential: height=" << h << " delta=" << delta << " bits=" << bits);
+        result << h << ' ' << delta << ' ' << bits << ' ' << next << '\n';
+        if (last) last->nTime=saved_time;
+        ++count;
+    }
+    BOOST_CHECK_EQUAL(count,24192U);
+}
+
+#define REVIEW3_SETUP const auto network=CreateChainParams(*m_node.args,CBaseChainParams::PEPELAB); const auto& params=network->GetConsensus(42034);
+#define REVIEW3_HEADER_CHECKS
+#define REVIEW3_LABEL "D21"
+#include "data/pepelab_auxpow/review3.inc"
+#undef REVIEW3_SETUP
+#undef REVIEW3_LABEL
+#undef REVIEW3_HEADER_CHECKS
+
+BOOST_AUTO_TEST_CASE(pepelab_auxpow_property_scope)
+{
+    const auto reg = CreateChainParams(*m_node.args, CBaseChainParams::PEPEREG);
+    for (int height : {0,9,10,19,20,1501}) {
+        BOOST_CHECK(reg->GetConsensus(height).fValidateAuxpow);
+        BOOST_CHECK(reg->GetConsensus(height).fUseDeclaredCoinbaseMaturity);
+        BOOST_CHECK_EQUAL(reg->GetConsensus(height).nCoinbaseMaturity,60);
+    }
+
+    for (const auto& name : {CBaseChainParams::MAIN, CBaseChainParams::TESTNET, CBaseChainParams::REGTEST}) {
+        const auto p=CreateChainParams(*m_node.args,name);
+        BOOST_CHECK(!p->GetConsensus().fAuxpowRequireZeroParentIndex);
+        BOOST_CHECK(!p->GetConsensus().fValidateAuxpow);
+    }
+    const auto p=CreateChainParams(*m_node.args,CBaseChainParams::PEPELAB);
+    for (int height : {0,999,1000,41999,42000,42034,43000}) {
+        BOOST_CHECK(p->GetConsensus(height).fAuxpowRequireZeroParentIndex);
+        BOOST_CHECK(p->GetConsensus(height).fValidateAuxpow);
+    }
+    const char* directory=std::getenv("PEPELAB_AUXPOW_INPUTS"); BOOST_REQUIRE(directory);
+    std::ifstream input(std::string(directory)+"/index-one.hex"); std::string hex; input >> hex;
+    CDataStream stream(ParseHex(hex),SER_NETWORK,PROTOCOL_VERSION); CBlock b; stream >> b;
+    auto params=p->GetConsensus(42034);
+    BOOST_CHECK(!b.auxpow->check(b.GetHash(),b.GetChainId(),params));
+    params.fAuxpowRequireZeroParentIndex=false;
+    BOOST_CHECK(b.auxpow->check(b.GetHash(),b.GetChainId(),params));
 }
 
 BOOST_AUTO_TEST_SUITE_END()

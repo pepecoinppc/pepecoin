@@ -3,7 +3,12 @@
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
+#if defined(HAVE_CONFIG_H)
+#include <config/bitcoin-config.h>
+#endif
 #include <amount.h>
+#include <auxpow.h>
+#include <streams.h>
 #include <chain.h>
 #include <chainparams.h>
 #include <consensus/consensus.h>
@@ -35,6 +40,12 @@
 #include <validationinterface.h>
 #include <versionbitsinfo.h>
 #include <warnings.h>
+#ifdef ENABLE_WALLET
+#include <wallet/rpcwallet.h>
+#include <wallet/wallet.h>
+#include <wallet/scriptpubkeyman.h>
+#endif
+
 
 #include <memory>
 #include <stdint.h>
@@ -921,6 +932,153 @@ protected:
     }
 };
 
+// Pepecoin AuxPoW RPC contract: R 4fb5a0cd, rpc/mining.cpp:989-1360.
+// Cache owns values. Lock order: cache -> cs_main -> mempool. Submission copies
+// under cache lock and releases it before validation/callbacks (no raw owners).
+static Mutex cs_auxrpc;
+struct AuxRPCCache {
+    const CBlockIndex* tip{nullptr};
+    uint64_t updated{0};
+    int64_t started{0};
+    unsigned int extra_nonce{0};
+    std::map<CScript, uint256> payouts;
+    std::map<uint256, CBlock> blocks;
+};
+static AuxRPCCache auxrpc_cache GUARDED_BY(cs_auxrpc);
+
+static void AuxRPCCheck(const JSONRPCRequest& request)
+{
+    const NodeContext& node = EnsureNodeContext(request.context);
+    if (!node.connman) throw JSONRPCError(RPC_CLIENT_P2P_DISABLED, "Error: Peer-to-peer functionality missing or disabled");
+    if (node.connman->GetNodeCount(CConnman::CONNECTIONS_ALL) == 0 && !Params().MineBlocksOnDemand())
+        throw JSONRPCError(RPC_CLIENT_NOT_CONNECTED, "Pepecoin is not connected!");
+    if (::ChainstateActive().IsInitialBlockDownload() && !Params().MineBlocksOnDemand())
+        throw JSONRPCError(RPC_CLIENT_IN_INITIAL_DOWNLOAD, "Pepecoin is downloading blocks...");
+    LOCK(cs_main);
+    if (::ChainActive().Height() + 1 < Params().GetConsensus().nAuxPowHeight)
+        throw std::runtime_error("getauxblock method is not yet available");
+}
+
+static UniValue AuxRPCCreate(const JSONRPCRequest& request, const CScript& payout)
+{
+    AuxRPCCheck(request);
+    LOCK(cs_auxrpc);
+    LOCK(cs_main);
+    auto& cache = auxrpc_cache;
+    const CBlockIndex* tip = ::ChainActive().Tip();
+    if (cache.tip != tip) {
+        cache.blocks.clear(); cache.payouts.clear();
+    }
+    const CTxMemPool& pool = EnsureMemPool(request.context);
+    auto found = cache.payouts.find(payout);
+    if (found == cache.payouts.end() || cache.tip != tip ||
+        (cache.updated != pool.GetTransactionsUpdated() && GetTime() - cache.started > 60)) {
+        auto tmpl = BlockAssembler(pool, Params()).CreateNewBlock(payout, false);
+        if (!tmpl) throw JSONRPCError(RPC_OUT_OF_MEMORY, "out of memory");
+        IncrementExtraNonce(&tmpl->block, tip, cache.extra_nonce);
+        tmpl->block.SetAuxpowFlag(true);
+        const uint256 hash = tmpl->block.GetHash();
+        cache.blocks.emplace(hash, tmpl->block);
+        cache.payouts[payout] = hash;
+        cache.tip = tip; cache.updated = pool.GetTransactionsUpdated(); cache.started = GetTime();
+    }
+    const CBlock& block = cache.blocks.at(cache.payouts.at(payout));
+    arith_uint256 target;
+    bool negative, overflow;
+    target.SetCompact(block.nBits, &negative, &overflow);
+    if (negative || overflow || target == 0) throw std::runtime_error("invalid difficulty bits in block");
+    UniValue result(UniValue::VOBJ);
+    result.pushKV("hash", block.GetHash().GetHex());
+    result.pushKV("chainid", block.GetChainId());
+    result.pushKV("previousblockhash", block.hashPrevBlock.GetHex());
+    result.pushKV("coinbasevalue", int64_t(block.vtx[0]->vout[0].nValue));
+    result.pushKV("bits", strprintf("%08x", block.nBits));
+    result.pushKV("height", int64_t(tip->nHeight + 1));
+    const uint256 target_bytes = ArithToUint256(target);
+    result.pushKV(gArgs.GetBoolArg("-rpcnamecoinapi", false) ? "_target" : "target", HexStr(target_bytes));
+    return result;
+}
+
+static UniValue AuxRPCSubmit(const JSONRPCRequest& request, bool bip22, bool* accepted_out = nullptr)
+{
+    AuxRPCCheck(request);
+    uint256 hash;
+    hash.SetHex(request.params[0].get_str()); // R's permissive parser, not P ParseHashV.
+    CBlock block;
+    {
+        LOCK(cs_auxrpc);
+        auto it = auxrpc_cache.blocks.find(hash);
+        if (it == auxrpc_cache.blocks.end()) throw JSONRPCError(RPC_INVALID_PARAMETER, "block hash unknown");
+        block = it->second;
+    }
+    // R looks up the hash before ParseHex and stream extraction. Preserve errors.
+    CDataStream stream(ParseHex(request.params[1].get_str()), SER_GETHASH, PROTOCOL_VERSION);
+    auto proof = MakeUnique<CAuxPow>();
+    stream >> *proof;
+    block.SetAuxpow(std::move(proof));
+    if (block.GetHash() != hash) throw JSONRPCError(RPC_INTERNAL_ERROR, "AuxPoW changed cached block hash");
+    auto catcher = std::make_shared<submitblock_StateCatcher>(hash);
+    RegisterSharedValidationInterface(catcher);
+    bool accepted;
+    try {
+        accepted = EnsureChainman(request.context).ProcessNewBlock(Params(), std::make_shared<const CBlock>(block), true, nullptr);
+    } catch (...) {
+        UnregisterSharedValidationInterface(catcher);
+        throw;
+    }
+    UnregisterSharedValidationInterface(catcher);
+    if (accepted_out) *accepted_out = accepted;
+    if (bip22) return BIP22ValidationResult(catcher->state).isNull();
+    return accepted; // never infer acceptance from a successful parse
+}
+
+static UniValue createauxblock(const JSONRPCRequest& request)
+{
+    if (request.fHelp || request.params.size() != 1) throw std::runtime_error("createauxblock <address>\nCreate a merge-mining template with explicit payout.");
+    const CTxDestination dest = DecodeDestination(request.params[0].get_str());
+    if (!boost::get<PKHash>(&dest) && !boost::get<ScriptHash>(&dest)) throw JSONRPCError(RPC_INVALID_PARAMETER, "Invalid coinbase payout address");
+    return AuxRPCCreate(request, GetScriptForDestination(dest));
+}
+static UniValue submitauxblock(const JSONRPCRequest& request)
+{
+    if (request.fHelp || request.params.size() != 2) throw std::runtime_error("submitauxblock <hash> <auxpow>\nSubmit proof for a cached template.");
+    return AuxRPCSubmit(request, false);
+}
+static UniValue getauxblock(const JSONRPCRequest& request)
+{
+    if (request.fHelp || (request.params.size() != 0 && request.params.size() != 2)) throw std::runtime_error("getauxblock (hash auxpow)\nCreate or submit a merge-mined block.");
+#ifdef ENABLE_WALLET
+    if (GetWallets().empty()) throw JSONRPCError(RPC_WALLET_KEYPOOL_RAN_OUT, "Error: Keypool ran out, please call keypoolrefill first");
+    auto wallet = GetWalletForJSONRPCRequest(request);
+    if (!wallet) throw JSONRPCError(RPC_WALLET_KEYPOOL_RAN_OUT, "Error: Keypool ran out, please call keypoolrefill first");
+    ReserveDestination reserve(wallet.get(), OutputType::LEGACY);
+    CPubKey pubkey;
+    {
+        // The wallet lock comes before the key store lock: a keypool top-up
+        // takes the wallet lock (SetMinVersion) while it holds the key store
+        // lock, and the wallet's transaction sync takes them in that order.
+        // Without it, getauxblock and a payment to the wallet could deadlock.
+        LOCK(wallet->cs_wallet);
+        CTxDestination destination;
+        if (!reserve.GetReservedDestination(destination, false)) throw JSONRPCError(RPC_WALLET_KEYPOOL_RAN_OUT, "Error: Keypool ran out, please call keypoolrefill first");
+        const auto key = boost::get<PKHash>(&destination);
+        auto legacy = wallet->GetLegacyScriptPubKeyMan();
+        if (!key || !legacy || !legacy->GetPubKey(ToKeyID(*key), pubkey))
+            throw JSONRPCError(RPC_INTERNAL_ERROR, "No coinbase script available (mining requires a wallet)");
+    }
+    if (request.params.empty()) return AuxRPCCreate(request, CScript() << ToByteVector(pubkey) << OP_CHECKSIG);
+    bool accepted = false;
+    UniValue result = AuxRPCSubmit(request, true, &accepted);
+    if (accepted) {
+        LOCK(wallet->cs_wallet);
+        reserve.KeepDestination();
+    }
+    return result;
+#else
+    throw JSONRPCError(RPC_WALLET_KEYPOOL_RAN_OUT, "Error: Keypool ran out, please call keypoolrefill first");
+#endif
+}
+
 static RPCHelpMan submitblock()
 {
     // We allow 2 arguments for compliance with BIP22. Argument 2 is ignored.
@@ -1213,7 +1371,10 @@ void RegisterMiningRPCCommands(CRPCTable &t)
 {
 // clang-format off
 static const CRPCCommand commands[] =
-{ //  category              name                      actor (function)         argNames
+{
+    {"mining", "createauxblock", &createauxblock, {"address"}},
+    {"mining", "submitauxblock", &submitauxblock, {"hash", "auxpow"}},
+    {"mining", "getauxblock", &getauxblock, {"hash", "auxpow"}}, //  category              name                      actor (function)         argNames
   //  --------------------- ------------------------  -----------------------  ----------
     { "mining",             "getnetworkhashps",       &getnetworkhashps,       {"nblocks","height"} },
     { "mining",             "getmininginfo",          &getmininginfo,          {} },

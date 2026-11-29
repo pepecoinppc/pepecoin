@@ -44,6 +44,12 @@ private:
   /** The parent block's coinbase transaction.  */
   CTransactionRef coinbaseTx;
 
+  /** Serialized parent transaction index, preserved for P validation. */
+  int nIndex{0};
+
+  /** Legacy serialized hash, retained verbatim but never used for consensus. */
+  uint256 hashBlock;
+
   /** The Merkle branch of the coinbase tx to the parent block's root.  */
   std::vector<uint256> vMerkleBranch;
 
@@ -78,18 +84,11 @@ public:
 
   SERIALIZE_METHODS (CAuxPow, obj)
   {
-    /* The coinbase Merkle tx' hashBlock field is never actually verified
-       or used in the code for an auxpow (and never was).  The parent block
-       is known anyway directly, so this is also redundant.  By setting the
-       value to zero (for serialising), we make sure that the format is
-       backwards compatible but the data can be compressed.  */
-    uint256 hashBlock;
-
-    /* The index of the parent coinbase tx is always zero.  */
-    int nIndex = 0;
+    /* Keep legacy fields byte-for-byte, including historical nonzero hashBlock. */
+    /* Preserve the existing field; Pepecoin requires zero. */
 
     /* Data from the coinbase transaction as Merkle tx.  */
-    READWRITE (obj.coinbaseTx, hashBlock, obj.vMerkleBranch, nIndex);
+    READWRITE (obj.coinbaseTx, obj.hashBlock, obj.vMerkleBranch, obj.nIndex);
 
     /* Additional data for the auxpow itself.  */
     READWRITE (obj.vChainMerkleBranch, obj.nChainIndex, obj.parentBlock);

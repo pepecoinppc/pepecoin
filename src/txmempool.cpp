@@ -6,6 +6,7 @@
 #include <txmempool.h>
 
 #include <consensus/consensus.h>
+#include <consensus/coinbase_maturity.h>
 #include <consensus/tx_verify.h>
 #include <consensus/validation.h>
 #include <optional.h>
@@ -524,7 +525,7 @@ void CTxMemPool::removeForReorg(const CCoinsViewCache *pcoins, unsigned int nMem
                     continue;
                 const Coin &coin = pcoins->AccessCoin(txin.prevout);
                 if (nCheckFrequency != 0) assert(!coin.IsSpent());
-                if (coin.IsSpent() || (coin.IsCoinBase() && ((signed long)nMemPoolHeight) - coin.nHeight < COINBASE_MATURITY)) {
+                if (coin.IsSpent() || (coin.IsCoinBase() && ((signed long)nMemPoolHeight) - coin.nHeight < Consensus::CoinbaseMaturity(Params().GetConsensus(), coin.nHeight, Consensus::MaturityUse::LEGACY_POLICY))) {
                     txToRemove.insert(it);
                     break;
                 }

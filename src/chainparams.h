@@ -63,6 +63,11 @@ public:
     };
 
     const Consensus::Params& GetConsensus() const { return consensus; }
+    const Consensus::Params& GetConsensus(int height) const {
+        auto era = m_consensus_eras.upper_bound(height);
+        if (era == m_consensus_eras.begin()) return consensus;
+        return (--era)->second;
+    }
     const CMessageHeader::MessageStartChars& MessageStart() const { return pchMessageStart; }
     int GetDefaultPort() const { return nDefaultPort; }
 
@@ -95,6 +100,7 @@ protected:
     CChainParams() {}
 
     Consensus::Params consensus;
+    std::map<int, Consensus::Params> m_consensus_eras;
     CMessageHeader::MessageStartChars pchMessageStart;
     int nDefaultPort;
     uint64_t nPruneAfterHeight;
@@ -126,6 +132,7 @@ std::unique_ptr<const CChainParams> CreateChainParams(const ArgsManager& args, c
  * startup, except for unit tests.
  */
 const CChainParams &Params();
+void CheckPepecoinConsensusFlags(const Consensus::Params& params);
 
 /**
  * Sets the params returned by Params() to those for the given chain name.

@@ -579,6 +579,7 @@ void SetupServerArgs(NodeContext& node)
     argsman.AddArg("-rpccookiefile=<loc>", "Location of the auth cookie. Relative paths will be prefixed by a net-specific datadir location. (default: data dir)", ArgsManager::ALLOW_ANY, OptionsCategory::RPC);
     argsman.AddArg("-rpcpassword=<pw>", "Password for JSON-RPC connections", ArgsManager::ALLOW_ANY | ArgsManager::SENSITIVE, OptionsCategory::RPC);
     argsman.AddArg("-rpcport=<port>", strprintf("Listen for JSON-RPC connections on <port> (default: %u, testnet: %u, signet: %u, regtest: %u)", defaultBaseParams->RPCPort(), testnetBaseParams->RPCPort(), signetBaseParams->RPCPort(), regtestBaseParams->RPCPort()), ArgsManager::ALLOW_ANY | ArgsManager::NETWORK_ONLY, OptionsCategory::RPC);
+    argsman.AddArg("-rpcnamecoinapi", "Use Namecoin-compatible AuxPoW target key (default: 0)", ArgsManager::ALLOW_ANY, OptionsCategory::RPC);
     argsman.AddArg("-rpcserialversion", strprintf("Sets the serialization of raw transaction or block hex returned in non-verbose mode, non-segwit(0) or segwit(1) (default: %d)", DEFAULT_RPC_SERIALIZE_VERSION), ArgsManager::ALLOW_ANY, OptionsCategory::RPC);
     argsman.AddArg("-rpcservertimeout=<n>", strprintf("Timeout during HTTP requests (default: %d)", DEFAULT_HTTP_SERVER_TIMEOUT), ArgsManager::ALLOW_ANY | ArgsManager::DEBUG_ONLY, OptionsCategory::RPC);
     argsman.AddArg("-rpcthreads=<n>", strprintf("Set the number of threads to service RPC calls (default: %d)", DEFAULT_HTTP_THREADS), ArgsManager::ALLOW_ANY, OptionsCategory::RPC);
@@ -974,6 +975,38 @@ bool AppInitParameterInteraction(const ArgsManager& args)
     // specified in default section of config file, but not overridden
     // on the command line or in this network's section of the config file.
     std::string network = args.GetChainName();
+    try { CheckPepecoinConsensusFlags(chainparams.GetConsensus()); }
+    catch (const std::exception& error) { return InitError(Untranslated(error.what())); }
+    if (network == CBaseChainParams::PEPEREG) {
+        if (!args.GetBoolArg("-pepereg", false) || args.GetBoolArg("-dnsseed", true) ||
+            args.GetBoolArg("-discover", true) || args.GetBoolArg("-listenonion", true) ||
+            args.GetBoolArg("-upnp", false) || !args.GetArgs("-seednode").empty() ||
+            !args.GetArgs("-proxy").empty() || !args.GetArgs("-onion").empty() ||
+            args.GetArgs("-connect").empty())
+            return InitError(_("pepereg requires explicit -pepereg -dnsseed=0 -discover=0 -listenonion=0 -connect=0 (or numeric loopback peers), no seeds/proxies/UPnP."));
+        for (const auto& option : {"-connect", "-addnode", "-bind", "-whitebind", "-rpcbind"}) {
+            for (const auto& endpoint : args.GetArgs(option)) {
+                if (std::string(option) == "-connect" && endpoint == "0") continue;
+                const auto address = LookupNumeric(endpoint, chainparams.GetDefaultPort());
+                const auto ip = address.ToStringIP();
+                if (ip != "::1" && ip.rfind("127.", 0) != 0)
+                    return InitError(_("pepereg permits numeric loopback endpoints only."));
+            }
+        }
+        for (const auto& allow : args.GetArgs("-rpcallowip")) {
+            if ((allow != "127.0.0.1" && allow != "::1") || args.GetArgs("-rpcbind").empty())
+                return InitError(_("pepereg RPC allow-list requires a loopback host and explicit loopback -rpcbind."));
+        }
+        if (args.GetBoolArg("-listen", true) && args.GetArgs("-bind").empty())
+            return InitError(_("pepereg listening requires an explicit loopback -bind."));
+    }
+
+    if (network == CBaseChainParams::PEPELAB &&
+        (args.GetArgs("-connect") != std::vector<std::string>{"0"} ||
+         args.GetBoolArg("-listen", true) || args.GetBoolArg("-dnsseed", true) ||
+         !args.GetArgs("-addnode").empty() || !args.GetArgs("-seednode").empty())) {
+        return InitError(_("pepelab is offline-only: require -connect=0 -listen=0 -dnsseed=0 and no added peers."));
+    }
     if (network == CBaseChainParams::SIGNET) {
         // Dogecoin: Signet requires a challenge, but we can't halt when constructing the chainparams as they're constructed even if not used.
         if (!args.IsArgSet("-signetchallenge")) {
