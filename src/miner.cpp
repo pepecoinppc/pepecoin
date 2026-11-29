@@ -43,9 +43,14 @@ int64_t UpdateTime(CBlockHeader* pblock, const Consensus::Params& consensusParam
 
 void RegenerateCommitments(CBlock& block)
 {
-    CMutableTransaction tx{*block.vtx.at(0)};
-    tx.vout.erase(tx.vout.begin() + GetWitnessCommitmentIndex(block));
-    block.vtx.at(0) = MakeTransactionRef(tx);
+    // Pepecoin: segwit is not active, so a block may have no witness commitment.
+    // Erasing at NO_WITNESS_COMMITMENT (-1) would write before the vector.
+    const int commitpos = GetWitnessCommitmentIndex(block);
+    if (commitpos != NO_WITNESS_COMMITMENT) {
+        CMutableTransaction tx{*block.vtx.at(0)};
+        tx.vout.erase(tx.vout.begin() + commitpos);
+        block.vtx.at(0) = MakeTransactionRef(tx);
+    }
 
     GenerateCoinbaseCommitment(block, WITH_LOCK(cs_main, return LookupBlockIndex(block.hashPrevBlock)), Params().GetConsensus());
 
