@@ -60,9 +60,10 @@ static CBlock CreateGenesisBlock(uint32_t nTime, uint32_t nNonce, uint32_t nBits
 /**
  * Main network
  */
-class CMainParams : public CChainParams {
+/** Dogecoin Core's main network: the base whose defaults Pepecoin's main network overrides. */
+class CDogecoinMainParams : public CChainParams {
 public:
-    CMainParams() {
+    CDogecoinMainParams() {
         strNetworkID = CBaseChainParams::MAIN;
         consensus.signet_blocks = false;
         consensus.signet_challenge.clear();
@@ -181,11 +182,11 @@ public:
 };
 
 
-/** Offline Pepecoin identity, pinned to P; no public peer discovery. */
-class CPepeLabParams : public CMainParams {
+/** Pepecoin's main network, as in Pepecoin v1.1.0. */
+class CMainParams : public CDogecoinMainParams {
 public:
-    CPepeLabParams() {
-        strNetworkID = CBaseChainParams::PEPELAB;
+    CMainParams() {
+        strNetworkID = CBaseChainParams::MAIN;
         consensus.fPepecoin = true;
         consensus.fAuxpowRequireZeroParentIndex = true;
         consensus.fValidateAuxpow = true;
@@ -212,10 +213,16 @@ public:
         pchMessageStart[0] = 0xc0; pchMessageStart[1] = 0xa0;
         pchMessageStart[2] = 0xf0; pchMessageStart[3] = 0xe0;
         nDefaultPort = 33874;
-        base58Prefixes[PUBKEY_ADDRESS] = {56};
-        bech32_hrp = "pepelab"; // witness is disabled; not a production address policy.
+        base58Prefixes[PUBKEY_ADDRESS] = {56}; // addresses start with P
+        base58Prefixes[SCRIPT_ADDRESS] = {22};
+        base58Prefixes[SECRET_KEY] = {158};
+        base58Prefixes[EXT_PUBLIC_KEY] = {0x02, 0xfa, 0xca, 0xfd};
+        base58Prefixes[EXT_SECRET_KEY] = {0x02, 0xfa, 0xc3, 0x98};
+        bech32_hrp = "pep"; // segwit is not active on Pepecoin
         vSeeds.clear();
-        vFixedSeeds.clear();
+        vSeeds.emplace_back("seeds.pepecoin.org");
+        vSeeds.emplace_back("seeds.pepeblocks.com");
+        vFixedSeeds = std::vector<SeedSpec6>(pnSeed6_main, pnSeed6_main + ARRAYLEN(pnSeed6_main));
         checkpointData = {{{0, consensus.hashGenesisBlock},
             {40477, uint256S("3281f3b817f8a21c338c656756dbcfa555a629702e081cdf98d502b848ea5308")},
             {327239, uint256S("479d8f991b543cfd785f0a479ffbb2de18987a5d0ba7af33707ba69bc1a5f8b8")}}};
@@ -231,12 +238,67 @@ public:
     }
 };
 
+/** Pepecoin's test network, as in Pepecoin v1.1.0. */
+class CTestNetParams : public CMainParams {
+public:
+    CTestNetParams() {
+        strNetworkID = CBaseChainParams::TESTNET;
+        consensus.nRuleChangeActivationThreshold = 2880;
+        consensus.nMinerConfirmationWindow = 10080;
+        consensus.fStrictChainId = false;
+        consensus.fPowAllowMinDifficultyBlocks = true;
+        consensus.nMinimumChainWork = uint256S("00000000000000000000000000000000000000000000000000004813725c089e");
+        consensus.defaultAssumeValid.SetNull();
+        const char* timestamp = "WSJ 1/22/24 - Fed Review Clears Central Bank Officials of Violating Rules";
+        const CScript output = CScript() << ParseHex("0436d04f40a76a1094ea10b14a513b62bfd0b47472dda1c25aa9cf8266e53f3c4353680146177f8a3b328ed2c6e02f2b8e051d9d5ffc61a4e6ccabd03409109a5a") << OP_CHECKSIG;
+        genesis = CreateGenesisBlock(timestamp, output, 1705975260, 3476, 0x1e0ffff0, 1, 88 * COIN);
+        consensus.hashGenesisBlock = genesis.GetHash();
+        assert(consensus.hashGenesisBlock == uint256S("f9f4ea4ae7f6ea4c55040ede2019ba0a53e262f46ec9bce3dcda2cb11f96fc52"));
+        assert(genesis.hashMerkleRoot == uint256S("d22a1ba59a39cbd5904624933efb822c8baa121f97060c4cc9ea2f00a4bc6512"));
+        pchMessageStart[0] = 0xfe; pchMessageStart[1] = 0xc1;
+        pchMessageStart[2] = 0xdb; pchMessageStart[3] = 0xcc;
+        nDefaultPort = 44874;
+        nPruneAfterHeight = 1000;
+        base58Prefixes[PUBKEY_ADDRESS] = {113};
+        base58Prefixes[SCRIPT_ADDRESS] = {196};
+        base58Prefixes[SECRET_KEY] = {241};
+        base58Prefixes[EXT_PUBLIC_KEY] = {0x04, 0x35, 0x87, 0xcf};
+        base58Prefixes[EXT_SECRET_KEY] = {0x04, 0x35, 0x83, 0x94};
+        bech32_hrp = "tpep";
+        vSeeds.clear();
+        vSeeds.emplace_back("seeds-testnet.pepecoin.org");
+        vSeeds.emplace_back("seeds-testnet.pepeblocks.com");
+        vFixedSeeds = std::vector<SeedSpec6>(pnSeed6_test, pnSeed6_test + ARRAYLEN(pnSeed6_test));
+        fRequireStandard = false;
+        m_is_test_chain = true;
+        checkpointData = {{{0, consensus.hashGenesisBlock},
+            {42001, uint256S("1b111a1eb8cb3e35d0aa6b89a06245574a78ce65996e5f2932f0df17027a5cd1")}}};
+        chainTxData = {};
+        // Eras as in v1.1.0: minimum-difficulty blocks before 1000, none from 1000 (DigiShield),
+        // allowed again from 1250, AuxPoW required from 42000.
+        m_consensus_eras.clear();
+        m_consensus_eras[0] = consensus;
+        auto era = consensus;
+        era.nHeightEffective = 1000;
+        era.nCoinbaseMaturity = 240;
+        era.fPowAllowMinDifficultyBlocks = false;
+        m_consensus_eras[1000] = era;
+        era.nHeightEffective = 1250;
+        era.fPowAllowMinDifficultyBlocks = true;
+        m_consensus_eras[1250] = era;
+        era.nHeightEffective = 42000;
+        era.fAllowLegacyBlocks = false;
+        m_consensus_eras[42000] = era;
+    }
+};
+
 /**
  * Testnet (v3)
  */
-class CTestNetParams : public CChainParams {
+/** Dogecoin Core's test network, kept as a base (not selectable). */
+class CDogecoinTestNetParams : public CChainParams {
 public:
-    CTestNetParams() {
+    CDogecoinTestNetParams() {
         strNetworkID = CBaseChainParams::TESTNET;
         consensus.signet_blocks = false;
         consensus.signet_challenge.clear();
@@ -448,9 +510,10 @@ public:
 /**
  * Regression test
  */
-class CRegTestParams : public CChainParams {
+/** Dogecoin Core's regression test network: the base of Pepecoin's regtest. */
+class CDogecoinRegTestParams : public CChainParams {
 public:
-    explicit CRegTestParams(const ArgsManager& args) {
+    explicit CDogecoinRegTestParams(const ArgsManager& args) {
         strNetworkID =  CBaseChainParams::REGTEST;
         consensus.signet_blocks = false;
         consensus.signet_challenge.clear();
@@ -551,7 +614,7 @@ public:
     void UpdateActivationParametersFromArgs(const ArgsManager& args);
 };
 
-void CRegTestParams::UpdateActivationParametersFromArgs(const ArgsManager& args)
+void CDogecoinRegTestParams::UpdateActivationParametersFromArgs(const ArgsManager& args)
 {
     if (args.IsArgSet("-segwitheight")) {
         int64_t height = args.GetArg("-segwitheight", consensus.SegwitHeight);
@@ -598,11 +661,11 @@ void CRegTestParams::UpdateActivationParametersFromArgs(const ArgsManager& args)
     }
 }
 
-/** Explicit localhost-only Pepecoin regtest contract. Existing networks unchanged. */
-class CPepeRegParams : public CRegTestParams {
+/** Pepecoin's regression test network, as in Pepecoin v1.1.0. */
+class CRegTestParams : public CDogecoinRegTestParams {
 public:
-    explicit CPepeRegParams(const ArgsManager& args) : CRegTestParams(args) {
-        strNetworkID = CBaseChainParams::PEPEREG;
+    explicit CRegTestParams(const ArgsManager& args) : CDogecoinRegTestParams(args) {
+        strNetworkID = CBaseChainParams::REGTEST;
         consensus.fPepecoin = true;
         consensus.fValidateAuxpow = true;
         consensus.fAuxpowRequireZeroParentIndex = true;
@@ -648,7 +711,7 @@ public:
         base58Prefixes[SECRET_KEY] = {239};
         base58Prefixes[EXT_PUBLIC_KEY] = {0x04,0x35,0x87,0xcf};
         base58Prefixes[EXT_SECRET_KEY] = {0x04,0x35,0x83,0x94};
-        bech32_hrp = "pepereg"; // no active witness address policy
+        bech32_hrp = "rpep"; // segwit is not active on Pepecoin
         fRequireStandard = false;
         vSeeds.clear(); vFixedSeeds.clear();
         checkpointData = {{{0, consensus.hashGenesisBlock}}};
@@ -671,11 +734,7 @@ const CChainParams &Params() {
 
 std::unique_ptr<const CChainParams> CreateChainParams(const ArgsManager& args, const std::string& chain)
 {
-    if (chain == CBaseChainParams::PEPEREG) {
-        return std::unique_ptr<CChainParams>(new CPepeRegParams(args));
-    } else if (chain == CBaseChainParams::PEPELAB) {
-        return std::unique_ptr<CChainParams>(new CPepeLabParams());
-    } else if (chain == CBaseChainParams::MAIN) {
+    if (chain == CBaseChainParams::MAIN) {
         return std::unique_ptr<CChainParams>(new CMainParams());
     } else if (chain == CBaseChainParams::TESTNET) {
         return std::unique_ptr<CChainParams>(new CTestNetParams());
@@ -690,7 +749,7 @@ std::unique_ptr<const CChainParams> CreateChainParams(const ArgsManager& args, c
 void CheckPepecoinConsensusFlags(const Consensus::Params& params)
 {
     if (params.fPepecoin && !params.fValidateAuxpow)
-        throw std::runtime_error("Pepecoin laboratory requires AuxPoW validation.");
+        throw std::runtime_error("Pepecoin requires AuxPoW validation.");
 }
 
 void SelectParams(const std::string& network)

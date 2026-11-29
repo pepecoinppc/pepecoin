@@ -5,7 +5,7 @@
 #include <consensus/params.h>
 namespace Consensus {
 // Existing policy consumers intentionally retain their old fixed maturity.
-// General creation-era policy repair is outside the pepereg experiment.
+// Policy consumers keep the fixed maturity, as in Pepecoin v1.1.0.
 enum class MaturityUse { CONSENSUS, LEGACY_POLICY };
 inline int CoinbaseMaturity(const Params& params, int coinHeight, MaturityUse use = MaturityUse::CONSENSUS)
 {

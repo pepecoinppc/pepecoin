@@ -190,9 +190,9 @@ BOOST_AUTO_TEST_CASE(ChainParams_SIGNET_sanity)
 }
 
 
-BOOST_AUTO_TEST_CASE(pepelab_difficulty_differential)
+BOOST_AUTO_TEST_CASE(pepecoin_difficulty_differential)
 {
-    const auto lab = CreateChainParams(*m_node.args, CBaseChainParams::PEPELAB);
+    const auto lab = CreateChainParams(*m_node.args, CBaseChainParams::MAIN);
     std::ifstream fixtures("/inputs/fixtures.tsv");
     std::ofstream result("/work/source/candidate.tsv");
     std::ifstream oracle("/inputs/oracle.tsv");
@@ -230,7 +230,7 @@ BOOST_AUTO_TEST_CASE(pepelab_difficulty_differential)
     BOOST_CHECK_EQUAL(count,24192U);
 }
 
-#define REVIEW3_SETUP const auto network=CreateChainParams(*m_node.args,CBaseChainParams::PEPELAB); const auto& params=network->GetConsensus(42034);
+#define REVIEW3_SETUP const auto network=CreateChainParams(*m_node.args,CBaseChainParams::MAIN); const auto& params=network->GetConsensus(42034);
 #define REVIEW3_HEADER_CHECKS
 #define REVIEW3_LABEL "D21"
 #include "data/pepelab_auxpow/review3.inc"
@@ -238,21 +238,21 @@ BOOST_AUTO_TEST_CASE(pepelab_difficulty_differential)
 #undef REVIEW3_LABEL
 #undef REVIEW3_HEADER_CHECKS
 
-BOOST_AUTO_TEST_CASE(pepelab_auxpow_property_scope)
+BOOST_AUTO_TEST_CASE(pepecoin_auxpow_property_scope)
 {
-    const auto reg = CreateChainParams(*m_node.args, CBaseChainParams::PEPEREG);
+    const auto reg = CreateChainParams(*m_node.args, CBaseChainParams::REGTEST);
     for (int height : {0,9,10,19,20,1501}) {
         BOOST_CHECK(reg->GetConsensus(height).fValidateAuxpow);
         BOOST_CHECK(reg->GetConsensus(height).fUseDeclaredCoinbaseMaturity);
         BOOST_CHECK_EQUAL(reg->GetConsensus(height).nCoinbaseMaturity,60);
     }
 
-    for (const auto& name : {CBaseChainParams::MAIN, CBaseChainParams::TESTNET, CBaseChainParams::REGTEST}) {
-        const auto p=CreateChainParams(*m_node.args,name);
-        BOOST_CHECK(!p->GetConsensus().fAuxpowRequireZeroParentIndex);
-        BOOST_CHECK(!p->GetConsensus().fValidateAuxpow);
+    {
+        const auto s=CreateChainParams(*m_node.args,CBaseChainParams::SIGNET);
+        BOOST_CHECK(!s->GetConsensus().fAuxpowRequireZeroParentIndex);
+        BOOST_CHECK(!s->GetConsensus().fValidateAuxpow);
     }
-    const auto p=CreateChainParams(*m_node.args,CBaseChainParams::PEPELAB);
+    const auto p=CreateChainParams(*m_node.args,CBaseChainParams::MAIN);
     for (int height : {0,999,1000,41999,42000,42034,43000}) {
         BOOST_CHECK(p->GetConsensus(height).fAuxpowRequireZeroParentIndex);
         BOOST_CHECK(p->GetConsensus(height).fValidateAuxpow);

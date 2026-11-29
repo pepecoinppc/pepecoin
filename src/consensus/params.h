@@ -113,7 +113,7 @@ struct Params {
     bool fDigishieldDifficultyCalculation{false};
     int nHeightEffective{0};
     int nCoinbaseMaturity{COINBASE_MATURITY};
-    /** Laboratory-only declared maturity; enabled solely by pepereg. */
+    /** Declared coinbase maturity (regtest); other networks use the creation-height rule. */
     bool fUseDeclaredCoinbaseMaturity{false};
     bool fAllowLegacyBlocks{true};
 

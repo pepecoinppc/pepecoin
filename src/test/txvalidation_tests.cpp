@@ -134,15 +134,15 @@ BOOST_FIXTURE_TEST_CASE(pepecoin_creation_height_maturity, BasicTestingSetup)
 }
 
 
-BOOST_FIXTURE_TEST_CASE(pepelab_chain_identity_and_eras, BasicTestingSetup)
+BOOST_FIXTURE_TEST_CASE(pepecoin_main_identity_and_eras, BasicTestingSetup)
 {
-    const auto p = CreateChainParams(gArgs, CBaseChainParams::PEPELAB);
-    BOOST_CHECK_EQUAL(p->NetworkIDString(), "pepelab");
-    BOOST_CHECK_EQUAL(CreateBaseChainParams("pepelab")->DataDir(), "pepelab");
+    const auto p = CreateChainParams(gArgs, CBaseChainParams::MAIN);
+    BOOST_CHECK_EQUAL(p->NetworkIDString(), "main");
+    BOOST_CHECK_EQUAL(CreateBaseChainParams("main")->RPCPort(), 33873);
     BOOST_CHECK_EQUAL(p->GetDefaultPort(), 33874);
     BOOST_CHECK_EQUAL(HexStr(p->MessageStart()), "c0a0f0e0");
-    BOOST_CHECK(p->DNSSeeds().empty());
-    BOOST_CHECK(p->FixedSeeds().empty());
+    BOOST_CHECK_EQUAL(p->DNSSeeds().size(), 2U);
+    BOOST_CHECK(!p->FixedSeeds().empty());
     CDataStream bytes(SER_NETWORK, PROTOCOL_VERSION);
     bytes << p->GenesisBlock();
     BOOST_REQUIRE(bytes.size() > 80);
@@ -168,16 +168,28 @@ BOOST_FIXTURE_TEST_CASE(pepelab_chain_identity_and_eras, BasicTestingSetup)
         BOOST_CHECK_EQUAL(c.CSVHeight, std::numeric_limits<int>::max());
     }
     BOOST_CHECK_EQUAL(p->Checkpoints().mapCheckpoints.size(),3U);
+    const auto t = CreateChainParams(gArgs, CBaseChainParams::TESTNET);
+    BOOST_CHECK_EQUAL(t->GenesisBlock().GetHash().GetHex(), "f9f4ea4ae7f6ea4c55040ede2019ba0a53e262f46ec9bce3dcda2cb11f96fc52");
+    BOOST_CHECK_EQUAL(t->GetDefaultPort(), 44874);
+    BOOST_CHECK_EQUAL(HexStr(t->MessageStart()), "fec1dbcc");
+    for (int height : {0,999,1000,1249,1250,41999,42000}) {
+        const auto& c = t->GetConsensus(height);
+        BOOST_CHECK(c.fPepecoin);
+        BOOST_CHECK(!c.fStrictChainId);
+        BOOST_CHECK_EQUAL(c.fPowAllowMinDifficultyBlocks, height < 1000 || height >= 1250);
+        BOOST_CHECK_EQUAL(c.fAllowLegacyBlocks, height < 42000);
+        BOOST_CHECK_EQUAL(c.nCoinbaseMaturity, height < 1000 ? 30 : 240);
+    }
     const auto r = CreateChainParams(gArgs, CBaseChainParams::REGTEST);
-    BOOST_CHECK(!r->GetConsensus().fPepecoin);
+    BOOST_CHECK(r->GetConsensus().fPepecoin);
     BOOST_CHECK_EQUAL(r->GenesisBlock().GetHash().GetHex(),
-                     "3d2160a3b5dc4a9d62e7e66a295f70313ac808440ef7400d6c0772171ce973a5");
+                     "770975b0f98319520694563de107ff94fd501c0d1c16f3a405868faf36b51c28");
 }
 
-BOOST_FIXTURE_TEST_CASE(pepereg_maturity_helper_scope, BasicTestingSetup)
+BOOST_FIXTURE_TEST_CASE(coinbase_maturity_helper_scope, BasicTestingSetup)
 {
     unsigned checked = 0;
-    for (const auto& name : {CBaseChainParams::MAIN, CBaseChainParams::TESTNET, CBaseChainParams::REGTEST, CBaseChainParams::PEPELAB}) {
+    for (const auto& name : {CBaseChainParams::MAIN, CBaseChainParams::TESTNET, CBaseChainParams::SIGNET}) {
         auto network = CreateChainParams(*m_node.args, name);
         auto params = network->GetConsensus();
         BOOST_CHECK(!params.fUseDeclaredCoinbaseMaturity);
@@ -195,14 +207,14 @@ BOOST_FIXTURE_TEST_CASE(pepereg_maturity_helper_scope, BasicTestingSetup)
             }
         }
     }
-    BOOST_CHECK_EQUAL(checked, 616U);
+    BOOST_CHECK_EQUAL(checked, 462U);
 }
 
 BOOST_AUTO_TEST_CASE(review29_runtime_params)
 {
     const char* output = std::getenv("PEPEREG_PARAMETERS_OUT");
     if (!output) return;
-    const auto owned = CreateChainParams(gArgs, CBaseChainParams::PEPEREG);
+    const auto owned = CreateChainParams(gArgs, CBaseChainParams::REGTEST);
     const auto& network = *owned;
     UniValue root(UniValue::VOBJ), eras(UniValue::VARR);
     root.pushKV("genesis", network.GenesisBlock().GetHash().GetHex());
@@ -267,7 +279,7 @@ BOOST_AUTO_TEST_CASE(review29_runtime_params)
     std::ofstream stream(output); BOOST_REQUIRE(stream.good()); stream << root.write(2) << "\n";
 }
 
-BOOST_AUTO_TEST_CASE(pepereg_flags_fail_closed)
+BOOST_AUTO_TEST_CASE(pepecoin_flags_fail_closed)
 {
     Consensus::Params p{};
     p.fPepecoin = true; p.fValidateAuxpow = false;

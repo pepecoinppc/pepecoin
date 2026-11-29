@@ -392,14 +392,6 @@ static CAddress GetBindAddress(SOCKET sock)
 CNode* CConnman::ConnectNode(CAddress addrConnect, const char *pszDest, bool fCountFailure, ConnectionType conn_type)
 {
     assert(conn_type != ConnectionType::INBOUND);
-    if (Params().NetworkIDString() == CBaseChainParams::PEPEREG) {
-        const CNetAddr destination = pszDest ? CNetAddr(LookupNumeric(pszDest, Params().GetDefaultPort())) : CNetAddr(addrConnect);
-        const auto ip = destination.ToStringIP();
-        if (ip != "::1" && ip.rfind("127.", 0) != 0) {
-            LogPrintf("pepereg refused non-loopback outbound connection\n");
-            return nullptr;
-        }
-    }
 
 
     if (pszDest == nullptr) {
@@ -2188,14 +2180,6 @@ void CConnman::ThreadOpenAddedConnections()
 void CConnman::OpenNetworkConnection(const CAddress& addrConnect, bool fCountFailure, CSemaphoreGrant *grantOutbound, const char *pszDest, ConnectionType conn_type)
 {
     assert(conn_type != ConnectionType::INBOUND);
-    if (Params().NetworkIDString() == CBaseChainParams::PEPEREG) {
-        const CNetAddr destination = pszDest ? CNetAddr(LookupNumeric(pszDest, Params().GetDefaultPort())) : CNetAddr(addrConnect);
-        const auto ip = destination.ToStringIP();
-        if (ip != "::1" && ip.rfind("127.", 0) != 0) {
-            LogPrintf("pepereg refused non-loopback outbound connection\n");
-            return;
-        }
-    }
 
 
     //
