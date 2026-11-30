@@ -2793,6 +2793,13 @@ bool CWallet::CreateTransactionInternal(
             // coin control: send change to custom address
             if (!boost::get<CNoDestination>(&coin_control.destChange)) {
                 scriptChange = GetScriptForDestination(coin_control.destChange);
+                // Pepecoin: no change to a witness program where segwit never activates.
+                int witness_version;
+                std::vector<unsigned char> witness_program;
+                if (!SegwitOutputsAllowed() && scriptChange.IsWitnessProgram(witness_version, witness_program)) {
+                    error = Untranslated(SEGWIT_NOT_ACTIVE_ERROR);
+                    return false;
+                }
             } else { // no coin control: send change to newly generated address
                 // Note: We use a new key here to keep it from being obvious which side is the change.
                 //  The drawback is that by not reusing a previous key, the change may be lost if a
