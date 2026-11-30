@@ -42,9 +42,9 @@ QString BitcoinUnits::longName(int unit)
 {
     switch(unit)
     {
-    case BTC: return QString("DOGE");
-    case mBTC: return QString("mDOGE");
-    case uBTC: return QString::fromUtf8("µDOGE");
+    case BTC: return QString("PEPE");
+    case mBTC: return QString("mPEPE");
+    case uBTC: return QString::fromUtf8("µPEPE");
     case SAT: return QString("Koinu");
     default: return QString("???");
     }
@@ -59,9 +59,9 @@ QString BitcoinUnits::description(int unit)
 {
     switch(unit)
     {
-    case BTC: return QString("Dogecoins");
-    case mBTC: return QString("Milli-Dogecoins (1 / 1" THIN_SP_UTF8 "000)");
-    case uBTC: return QString("Micro-Dogecoins (1 / 1" THIN_SP_UTF8 "000" THIN_SP_UTF8 "000)");
+    case BTC: return QString("Pepecoins");
+    case mBTC: return QString("Milli-Pepecoins (1 / 1" THIN_SP_UTF8 "000)");
+    case uBTC: return QString("Micro-Pepecoins (1 / 1" THIN_SP_UTF8 "000" THIN_SP_UTF8 "000)");
     case SAT: return QString("Koinu (1 / 100" THIN_SP_UTF8 "000" THIN_SP_UTF8 "000)");
     default: return QString("???");
     }
