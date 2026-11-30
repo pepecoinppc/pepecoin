@@ -661,16 +661,18 @@ void CDogecoinRegTestParams::UpdateActivationParametersFromArgs(const ArgsManage
     }
 }
 
-/** Pepecoin's regression test network, as in Pepecoin v1.1.0. */
+/** Pepecoin's regression test network. */
 class CRegTestParams : public CDogecoinRegTestParams {
 public:
     explicit CRegTestParams(const ArgsManager& args) : CDogecoinRegTestParams(args) {
         strNetworkID = CBaseChainParams::REGTEST;
+        // Pepecoin's regtest identity (genesis, prefixes, chain ID 63, AuxPoW rules and eras) with
+        // Dogecoin Core 1.21's regtest test rules: coinbase maturity 240, segwit and CSV active, the
+        // BIP heights and deployments. Pepecoin v1.1.0's regtest had maturity 60 and no segwit; Dogecoin
+        // made the same move from 1.14 to 1.21 so that the inherited Bitcoin tests apply.
         consensus.fPepecoin = true;
         consensus.fValidateAuxpow = true;
         consensus.fAuxpowRequireZeroParentIndex = true;
-        consensus.fUseDeclaredCoinbaseMaturity = true;
-        consensus.nCoinbaseMaturity = 60;
         consensus.nSubsidyHalvingInterval = 150;
         consensus.nAuxpowChainId = 63;
         consensus.fStrictChainId = true;
@@ -683,19 +685,6 @@ public:
         consensus.fPowNoRetargeting = true;
         consensus.fPowAllowMinDifficultyBlocks = true;
         consensus.fSimplifiedRewards = true;
-        consensus.BIP34Height = 100000000;
-        consensus.BIP34Hash.SetNull();
-        consensus.BIP65Height = 1351;
-        consensus.BIP66Height = 1251;
-        consensus.nRuleChangeActivationThreshold = 540;
-        consensus.nMinerConfirmationWindow = 720;
-        // R cannot signal BIP9 with its strict chain ID63; confirm dynamically.
-        consensus.CSVHeight = consensus.SegwitHeight = std::numeric_limits<int>::max();
-        consensus.MinBIP9WarningHeight = std::numeric_limits<int>::max();
-        consensus.vDeployments[Consensus::DEPLOYMENT_TESTDUMMY].bit = 28;
-        consensus.vDeployments[Consensus::DEPLOYMENT_TESTDUMMY].nStartTime = 0;
-        consensus.vDeployments[Consensus::DEPLOYMENT_TESTDUMMY].nTimeout = Consensus::BIP9Deployment::NO_TIMEOUT;
-        consensus.vDeployments[Consensus::DEPLOYMENT_TAPROOT].nStartTime = Consensus::BIP9Deployment::NEVER_ACTIVE;
         consensus.nMinimumChainWork.SetNull();
         consensus.defaultAssumeValid.SetNull();
         const char* stamp = "WSJ 1/22/24 - Fed Review Clears Central Bank Officials of Violating Rules";

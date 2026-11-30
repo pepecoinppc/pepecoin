@@ -238,8 +238,6 @@ BOOST_AUTO_TEST_CASE(pepecoin_auxpow_property_scope)
     const auto reg = CreateChainParams(*m_node.args, CBaseChainParams::REGTEST);
     for (int height : {0,9,10,19,20,1501}) {
         BOOST_CHECK(reg->GetConsensus(height).fValidateAuxpow);
-        BOOST_CHECK(reg->GetConsensus(height).fUseDeclaredCoinbaseMaturity);
-        BOOST_CHECK_EQUAL(reg->GetConsensus(height).nCoinbaseMaturity,60);
     }
 
     {
