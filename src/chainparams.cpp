@@ -203,7 +203,9 @@ public:
         consensus.nAuxpowChainId = 63;
         consensus.nAuxPowHeight = 42000;
         consensus.nMinimumChainWork = uint256S("0000000000000000000000000000000000000000000000fbc373728599248648");
-        consensus.defaultAssumeValid.SetNull();
+        consensus.defaultAssumeValid = uint256S("0x479d8f991b543cfd785f0a479ffbb2de18987a5d0ba7af33707ba69bc1a5f8b8"); // 327239, as v1.1.0
+        m_assumed_blockchain_size = 20;
+        m_assumed_chain_state_size = 2;
         const char* timestamp = "WSJ 1/22/24 - Fed Review Clears Central Bank Officials of Violating Rules";
         const CScript output = CScript() << ParseHex("0436d04f40a76a1094ea10b14a513b62bfd0b47472dda1c25aa9cf8266e53f3c4353680146177f8a3b328ed2c6e02f2b8e051d9d5ffc61a4e6ccabd03409109a5a") << OP_CHECKSIG;
         genesis = CreateGenesisBlock(timestamp, output, 1705975200, 427444, 0x1e0ffff0, 1, 88 * COIN);
@@ -248,7 +250,9 @@ public:
         consensus.fStrictChainId = false;
         consensus.fPowAllowMinDifficultyBlocks = true;
         consensus.nMinimumChainWork = uint256S("00000000000000000000000000000000000000000000000000004813725c089e");
-        consensus.defaultAssumeValid.SetNull();
+        consensus.defaultAssumeValid = uint256S("0x1b111a1eb8cb3e35d0aa6b89a06245574a78ce65996e5f2932f0df17027a5cd1"); // 42001, as v1.1.0
+        m_assumed_blockchain_size = 4;
+        m_assumed_chain_state_size = 1;
         const char* timestamp = "WSJ 1/22/24 - Fed Review Clears Central Bank Officials of Violating Rules";
         const CScript output = CScript() << ParseHex("0436d04f40a76a1094ea10b14a513b62bfd0b47472dda1c25aa9cf8266e53f3c4353680146177f8a3b328ed2c6e02f2b8e051d9d5ffc61a4e6ccabd03409109a5a") << OP_CHECKSIG;
         genesis = CreateGenesisBlock(timestamp, output, 1705975260, 3476, 0x1e0ffff0, 1, 88 * COIN);

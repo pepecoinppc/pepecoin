@@ -36,7 +36,9 @@ struct MinerTestingSetup : public TestingSetup {
 
 BOOST_FIXTURE_TEST_SUITE(miner_tests, MinerTestingSetup)
 
-static CFeeRate blockMinFeeRate = CFeeRate(DEFAULT_BLOCK_MIN_TX_FEE);
+// Pepecoin: Bitcoin's default block minimum fee rate; Pepecoin's default (0.01 PEP/kB) would leave out the
+// low-fee transactions these tests rely on.
+static CFeeRate blockMinFeeRate = CFeeRate(1000);
 
 BlockAssembler MinerTestingSetup::AssemblerForTest(const CChainParams& params)
 {

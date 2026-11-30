@@ -2701,8 +2701,18 @@ static uint32_t GetLocktimeForNewTransaction(interfaces::Chain& chain, const uin
     return locktime;
 }
 
+// Pepecoin: segwit never activates on Pepecoin mainnet and testnet. Outputs to segwit scripts there are
+// anyone-can-spend for a miner and cannot be spent by their owner, so the wallet only makes legacy ones.
+bool SegwitOutputsAllowed()
+{
+    return Params().GetConsensus().SegwitHeight != std::numeric_limits<int>::max();
+}
+
+
 OutputType CWallet::TransactionChangeType(const Optional<OutputType>& change_type, const std::vector<CRecipient>& vecSend)
 {
+    if (!SegwitOutputsAllowed()) return OutputType::LEGACY;
+
     // If -changetype is specified, always use that change type.
     if (change_type) {
         return *change_type;
@@ -2926,7 +2936,8 @@ bool CWallet::CreateTransactionInternal(
                     // Never create dust outputs; if we would, just
                     // add the dust to the fee.
                     // The nChange when BnB is used is always going to go to fees.
-                    if (IsDust(newTxOut, coin_selection_params.m_discard_feerate) || bnb_used)
+                    // Pepecoin: change below the soft dust limit would add the limit to the fee (v1.1.0), so it goes to the fee.
+                    if (IsDust(newTxOut, coin_selection_params.m_discard_feerate) || newTxOut.nValue < nDustLimit || bnb_used)
                     {
                         nChangePosInOut = -1;
                         nFeeRet += nChange;
@@ -2963,7 +2974,8 @@ bool CWallet::CreateTransactionInternal(
                     return false;
                 }
 
-                nFeeNeeded = coin_selection_params.m_effective_feerate.GetFee(nBytes);
+                // Pepecoin: each output below the soft dust limit adds the limit to the fee (v1.1.0).
+                nFeeNeeded = coin_selection_params.m_effective_feerate.GetFee(nBytes) + GetPepecoinDustFee(txNew.vout, nDustLimit);
                 if (nFeeRet >= nFeeNeeded) {
                     // Reduce fee to only the needed amount if possible. This
                     // prevents potential overpayment in fees if the coins
@@ -2977,8 +2989,8 @@ bool CWallet::CreateTransactionInternal(
                     // change output. Only try this once.
                     if (nChangePosInOut == -1 && nSubtractFeeFromAmount == 0 && pick_new_inputs) {
                         unsigned int tx_size_with_change = nBytes + coin_selection_params.change_output_size + 2; // Add 2 as a buffer in case increasing # of outputs changes compact size
-                        CAmount fee_needed_with_change = coin_selection_params.m_effective_feerate.GetFee(tx_size_with_change);
-                        CAmount minimum_value_for_change = GetDustThreshold(change_prototype_txout, coin_selection_params.m_discard_feerate);
+                        CAmount fee_needed_with_change = coin_selection_params.m_effective_feerate.GetFee(tx_size_with_change) + GetPepecoinDustFee(txNew.vout, nDustLimit);
+                        CAmount minimum_value_for_change = std::max(nDustLimit, GetDustThreshold(change_prototype_txout, coin_selection_params.m_discard_feerate));
                         if (nFeeRet >= fee_needed_with_change + minimum_value_for_change) {
                             pick_new_inputs = false;
                             nFeeRet = fee_needed_with_change;
@@ -3009,7 +3021,8 @@ bool CWallet::CreateTransactionInternal(
                     CAmount additionalFeeNeeded = nFeeNeeded - nFeeRet;
                     std::vector<CTxOut>::iterator change_position = txNew.vout.begin()+nChangePosInOut;
                     // Only reduce change if remaining amount is still a large enough output.
-                    if (change_position->nValue >= MIN_FINAL_CHANGE + additionalFeeNeeded) {
+                    // Pepecoin: and not below the soft dust limit.
+                    if (change_position->nValue >= std::max(MIN_FINAL_CHANGE, nDustLimit) + additionalFeeNeeded) {
                         change_position->nValue -= additionalFeeNeeded;
                         nFeeRet += additionalFeeNeeded;
                         break; // Done, able to increase fee from change
@@ -3876,12 +3889,20 @@ std::shared_ptr<CWallet> CWallet::Create(interfaces::Chain& chain, const std::st
             error = strprintf(_("Unknown address type '%s'"), gArgs.GetArg("-addresstype", ""));
             return nullptr;
         }
+        if (walletInstance->m_default_address_type != OutputType::LEGACY && !SegwitOutputsAllowed()) {
+            error = Untranslated(SEGWIT_NOT_ACTIVE_ERROR);
+            return nullptr;
+        }
     }
 
     if (!gArgs.GetArg("-changetype", "").empty()) {
         OutputType out_type;
         if (!ParseOutputType(gArgs.GetArg("-changetype", ""), out_type)) {
             error = strprintf(_("Unknown change type '%s'"), gArgs.GetArg("-changetype", ""));
+            return nullptr;
+        }
+        if (out_type != OutputType::LEGACY && !SegwitOutputsAllowed()) {
+            error = Untranslated(SEGWIT_NOT_ACTIVE_ERROR);
             return nullptr;
         }
         walletInstance->m_default_change_type = out_type;

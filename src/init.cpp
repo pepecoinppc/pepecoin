@@ -558,6 +558,8 @@ void SetupServerArgs(NodeContext& node)
 
     argsman.AddArg("-acceptnonstdtxn", strprintf("Relay and mine \"non-standard\" transactions (%sdefault: %u)", "testnet/regtest only; ", !testnetChainParams->RequireStandard()), ArgsManager::ALLOW_ANY | ArgsManager::DEBUG_ONLY, OptionsCategory::NODE_RELAY);
     argsman.AddArg("-incrementalrelayfee=<amt>", strprintf("Fee rate (in %s/kB) used to define cost of relay, used for mempool limiting and BIP 125 replacement. (default: %s)", CURRENCY_UNIT, FormatMoney(DEFAULT_INCREMENTAL_RELAY_FEE)), ArgsManager::ALLOW_ANY | ArgsManager::DEBUG_ONLY, OptionsCategory::NODE_RELAY);
+    argsman.AddArg("-dustlimit=<amt>", strprintf("Amount under which a transaction output is considered dust and must add this amount to the fee, in %s (default: %s)", CURRENCY_UNIT, FormatMoney(DEFAULT_DUST_LIMIT)), ArgsManager::ALLOW_ANY, OptionsCategory::NODE_RELAY);
+    argsman.AddArg("-harddustlimit=<amt>", strprintf("Amount under which a transaction output is considered non-standard and will not be accepted or relayed, in %s (default: %s)", CURRENCY_UNIT, FormatMoney(DEFAULT_HARD_DUST_LIMIT)), ArgsManager::ALLOW_ANY, OptionsCategory::NODE_RELAY);
     argsman.AddArg("-dustrelayfee=<amt>", strprintf("Fee rate (in %s/kB) used to define dust, the value of an output such that it will cost more than its value in fees at this fee rate to spend it. (default: %s)", CURRENCY_UNIT, FormatMoney(DUST_RELAY_TX_FEE)), ArgsManager::ALLOW_ANY | ArgsManager::DEBUG_ONLY, OptionsCategory::NODE_RELAY);
     argsman.AddArg("-bytespersigop", strprintf("Equivalent bytes per sigop in transactions for relay and mining (default: %u)", DEFAULT_BYTES_PER_SIGOP), ArgsManager::ALLOW_ANY, OptionsCategory::NODE_RELAY);
     argsman.AddArg("-datacarrier", strprintf("Relay and mine data carrier transactions (default: %u)", DEFAULT_ACCEPT_DATACARRIER), ArgsManager::ALLOW_ANY, OptionsCategory::NODE_RELAY);
@@ -1197,6 +1199,24 @@ bool AppInitParameterInteraction(const ArgsManager& args)
         if (n > MAX_FEE_RATE)
             return InitError(strprintf(Untranslated("-dustrelayfee is greater than maximum fee rate of %ld."), MAX_FEE_RATE));
         dustRelayFee = CFeeRate(n);
+    }
+
+    // Pepecoin: soft and hard dust limits, as in v1.1.0.
+    if (args.IsArgSet("-harddustlimit")) {
+        CAmount n = 0;
+        if (!ParseMoney(args.GetArg("-harddustlimit", ""), n) || !MoneyRange(n))
+            return InitError(AmountErrMsg("harddustlimit", args.GetArg("-harddustlimit", "")));
+        nHardDustLimit = n;
+    }
+    if (args.IsArgSet("-dustlimit")) {
+        CAmount n = 0;
+        if (!ParseMoney(args.GetArg("-dustlimit", ""), n) || !MoneyRange(n))
+            return InitError(AmountErrMsg("dustlimit", args.GetArg("-dustlimit", "")));
+        nDustLimit = n;
+    }
+    if (nDustLimit < nHardDustLimit) {
+        nDustLimit = nHardDustLimit;
+        LogPrintf("Increasing -dustlimit to %s to match -harddustlimit\n", FormatMoney(nHardDustLimit));
     }
 
     fRequireStandard = !args.GetBoolArg("-acceptnonstdtxn", !chainparams.RequireStandard());
@@ -1867,6 +1887,9 @@ bool AppInitMain(const util::Ref& context, NodeContext& node, interfaces::BlockA
         }
     }
 
+    // Pepecoin: where segwit never activates (Pepecoin mainnet and testnet), do not require
+    // NODE_WITNESS from peers: v1.1.0 nodes do not offer it, and no outbound peer would be kept.
+    SetServiceFlagsWitnessDesirable(chainparams.GetConsensus().SegwitHeight != std::numeric_limits<int>::max());
     if (chainparams.GetConsensus().SegwitHeight != std::numeric_limits<int>::max()) {
         // Advertise witness capabilities.
         // The option to not set NODE_WITNESS is only used in the tests and should be removed.

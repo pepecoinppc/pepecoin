@@ -81,6 +81,13 @@ BasicTestingSetup::BasicTestingSetup(const std::string& chainName, const std::ve
             "-debug",
             "-debugexclude=libevent",
             "-debugexclude=leveldb",
+            // Pepecoin: the node's fee and dust defaults are Pepecoin's; the inherited tests are written
+            // for Bitcoin's scale (as the functional test framework does).
+            "-minrelaytxfee=0.00001",
+            "-incrementalrelayfee=0.00001",
+            "-blockmintxfee=0.00001",
+            "-dustlimit=0",
+            "-harddustlimit=0",
         },
         extra_args);
     util::ThreadRename("test");

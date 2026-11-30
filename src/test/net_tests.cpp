@@ -781,4 +781,15 @@ BOOST_AUTO_TEST_CASE(PoissonNextSend)
     g_mock_deterministic_tests = false;
 }
 
+BOOST_AUTO_TEST_CASE(pepecoin_desirable_service_flags)
+{
+    // Pepecoin: where segwit never activates, peers need not offer NODE_WITNESS (v1.1.0 nodes do not).
+    SetServiceFlagsWitnessDesirable(false);
+    BOOST_CHECK_EQUAL(GetDesirableServiceFlags(NODE_NONE), NODE_NETWORK);
+    BOOST_CHECK(HasAllDesirableServiceFlags(NODE_NETWORK));
+    SetServiceFlagsWitnessDesirable(true);
+    BOOST_CHECK_EQUAL(GetDesirableServiceFlags(NODE_NONE), ServiceFlags(NODE_NETWORK | NODE_WITNESS));
+    BOOST_CHECK(!HasAllDesirableServiceFlags(NODE_NETWORK));
+}
+
 BOOST_AUTO_TEST_SUITE_END()

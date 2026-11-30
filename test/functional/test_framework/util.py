@@ -356,6 +356,16 @@ def initialize_datadir(dirname, n, chain):
         f.write("port=" + str(p2p_port(n)) + "\n")
         f.write("rpcport=" + str(rpc_port(n)) + "\n")
         f.write("fallbackfee=0.0002\n")
+        # Pepecoin: the node's fee and dust defaults are Pepecoin's (0.01 PEP per kB, dust limits of
+        # 0.01 and 0.001 PEP). The inherited Bitcoin and Dogecoin tests are written for Bitcoin's scale,
+        # so their nodes run with Bitcoin's policy. feature_pepecoin_policy.py tests the defaults.
+        f.write("minrelaytxfee=0.00001\n")
+        f.write("incrementalrelayfee=0.00001\n")
+        f.write("blockmintxfee=0.00001\n")
+        f.write("mintxfee=0.00001\n")
+        f.write("maxtxfee=0.1\n")
+        f.write("dustlimit=0\n")
+        f.write("harddustlimit=0\n")
         f.write("server=1\n")
         f.write("keypool=1\n")
         f.write("discover=0\n")

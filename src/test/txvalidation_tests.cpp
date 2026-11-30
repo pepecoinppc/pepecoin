@@ -163,7 +163,7 @@ BOOST_FIXTURE_TEST_CASE(pepecoin_main_identity_and_eras, BasicTestingSetup)
         BOOST_CHECK_EQUAL(c.nPowTargetTimespan,60);
         BOOST_CHECK_EQUAL(c.nPowTargetSpacing,60);
         BOOST_CHECK(c.fSimplifiedRewards);
-        BOOST_CHECK(c.defaultAssumeValid.IsNull());
+        BOOST_CHECK_EQUAL(c.defaultAssumeValid, uint256S("0x479d8f991b543cfd785f0a479ffbb2de18987a5d0ba7af33707ba69bc1a5f8b8"));
         BOOST_CHECK_EQUAL(c.SegwitHeight, std::numeric_limits<int>::max());
         BOOST_CHECK_EQUAL(c.CSVHeight, std::numeric_limits<int>::max());
     }

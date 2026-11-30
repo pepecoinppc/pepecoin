@@ -9,6 +9,8 @@
 #include <util/system.h>
 
 static std::atomic<bool> g_initial_block_download_completed(false);
+// Pepecoin: segwit is not active on Pepecoin, and v1.1.0 nodes do not offer NODE_WITNESS.
+static std::atomic<bool> g_witness_desirable(true);
 
 namespace NetMsgType {
 const char *VERSION="version";
@@ -136,10 +138,15 @@ bool CMessageHeader::IsCommandValid() const
 
 
 ServiceFlags GetDesirableServiceFlags(ServiceFlags services) {
+    const ServiceFlags witness = g_witness_desirable ? NODE_WITNESS : NODE_NONE;
     if ((services & NODE_NETWORK_LIMITED) && g_initial_block_download_completed) {
-        return ServiceFlags(NODE_NETWORK_LIMITED | NODE_WITNESS);
+        return ServiceFlags(NODE_NETWORK_LIMITED | witness);
     }
-    return ServiceFlags(NODE_NETWORK | NODE_WITNESS);
+    return ServiceFlags(NODE_NETWORK | witness);
+}
+
+void SetServiceFlagsWitnessDesirable(bool desirable) {
+    g_witness_desirable = desirable;
 }
 
 void SetServiceFlagsIBDCache(bool state) {

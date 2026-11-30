@@ -1779,7 +1779,14 @@ void CConnman::ThreadDNSAddressSeed()
                 continue;
             }
             unsigned int nMaxIPs = 256; // Limits number of IPs learned from a DNS seed
-            if (LookupHost(host, vIPs, nMaxIPs, true)) {
+            bool resolved = LookupHost(host, vIPs, nMaxIPs, true) && !vIPs.empty();
+            // Pepecoin: not every Pepecoin DNS seed answers the x<flags> subdomain (v1.1.0 asked the
+            // seed name itself), so ask the seed itself when the subdomain gives nothing.
+            if (!resolved && resolveSource.SetInternal(seed)) {
+                vIPs.clear();
+                resolved = LookupHost(seed, vIPs, nMaxIPs, true) && !vIPs.empty();
+            }
+            if (resolved) {
                 for (const CNetAddr& ip : vIPs) {
                     int nOneDay = 24*3600;
                     CAddress addr = CAddress(CService(ip, Params().GetDefaultPort()), requiredServiceBits);

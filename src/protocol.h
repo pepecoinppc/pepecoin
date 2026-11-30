@@ -337,6 +337,9 @@ ServiceFlags GetDesirableServiceFlags(ServiceFlags services);
 /** Set the current IBD status in order to figure out the desirable service flags */
 void SetServiceFlagsIBDCache(bool status);
 
+/** Pepecoin: whether peers must offer NODE_WITNESS (only where segwit can activate) */
+void SetServiceFlagsWitnessDesirable(bool desirable);
+
 /**
  * A shortcut for (services & GetDesirableServiceFlags(services))
  * == GetDesirableServiceFlags(services), ie determines whether the given

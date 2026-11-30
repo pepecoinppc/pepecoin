@@ -273,6 +273,9 @@ static RPCHelpMan getnewaddress()
 
     CTxDestination dest;
     std::string error;
+    if (output_type != OutputType::LEGACY && !SegwitOutputsAllowed()) {
+        throw JSONRPCError(RPC_WALLET_KEYPOOL_RAN_OUT, SEGWIT_NOT_ACTIVE_ERROR);
+    }
     if (!pwallet->GetNewDestination(output_type, label, dest, error)) {
         throw JSONRPCError(RPC_WALLET_KEYPOOL_RAN_OUT, error);
     }
@@ -318,6 +321,9 @@ static RPCHelpMan getrawchangeaddress()
 
     CTxDestination dest;
     std::string error;
+    if (output_type != OutputType::LEGACY && !SegwitOutputsAllowed()) {
+        throw JSONRPCError(RPC_WALLET_KEYPOOL_RAN_OUT, SEGWIT_NOT_ACTIVE_ERROR);
+    }
     if (!pwallet->GetNewChangeDestination(output_type, dest, error)) {
         throw JSONRPCError(RPC_WALLET_KEYPOOL_RAN_OUT, error);
     }
@@ -1015,6 +1021,10 @@ static RPCHelpMan addmultisigaddress()
         if (!ParseOutputType(request.params[3].get_str(), output_type)) {
             throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, strprintf("Unknown address type '%s'", request.params[3].get_str()));
         }
+    }
+    // Pepecoin: segwit never activates on Pepecoin mainnet and testnet; such outputs could not be spent safely.
+    if (output_type != OutputType::LEGACY && !SegwitOutputsAllowed()) {
+        throw JSONRPCError(RPC_INVALID_PARAMETER, SEGWIT_NOT_ACTIVE_ERROR);
     }
 
     // Construct using pay-to-script-hash:

@@ -9,7 +9,9 @@ from decimal import Decimal
 from test_framework.messages import COIN
 from test_framework.test_framework import BitcoinTestFramework
 
-MAX_FEE_FILTER = Decimal(9170997) / COIN
+# Pepecoin: the fee filter buckets start at half of Pepecoin's default relay fee (0.001 PEP/kB), so the
+# largest bucket differs from Bitcoin's 9170997.
+MAX_FEE_FILTER = Decimal(9452957) / COIN
 NORMAL_FEE_FILTER = Decimal(100) / COIN
 
 

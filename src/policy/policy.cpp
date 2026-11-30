@@ -30,6 +30,9 @@ CAmount GetDustThreshold(const CTxOut& txout, const CFeeRate& dustRelayFeeIn)
     if (txout.scriptPubKey.IsUnspendable())
         return 0;
 
+    // Pepecoin: the hard dust limit (v1.1.0) is the floor; Bitcoin's size-based threshold is kept above it.
+    const CAmount hard_dust_limit = nHardDustLimit;
+
     size_t nSize = GetSerializeSize(txout);
     int witnessversion = 0;
     std::vector<unsigned char> witnessprogram;
@@ -42,7 +45,7 @@ CAmount GetDustThreshold(const CTxOut& txout, const CFeeRate& dustRelayFeeIn)
         nSize += (32 + 4 + 1 + 107 + 4); // the 148 mentioned above
     }
 
-    return dustRelayFeeIn.GetFee(nSize);
+    return std::max(hard_dust_limit, dustRelayFeeIn.GetFee(nSize));
 }
 
 bool IsDust(const CTxOut& txout, const CFeeRate& dustRelayFeeIn)
@@ -289,4 +292,16 @@ int64_t GetVirtualTransactionSize(const CTransaction& tx, int64_t nSigOpCost, un
 int64_t GetVirtualTransactionInputSize(const CTxIn& txin, int64_t nSigOpCost, unsigned int bytes_per_sigop)
 {
     return GetVirtualTransactionSize(GetTransactionInputWeight(txin), nSigOpCost, bytes_per_sigop);
+}
+
+CAmount nDustLimit = DEFAULT_DUST_LIMIT;
+CAmount nHardDustLimit = DEFAULT_HARD_DUST_LIMIT;
+
+CAmount GetPepecoinDustFee(const std::vector<CTxOut>& vout, CAmount dust_limit)
+{
+    CAmount fee = 0;
+    for (const CTxOut& txout : vout) {
+        if (!txout.scriptPubKey.IsUnspendable() && txout.nValue < dust_limit) fee += dust_limit;
+    }
+    return fee;
 }

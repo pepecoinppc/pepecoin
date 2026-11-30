@@ -12,14 +12,20 @@
 #include <script/standard.h>
 
 #include <string>
+#include <vector>
 
 class CCoinsViewCache;
 class CTxOut;
 
-/** Default for -blockmaxweight, which controls the range of block weights the mining code will create **/
-static const unsigned int DEFAULT_BLOCK_MAX_WEIGHT = MAX_BLOCK_WEIGHT - 4000;
+/** Pepecoin: recommended transaction fee (0.01 PEP per kB), the base of every fee default, as in v1.1.0. */
+static const CAmount RECOMMENDED_MIN_TX_FEE = COIN / 100;
+
+/** Default for -blockmaxweight, which controls the range of block weights the mining code will create.
+ *  Pepecoin: 3,000,000 (750 kB) as in v1.1.0. The consensus size limit counts the AuxPoW too, and this
+ *  leaves room for it. **/
+static const unsigned int DEFAULT_BLOCK_MAX_WEIGHT = 3000000;
 /** Default for -blockmintxfee, which sets the minimum feerate for a transaction in blocks created by mining code **/
-static const unsigned int DEFAULT_BLOCK_MIN_TX_FEE = 1000;
+static const unsigned int DEFAULT_BLOCK_MIN_TX_FEE = (unsigned int) RECOMMENDED_MIN_TX_FEE;
 /** The maximum weight for transactions we're willing to relay/mine */
 static const unsigned int MAX_STANDARD_TX_WEIGHT = 400000;
 /** The minimum non-witness size for transactions we're willing to relay/mine (1 segwit input + 1 P2WPKH output = 82 bytes) */
@@ -31,7 +37,7 @@ static const unsigned int MAX_STANDARD_TX_SIGOPS_COST = MAX_BLOCK_SIGOPS_COST/5;
 /** Default for -maxmempool, maximum megabytes of mempool memory usage */
 static const unsigned int DEFAULT_MAX_MEMPOOL_SIZE = 300;
 /** Default for -incrementalrelayfee, which sets the minimum feerate increase for mempool limiting or BIP 125 replacement **/
-static const unsigned int DEFAULT_INCREMENTAL_RELAY_FEE = 1000;
+static const unsigned int DEFAULT_INCREMENTAL_RELAY_FEE = (unsigned int) (RECOMMENDED_MIN_TX_FEE / 100);
 /** Default for -bytespersigop */
 static const unsigned int DEFAULT_BYTES_PER_SIGOP = 20;
 /** Default for -permitbaremultisig */
@@ -50,6 +56,15 @@ static const unsigned int MAX_STANDARD_P2WSH_SCRIPT_SIZE = 3600;
  * only increase the dust limit after prior releases were already not creating
  * outputs below the new threshold */
 static const unsigned int DUST_RELAY_TX_FEE = 3000;
+/**
+ * Pepecoin: default soft dust limit (-dustlimit), as in v1.1.0. Each output below it must add the limit
+ * to the transaction's fee for relay and for the wallet.
+ */
+static const CAmount DEFAULT_DUST_LIMIT = RECOMMENDED_MIN_TX_FEE;
+/**
+ * Pepecoin: default hard dust limit (-harddustlimit), as in v1.1.0. Outputs below it are not standard.
+ */
+static const CAmount DEFAULT_HARD_DUST_LIMIT = DEFAULT_DUST_LIMIT / 10;
 /**
  * Standard script verification flags that standard transactions will comply
  * with. However scripts violating these flags may still be present in valid
@@ -121,5 +136,12 @@ static inline int64_t GetVirtualTransactionInputSize(const CTxIn& tx)
 {
     return GetVirtualTransactionInputSize(tx, 0, 0);
 }
+
+/** Pepecoin: the soft and hard dust limits in effect (-dustlimit, -harddustlimit). */
+extern CAmount nDustLimit;
+extern CAmount nHardDustLimit;
+
+/** Pepecoin: the extra fee for outputs below the soft dust limit: the limit for each such output (v1.1.0). */
+CAmount GetPepecoinDustFee(const std::vector<CTxOut>& vout, CAmount dust_limit);
 
 #endif // BITCOIN_POLICY_POLICY_H

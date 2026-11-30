@@ -730,8 +730,11 @@ static RPCHelpMan getblocktemplate()
         // TODO: Maybe recheck connections/IBD and (if something wrong) send an expires-immediately template to stop miners?
     }
 
-    // GBT must be called with 'segwit' set in the rules
-    if (setClientRules.count("segwit") != 1) {
+    // GBT must be called with 'segwit' set in the rules, where segwit is active.
+    // Pepecoin: deviation from Dogecoin 1.21 and Bitcoin, which ask for it always. Segwit is not active
+    // on Pepecoin, v1.1.0 never asked for the rule, and pool software such as YIIMP sends none unless its
+    // segwit mode is on: the error would stop such a pool as soon as it runs this node.
+    if (::ChainActive().Height() + 1 >= Params().GetConsensus().SegwitHeight && setClientRules.count("segwit") != 1) {
         throw JSONRPCError(RPC_INVALID_PARAMETER, "getblocktemplate must be called with the segwit rule set (call with {\"rules\": [\"segwit\"]})");
     }
 
@@ -823,7 +826,8 @@ static RPCHelpMan getblocktemplate()
     result.pushKV("capabilities", aCaps);
 
     UniValue aRules(UniValue::VARR);
-    aRules.push_back("csv");
+    // Pepecoin: list "csv" only where CSV is active (it is not on Pepecoin mainnet and testnet).
+    if (pindexPrev->nHeight + 1 >= consensusParams.CSVHeight) aRules.push_back("csv");
     if (!fPreSegWit) aRules.push_back("!segwit");
     UniValue vbavailable(UniValue::VOBJ);
     for (int j = 0; j < (int)Consensus::MAX_VERSION_BITS_DEPLOYMENTS; ++j) {
