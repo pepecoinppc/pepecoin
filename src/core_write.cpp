@@ -173,7 +173,9 @@ void ScriptPubKeyToUniv(const CScript& scriptPubKey,
     if (fIncludeHex)
         out.pushKV("hex", HexStr(scriptPubKey));
 
-    if (!ExtractDestinations(scriptPubKey, type, addresses, nRequired) || type == TxoutType::PUBKEY) {
+    // Pepecoin: P2PK outputs keep their address and reqSigs, as v1.1.0 shows them; merge-mined coinbases
+    // (getauxblock) pay to P2PK, and explorers and pools read the address.
+    if (!ExtractDestinations(scriptPubKey, type, addresses, nRequired)) {
         out.pushKV("type", GetTxnOutputType(type));
         return;
     }

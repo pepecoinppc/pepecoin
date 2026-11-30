@@ -123,6 +123,10 @@ static RPCHelpMan createmultisig()
         if (!ParseOutputType(request.params[2].get_str(), output_type)) {
             throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, strprintf("Unknown address type '%s'", request.params[2].get_str()));
         }
+        // Pepecoin: no segwit addresses where segwit never activates; a miner could spend such outputs.
+        if (output_type != OutputType::LEGACY && Params().GetConsensus().SegwitHeight == std::numeric_limits<int>::max()) {
+            throw JSONRPCError(RPC_INVALID_PARAMETER, "segwit is not active on this chain, only legacy addresses are available");
+        }
     }
 
     // Construct using pay-to-script-hash:

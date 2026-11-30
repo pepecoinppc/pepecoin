@@ -2,14 +2,13 @@
 # Copyright (c) 2014-2015 Daniel Kraft
 # Distributed under the MIT software license, see the accompanying
 # file COPYING or http://www.opensource.org/licenses/mit-license.php.
-"""Pepecoin: the merge-mining RPCs getauxblock, createauxblock and submitauxblock.
+"""Pepecoin: the getauxblock merge-mining RPC (createauxblock: rpc_createauxblock.py).
 
-Ported from Pepecoin v1.1.0's qa/rpc-tests/getauxblock.py and createauxblock.py, plus a check that
+Ported from Pepecoin v1.1.0's qa/rpc-tests/getauxblock.py, plus a check that
 getauxblock and wallet payments at the same time do not deadlock (the wallet lock fix)."""
 
 import threading
 import time
-from decimal import Decimal
 
 from test_framework.auxpow import compute_auxpow, reverse_hex
 from test_framework.test_framework import BitcoinTestFramework
@@ -87,19 +86,11 @@ class GetAuxBlockTest(BitcoinTestFramework):
         assert node1.getauxblock(nmc['hash'], compute_auxpow(nmc['hash'], reverse_hex(nmc['_target']), True))
         self.sync_all()
 
-        self.log.info("createauxblock and submitauxblock pay the given address")
-        address = node1.getnewaddress()
-        auxblock = node0.createauxblock(address)
-        assert_equal(auxblock['chainid'], CHAIN_ID)
-        assert_equal(node0.createauxblock(address), auxblock)
-        assert_raises_rpc_error(-8, "Invalid coinbase payout address", node0.createauxblock, "x")
-        target = reverse_hex(auxblock['target'])
-        assert not node0.submitauxblock(auxblock['hash'], compute_auxpow(auxblock['hash'], target, False))
-        assert node0.submitauxblock(auxblock['hash'], compute_auxpow(auxblock['hash'], target, True))
-        self.sync_all()
-        coinbase = node1.getblock(auxblock['hash'], 2)['tx'][0]
-        assert_equal(coinbase['vout'][0]['scriptPubKey']['addresses'], [address])
-        assert coinbase['vout'][0]['value'] >= Decimal("250000")
+        self.log.info("getblock shows the P2PK payout address of the merge-mined coinbase, as v1.1.0")
+        coinbase = node1.getblock(nmc['hash'], 2)['tx'][0]
+        assert_equal(coinbase['vout'][0]['scriptPubKey']['type'], "pubkey")
+        assert_equal(len(coinbase['vout'][0]['scriptPubKey']['addresses']), 1)
+        assert_equal(coinbase['vout'][0]['scriptPubKey']['reqSigs'], 1)
 
         self.log.info("getauxblock and wallet payments at the same time do not deadlock")
         # -keypool=1 makes each getauxblock top up the key pool, so the lock orders meet often.

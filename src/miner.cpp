@@ -77,6 +77,11 @@ static BlockAssembler::Options DefaultOptions()
     // If -blockmaxweight is not given, limit to DEFAULT_BLOCK_MAX_WEIGHT
     BlockAssembler::Options options;
     options.nBlockMaxWeight = gArgs.GetArg("-blockmaxweight", DEFAULT_BLOCK_MAX_WEIGHT);
+    // Pepecoin: v1.1.0's -blockmaxsize (bytes) still works when -blockmaxweight is not given. Blocks
+    // carry no witness data on Pepecoin, so a size of n bytes is a weight of 4n.
+    if (!gArgs.IsArgSet("-blockmaxweight") && gArgs.IsArgSet("-blockmaxsize")) {
+        options.nBlockMaxWeight = gArgs.GetArg("-blockmaxsize", DEFAULT_BLOCK_MAX_WEIGHT / WITNESS_SCALE_FACTOR) * WITNESS_SCALE_FACTOR;
+    }
     CAmount n = 0;
     if (gArgs.IsArgSet("-blockmintxfee")) {
         if (ParseMoney(gArgs.GetArg("-blockmintxfee", ""), n) && n <= MAX_FEE_RATE) {

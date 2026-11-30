@@ -246,6 +246,47 @@ static RPCHelpMan getblockcount()
     };
 }
 
+// Pepecoin: getcoincount, as v1.1.0 (used by explorers): coins issued up to a height on the mainnet
+// schedule, in whole PEP.
+static CAmount PepecoinCoinsOver(int64_t& height, int64_t first_block, CAmount subsidy)
+{
+    const int64_t blocks_in_range = height - first_block;
+    if (blocks_in_range <= 0) return 0;
+    height -= blocks_in_range;
+    return subsidy * blocks_in_range;
+}
+
+static RPCHelpMan getcoincount()
+{
+    return RPCHelpMan{"getcoincount",
+                "\nReturns the number of coins mined in the longest blockchain.\n",
+                {
+                    {"height", RPCArg::Type::NUM, /* default */ "current block height", "Block height for which to report coins mined."},
+                },
+                RPCResult{
+                    RPCResult::Type::NUM, "", "The coin count"},
+                RPCExamples{
+                    HelpExampleCli("getcoincount", "")
+            + HelpExampleRpc("getcoincount", "12345")
+                },
+        [&](const RPCHelpMan& self, const JSONRPCRequest& request) -> UniValue
+{
+    LOCK(cs_main);
+    // v1.1.0 reads the height as an unsigned 32-bit number.
+    int64_t height = request.params[0].isNull() ? ::ChainActive().Height() : (uint32_t)request.params[0].get_int();
+    CAmount total = 0;
+    total += PepecoinCoinsOver(height, 600000, 10000);
+    total += PepecoinCoinsOver(height, 500000, 15625);
+    total += PepecoinCoinsOver(height, 400000, 31250);
+    total += PepecoinCoinsOver(height, 300000, 62500);
+    total += PepecoinCoinsOver(height, 200000, 125000);
+    total += PepecoinCoinsOver(height, 100000, 250000);
+    total += PepecoinCoinsOver(height, 0, 500000);
+    return total;
+},
+    };
+}
+
 static RPCHelpMan getbestblockhash()
 {
     return RPCHelpMan{"getbestblockhash",
@@ -951,6 +992,10 @@ static RPCHelpMan getblock()
                     {RPCResult::Type::NUM, "difficulty", "The difficulty"},
                     {RPCResult::Type::STR_HEX, "chainwork", "Expected number of hashes required to produce the chain up to this block (in hex)"},
                     {RPCResult::Type::NUM, "nTx", "The number of transactions in the block"},
+                    {RPCResult::Type::OBJ, "auxpow", /* optional */ true, "The AuxPoW of a merge-mined block (Pepecoin)",
+                    {
+                        {RPCResult::Type::ELISION, "", "tx (the parent coinbase), index, chainindex, merklebranch, chainmerklebranch, parentblock"},
+                    }},
                     {RPCResult::Type::STR_HEX, "previousblockhash", "The hash of the previous block"},
                     {RPCResult::Type::STR_HEX, "nextblockhash", "The hash of the next block"},
                 }},
@@ -2508,6 +2553,7 @@ static const CRPCCommand commands[] =
     { "blockchain",         "getchaintxstats",        &getchaintxstats,        {"nblocks", "blockhash"} },
     { "blockchain",         "getblockstats",          &getblockstats,          {"hash_or_height", "stats"} },
     { "blockchain",         "getbestblockhash",       &getbestblockhash,       {} },
+    { "blockchain",         "getcoincount",           &getcoincount,           {"height"} },
     { "blockchain",         "getblockcount",          &getblockcount,          {} },
     { "blockchain",         "getblock",               &getblock,               {"blockhash","verbosity|verbose"} },
     { "blockchain",         "getblockhash",           &getblockhash,           {"height"} },

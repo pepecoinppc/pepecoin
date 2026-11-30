@@ -11,7 +11,7 @@
 
 #include <string>
 
-const std::string CURRENCY_UNIT = "DOGE"; // One formatted unit
+const std::string CURRENCY_UNIT = "PEPE"; // One formatted unit
 const std::string CURRENCY_ATOM = "koinu"; // One indivisible minimum value unit
 
 // Dogecoin: Bitcoin uses MAX_MONEY as the maximum fee rate, but that leads to

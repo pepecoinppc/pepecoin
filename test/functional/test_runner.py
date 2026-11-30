@@ -107,6 +107,7 @@ BASE_SCRIPTS = [
     # Pepecoin
     'feature_pepecoin_policy.py',
     'rpc_getauxblock.py',
+    'rpc_createauxblock.py',
     # Scripts that are run by default.
     # Longest test should go first, to favor running tests in parallel
     'wallet_hd.py',

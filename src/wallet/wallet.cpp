@@ -2882,7 +2882,15 @@ bool CWallet::CreateTransactionInternal(
                         coin_selection_params.tx_noinputs_size += ::GetSerializeSize(txout, PROTOCOL_VERSION);
                     }
 
-                    if (IsDust(txout, chain().relayDustFee()))
+                    // Pepecoin: no payments to witness programs where segwit is not active (a miner
+                    // could take them), and none below the soft dust limit (v1.1.0 refused them too).
+                    int witness_version;
+                    std::vector<unsigned char> witness_program;
+                    if (!SegwitOutputsAllowed() && txout.scriptPubKey.IsWitnessProgram(witness_version, witness_program)) {
+                        error = Untranslated(SEGWIT_NOT_ACTIVE_ERROR);
+                        return false;
+                    }
+                    if (IsDust(txout, chain().relayDustFee()) || (!txout.scriptPubKey.IsUnspendable() && txout.nValue < nDustLimit))
                     {
                         if (recipient.fSubtractFeeFromAmount && nFeeRet > 0)
                         {

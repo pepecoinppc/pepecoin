@@ -579,6 +579,24 @@ bool MemPoolAccept::PreChecks(ATMPArgs& args, Workspace& ws)
     if (tx.IsCoinBase())
         return state.Invalid(TxValidationResult::TX_CONSENSUS, "coinbase");
 
+    // Pepecoin: where segwit never activates (Pepecoin mainnet and testnet), refuse witness data and
+    // witness outputs as v1.1.0 does: v1.1.0 peers reject them, and outputs to witness programs could
+    // be taken by a miner.
+    if (Params().GetConsensus().SegwitHeight == std::numeric_limits<int>::max()) {
+        if (tx.HasWitness()) {
+            return state.Invalid(TxValidationResult::TX_NOT_STANDARD, "no-witness-yet");
+        }
+        if (fRequireStandard) {
+            for (const CTxOut& txout : tx.vout) {
+                int witness_version;
+                std::vector<unsigned char> witness_program;
+                if (txout.scriptPubKey.IsWitnessProgram(witness_version, witness_program)) {
+                    return state.Invalid(TxValidationResult::TX_NOT_STANDARD, "scriptpubkey");
+                }
+            }
+        }
+    }
+
     // Rather not work on nonstandard transactions (unless -testnet/-regtest)
     std::string reason;
     if (fRequireStandard && !IsStandardTx(tx, reason))
@@ -2182,10 +2200,17 @@ bool CChainState::ConnectBlock(const CBlock& block, BlockValidationState& state,
                             tx_state.GetRejectReason(), tx_state.GetDebugMessage());
                 return error("%s: Consensus::CheckTxInputs: %s, %s", __func__, tx.GetHash().ToString(), state.ToString());
             }
-            nFees += txfee;
-            if (!MoneyRange(nFees)) {
-                LogPrintf("ERROR: %s: accumulated fee in the block out of range.\n", __func__);
-                return state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, "bad-txns-accumulated-fee-outofrange");
+            if (chainparams.GetConsensus().fPepecoin) {
+                // Pepecoin: v1.1.0 has no limit on the sum of a block's fees (each fee is checked in
+                // CheckTxInputs). Saturate at MAX_MONEY: the coinbase can never pay more than MAX_MONEY,
+                // so the coinbase check below accepts and rejects exactly what v1.1.0 does, without overflow.
+                nFees = std::min<CAmount>(nFees + txfee, MAX_MONEY);
+            } else {
+                nFees += txfee;
+                if (!MoneyRange(nFees)) {
+                    LogPrintf("ERROR: %s: accumulated fee in the block out of range.\n", __func__);
+                    return state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, "bad-txns-accumulated-fee-outofrange");
+                }
             }
 
             // Check that transaction is BIP68 final

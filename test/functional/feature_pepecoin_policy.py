@@ -13,6 +13,7 @@ the wallet makes only legacy addresses and getblocktemplate does not ask for the
 import os
 from decimal import Decimal
 
+from test_framework.messages import CTransaction, CTxInWitness, FromHex
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.test_node import ErrorMatch
 from test_framework.util import assert_equal, assert_raises_rpc_error, assert_greater_than_or_equal
@@ -55,15 +56,36 @@ class PepecoinPolicyTest(BitcoinTestFramework):
         entry = node.getmempoolentry(txid)
         assert_greater_than_or_equal(entry['fees']['base'] * 1000 / entry['vsize'], Decimal("0.01"))
 
-        self.log.info("an output below the soft dust limit adds 0.01 PEP to the fee")
-        txid = node.sendtoaddress(node.getnewaddress(), Decimal("0.005"))
-        entry = node.getmempoolentry(txid)
-        assert_greater_than_or_equal(entry['fees']['base'], Decimal("0.01") + entry['vsize'] * Decimal("0.01") / 1000)
-        tx = node.getrawtransaction(txid, 1)
-        for vout in tx['vout']:
-            # The change is never below the soft dust limit.
-            if vout['value'] != Decimal("0.005"):
+        self.log.info("the wallet refuses payments below the soft dust limit, as v1.1.0")
+        dest = node.getnewaddress()
+        assert_raises_rpc_error(-6, "Transaction amount too small", node.sendtoaddress, dest, Decimal("0.005"))
+        assert_raises_rpc_error(-4, "Transaction amount too small", node.fundrawtransaction,
+                                node.createrawtransaction([], [{dest: Decimal("0.005")}]))
+        assert_raises_rpc_error(-4, "Transaction amount too small", node.walletcreatefundedpsbt, [], [{dest: Decimal("0.005")}])
+        # Subtracting the fee may take a payment below the limit: refused cleanly, not an internal error.
+        assert_raises_rpc_error(-6, "too small to send after the fee has been deducted",
+                                node.sendtoaddress, dest, Decimal("0.0105"), "", "", True)
+        assert_raises_rpc_error(-6, "too small to send after the fee has been deducted",
+                                node.sendmany, "", {dest: Decimal("0.0105"), node.getnewaddress(): 1}, 0, "", [dest])
+        txid = node.sendtoaddress(dest, Decimal("0.5"), "", "", True)
+        assert txid in node.getrawmempool()
+        # Change never ends below the soft dust limit.
+        for i in range(5):
+            tx = node.getrawtransaction(node.sendtoaddress(node.getnewaddress(), Decimal("0.03") + Decimal(i) / 1000), 1)
+            for vout in tx['vout']:
                 assert_greater_than_or_equal(vout['value'], Decimal("0.01"))
+
+        self.log.info("sendrawtransaction allows ordinary Pepecoin fees (default maxfeerate 100 PEP/kB)")
+        utxo = [u for u in node.listunspent() if u['amount'] > 100][0]
+        raw = node.createrawtransaction([{"txid": utxo['txid'], "vout": utxo['vout']}],
+                                        [{node.getnewaddress("", "legacy"): utxo['amount'] - 1}])
+        res = node.testmempoolaccept([node.signrawtransactionwithwallet(raw)['hex']])[0]
+        assert res['allowed'], res
+
+        self.log.info("getcoincount and bloom filters, as v1.1.0")
+        assert_equal(node.getcoincount(), 500000 * node.getblockcount())
+        assert_equal(node.getcoincount(100), 500000 * 100)
+        assert "BLOOM" in node.getnetworkinfo()['localservicesnames']
 
         self.log.info("relay: the soft dust fee is required, the hard dust limit is enforced")
         utxo = [u for u in node.listunspent() if u['amount'] > 100][0]
@@ -99,6 +121,30 @@ class PepecoinPolicyTest(BitcoinTestFramework):
         node1 = self.nodes[1]
         self.connect_nodes(1, 2)
         node1.generate(1)  # out of initial block download
+
+        self.log.info("-segwitheight=-1: no payments to segwit addresses, createmultisig legacy only")
+        node1.generate(241)
+        self.sync_blocks(self.nodes[1:])
+        assert_raises_rpc_error(-6, "segwit is not active", node1.sendtoaddress, node.getnewaddress("", "bech32"), 1)
+        assert_raises_rpc_error(-8, "segwit is not active", node1.createmultisig, 1, [pubkey], "p2sh-segwit")
+        assert_raises_rpc_error(-8, "segwit is not active", node1.createmultisig, 1, [pubkey], "bech32")
+        node1.createmultisig(1, [pubkey], "legacy")
+
+        self.log.info("-segwitheight=-1: the mempool refuses witness outputs and witness data, as v1.1.0")
+        utxo = node1.listunspent()[0]
+        raw = node1.createrawtransaction([{"txid": utxo['txid'], "vout": utxo['vout']}],
+                                         [{node.getnewaddress("", "bech32"): utxo['amount'] - 1}])
+        res = node1.testmempoolaccept([node1.signrawtransactionwithwallet(raw)['hex']])[0]
+        assert_equal(res['reject-reason'], "scriptpubkey")
+        raw = node1.createrawtransaction([{"txid": utxo['txid'], "vout": utxo['vout']}],
+                                         [{node1.getnewaddress(): utxo['amount'] - 1}])
+        tx = FromHex(CTransaction(), node1.signrawtransactionwithwallet(raw)['hex'])
+        tx.wit.vtxinwit = [CTxInWitness()]
+        tx.wit.vtxinwit[0].scriptWitness.stack = [b'\x01']
+        res = node1.testmempoolaccept([tx.serialize_with_witness().hex()])[0]
+        assert_equal(res['reject-reason'], "no-witness-yet")
+        res = node1.testmempoolaccept([node1.signrawtransactionwithwallet(raw)['hex']])[0]
+        assert res['allowed'], res
 
         self.log.info("-segwitheight=-1: getblocktemplate works without the segwit rule, as v1.1.0")
         template = node1.getblocktemplate()

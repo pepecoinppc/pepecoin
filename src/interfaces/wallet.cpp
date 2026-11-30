@@ -120,6 +120,8 @@ public:
     {
         LOCK(m_wallet->cs_wallet);
         std::string error;
+        // Pepecoin: the GUI also makes legacy addresses only where segwit is not active.
+        if (type != OutputType::LEGACY && !SegwitOutputsAllowed()) return false;
         return m_wallet->GetNewDestination(type, label, dest, error);
     }
     bool getPubKey(const CScript& script, const CKeyID& address, CPubKey& pub_key) override

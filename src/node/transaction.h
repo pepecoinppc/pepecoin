@@ -17,7 +17,9 @@ struct NodeContext;
  * By default, a transaction with a fee rate higher than this will be rejected
  * by these RPCs and the GUI. This can be overridden with the maxfeerate argument.
  */
-static const CFeeRate DEFAULT_MAX_RAW_TX_FEE_RATE{COIN / 10};
+// Pepecoin: 100 PEP per kB. v1.1.0 capped sendrawtransaction at an absolute fee of 100 PEP; Bitcoin's
+// 0.1 per kB is only ten times Pepecoin's recommended fee and refused ordinary pool and dust-fee payments.
+static const CFeeRate DEFAULT_MAX_RAW_TX_FEE_RATE{100 * COIN};
 
 /**
  * Submit a transaction to the mempool and (optionally) relay it to all P2P peers.
