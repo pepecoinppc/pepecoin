@@ -50,7 +50,7 @@ class WalletLabelsTest(BitcoinTestFramework):
             linked_addresses.add(address_group[0][0])
 
         # send 50 from each address to a third address not in this wallet
-        common_address = "ngLGV6xaxmFHZFB6g6DX7YjMjDY8dnvuTw"
+        common_address = "msf4WtN1YQKXvNtvdFYt9JBnUD2FB41kjr"
         node.sendmany(
             amounts={common_address: 1000000},
             subtractfeefrom=[common_address],
@@ -138,13 +138,13 @@ class WalletLabelsTest(BitcoinTestFramework):
         node.createwallet(wallet_name='watch_only', disable_private_keys=True)
         wallet_watch_only = node.get_wallet_rpc('watch_only')
         BECH32_VALID = {
-            '✔️_VER15_PROG40': 'dcrt10qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqgyxznv',
-            '✔️_VER16_PROG03': 'dcrt1sqqqqqzykzx2',
-            '✔️_VER16_PROB02': 'dcrt1sqqqqp3rq46',
+            '✔️_VER15_PROG40': 'rpep10qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqpz24dw',
+            '✔️_VER16_PROG03': 'rpep1sqqqqqtu3pwe',
+            '✔️_VER16_PROB02': 'rpep1sqqqq3d60w8',
         }
         BECH32_INVALID = {
-            '❌_VER15_PROG41': 'dcrt10qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqzc7xyq',
-            '❌_VER16_PROB01': 'dcrt1sqqpl9r5c',
+            '❌_VER15_PROG41': 'rpep10qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq7e53x6',
+            '❌_VER16_PROB01': 'rpep1sqqtx2wmw',
         }
         for l in BECH32_VALID:
             ad = BECH32_VALID[l]

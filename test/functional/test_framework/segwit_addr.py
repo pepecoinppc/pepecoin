@@ -128,14 +128,14 @@ class TestFrameworkScript(unittest.TestCase):
     def test_segwit_encode_decode(self):
         def test_python_bech32(addr):
             hrp = addr[:4]
-            self.assertEqual(hrp, "dcrt")
+            self.assertEqual(hrp, "rpep")
             (witver, witprog) = decode_segwit_address(hrp, addr)
             self.assertEqual(encode_segwit_address(hrp, witver, witprog), addr)
 
         # P2WPKH
-        test_python_bech32('dcrt1qthmht0k2qnh3wy7336z05lu2km7emzfp7a0j9y')
+        test_python_bech32('rpep1qthmht0k2qnh3wy7336z05lu2km7emzfpxqel4v')
         # P2WSH
-        test_python_bech32('dcrt1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqtlqpp6')
-        test_python_bech32('dcrt1qft5p2uhsdcdc3l2ua4ap5qqfg4pjaqlp250x7us7a8qqhrxrxfsq2qpqzu')
+        test_python_bech32('rpep1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqfkpl3r')
+        test_python_bech32('rpep1qft5p2uhsdcdc3l2ua4ap5qqfg4pjaqlp250x7us7a8qqhrxrxfsqgfq7j9')
         # P2TR
-        test_python_bech32('dcrt1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqz75rcj')
+        test_python_bech32('rpep1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqqh4agt')

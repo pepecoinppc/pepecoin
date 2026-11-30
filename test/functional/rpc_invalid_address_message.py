@@ -8,15 +8,15 @@ from test_framework.test_framework import BitcoinTestFramework
 
 from test_framework.util import assert_raises_rpc_error
 
-BECH32_VALID = 'dcrt1qtmp74ayg7p24uslctssvjm06q5phz4yrrsejrj'
-BECH32_INVALID_BECH32 = 'dcrt1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqhzy0as'
-BECH32_INVALID_BECH32M = 'dcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7k5c6ejn'
-BECH32_INVALID_VERSION = 'dcrt130xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vq72wpd7'
-BECH32_INVALID_SIZE = 'dcrt1s0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7v8n0nx0muaewav254t575s'
-BECH32_INVALID_V0_SIZE = 'dcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kqq2z6vya'
+BECH32_VALID = 'rpep1qtmp74ayg7p24uslctssvjm06q5phz4yrmd0ln6'
+BECH32_INVALID_BECH32 = 'rpep1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vq4t93df'
+BECH32_INVALID_BECH32M = 'rpep1qw508d6qejxtdg4y5r3zarvary0c5xw7kv9v5zm'
+BECH32_INVALID_VERSION = 'rpep130xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqur0la8'
+BECH32_INVALID_SIZE = 'rpep1s0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7v8n0nx0muaewav25fs9vfc'
+BECH32_INVALID_V0_SIZE = 'rpep1qw508d6qejxtdg4y5r3zarvary0c5xw7kqqqd4jre'
 BECH32_INVALID_PREFIX = 'dc1pw508d6qejxtdg4y5r3zarvary0c5xw7kw508d6qejxtdg4y5r3zarvary0c5xw7k52pzt8'
 
-BASE58_VALID = 'ngLGV6xaxmFHZFB6g6DX7YjMjDY8dnvuTw'
+BASE58_VALID = 'msf4WtN1YQKXvNtvdFYt9JBnUD2FB41kjr'
 BASE58_INVALID_PREFIX = '17VZNX1SN5NtKa8UQFxwQbFeFc3iqRYhem'
 
 INVALID_ADDRESS = 'asfah14i8fajz0123f'

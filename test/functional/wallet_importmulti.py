@@ -580,7 +580,7 @@ class ImportMultiTest(BitcoinTestFramework):
         # Test ranged descriptor fails if range is not specified
         xpriv = "tprv8ZgxMBicQKsPeuVhWwi6wuMQGfPKi9Li5GtX35jVNknACgqe3CY4g5xgkfDDJcmtF7o1QnxWDRYw4H5P26PXq7sbcUkEqeR4fg3Kxp2tigg"
         addresses = ["2N7yv4p8G8yEaPddJxY41kPihnWvs39qCMf", "2MsHxyb2JS3pAySeNUsJ7mNnurtpeenDzLA"] # hdkeypath=m/0'/0'/0' and 1'
-        addresses += ["dcrt1qrd3n235cj2czsfmsuvqqpr3lu6lg0ju7457acd", "dcrt1qfqeppuvj0ww98r6qghmdkj70tv8qpchej4fece"] # wpkh subscripts corresponding to the above addresses
+        addresses += ["rpep1qrd3n235cj2czsfmsuvqqpr3lu6lg0ju7dfgsg9", "rpep1qfqeppuvj0ww98r6qghmdkj70tv8qpche2gl5g3"] # wpkh subscripts corresponding to the above addresses
         desc = "sh(wpkh(" + xpriv + "/0'/0'/*'" + "))"
         self.log.info("Ranged descriptor import should fail without a specified range")
         self.test_importmulti({"desc": descsum_create(desc),
@@ -617,7 +617,7 @@ class ImportMultiTest(BitcoinTestFramework):
                               success=False, error_code=-8, error_message='Range is too large')
 
         # Test importing a descriptor containing a WIF private key
-        wif_priv = "ckoGoQaRoRzQAHi2ccXkzHMBN5nc1zD7PJ2wNsAuw9xMVG3kovDo"
+        wif_priv = "cTe1f5rdT8A8DFgVWTjyPwACsDPJM9ff4QngFxUixCSvvbg1x6sh"
         address = "2MuhcG52uHPknxDgmGPsV18jSHFBnnRgjPg"
         desc = "sh(wpkh(" + wif_priv + "))"
         self.log.info("Should import a descriptor with a WIF private key as spendable")
@@ -839,11 +839,11 @@ class ImportMultiTest(BitcoinTestFramework):
         assert_equal(wrpc.getwalletinfo()["private_keys_enabled"], False)
         xpub = "tpubDAXcJ7s7ZwicqjprRaEWdPoHKrCS215qxGYxpusRLLmJuT69ZSicuGdSfyvyKpvUNYBW1s2U3NSrT6vrCYB9e6nZUEvrqnwXPF8ArTCRXMY"
         addresses = [
-            'dcrt1qtmp74ayg7p24uslctssvjm06q5phz4yrrsejrj', # m/0'/0'/0
-            'dcrt1q8vprchan07gzagd5e6v9wd7azyucksq2r5lqxe', # m/0'/0'/1
-            'dcrt1qtuqdtha7zmqgcrr26n2rqxztv5y8rafjyf7x0z', # m/0'/0'/2
-            'dcrt1qau64272ymawq26t90md6an0ps99qkrse3t6q93', # m/0'/0'/3
-            'dcrt1qsg97266hrh6cpmutqen8s4s962aryy77hdwnc3', # m/0'/0'/4
+            'rpep1qtmp74ayg7p24uslctssvjm06q5phz4yrmd0ln6', # m/0'/0'/0
+            'rpep1q8vprchan07gzagd5e6v9wd7azyucksq2mffdk3', # m/0'/0'/1
+            'rpep1qtuqdtha7zmqgcrr26n2rqxztv5y8rafju5gtl2', # m/0'/0'/2
+            'rpep1qau64272ymawq26t90md6an0ps99qkrsefkvd4e', # m/0'/0'/3
+            'rpep1qsg97266hrh6cpmutqen8s4s962aryy770sc7ge', # m/0'/0'/4
         ]
         result = wrpc.importmulti(
             [{
