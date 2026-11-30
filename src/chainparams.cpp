@@ -680,12 +680,12 @@ public:
         consensus.fAllowLegacyBlocks = true;
         consensus.fDigishieldDifficultyCalculation = false;
         consensus.nHeightEffective = 0;
-        consensus.nPowTargetSpacing = 1;
+        // 60 second blocks as in Dogecoin Core 1.21's regtest (Pepecoin v1.1.0 used 1 second). The
+        // spacing sets the block download timeout and the assumevalid burial depth, which the inherited
+        // P2P tests rely on; with fPowNoRetargeting it does not change the difficulty.
+        consensus.nPowTargetSpacing = 60;
         consensus.nPowTargetTimespan = 4 * 60 * 60;
         consensus.fPowNoRetargeting = true;
-        // Pepecoin regtest keeps 1 second blocks; scale the assumevalid burial time so that it still
-        // means the same number of blocks as Dogecoin's regtest (60 second blocks).
-        consensus.nAssumeValidMinTime = 60 * 60 * 24 * 7 * 2 / 10 / 60;
         consensus.fPowAllowMinDifficultyBlocks = true;
         consensus.fSimplifiedRewards = true;
         consensus.nMinimumChainWork.SetNull();
@@ -711,7 +711,7 @@ public:
         chainTxData = {};
         m_consensus_eras.clear(); m_consensus_eras[0] = consensus;
         auto era = consensus;
-        era.nHeightEffective=10; era.nPowTargetTimespan=1; era.fDigishieldDifficultyCalculation=true;
+        era.nHeightEffective=10; era.nPowTargetTimespan=60; era.fDigishieldDifficultyCalculation=true;
         m_consensus_eras[10]=era;
         era.nHeightEffective=20; era.fAllowLegacyBlocks=false;
         m_consensus_eras[20]=era;
