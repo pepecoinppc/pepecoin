@@ -683,6 +683,9 @@ public:
         consensus.nPowTargetSpacing = 1;
         consensus.nPowTargetTimespan = 4 * 60 * 60;
         consensus.fPowNoRetargeting = true;
+        // Pepecoin regtest keeps 1 second blocks; scale the assumevalid burial time so that it still
+        // means the same number of blocks as Dogecoin's regtest (60 second blocks).
+        consensus.nAssumeValidMinTime = 60 * 60 * 24 * 7 * 2 / 10 / 60;
         consensus.fPowAllowMinDifficultyBlocks = true;
         consensus.fSimplifiedRewards = true;
         consensus.nMinimumChainWork.SetNull();
@@ -700,8 +703,9 @@ public:
         base58Prefixes[SECRET_KEY] = {239};
         base58Prefixes[EXT_PUBLIC_KEY] = {0x04,0x35,0x87,0xcf};
         base58Prefixes[EXT_SECRET_KEY] = {0x04,0x35,0x83,0x94};
-        bech32_hrp = "rpep"; // segwit is not active on Pepecoin
-        fRequireStandard = false;
+        bech32_hrp = "rpep"; // segwit is not active on Pepecoin mainnet
+        // Dogecoin Core 1.21 regtest enforces standardness (Pepecoin v1.1.0 did not); the inherited policy tests need it.
+        fRequireStandard = true;
         vSeeds.clear(); vFixedSeeds.clear();
         checkpointData = {{{0, consensus.hashGenesisBlock}}};
         chainTxData = {};

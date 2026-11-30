@@ -173,7 +173,6 @@ class AssumeValidTest(BitcoinTestFramework):
         p2p0.send_header_for_blocks(self.blocks[2000:])
         p2p1.send_header_for_blocks(self.blocks[0:2000])
         p2p1.send_header_for_blocks(self.blocks[2000:])
-        p2p2.send_header_for_blocks(self.blocks[0:200])
 
         # Send blocks to node0. Block 102 will be rejected.
         self.send_blocks_until_disconnected(p2p0)
@@ -187,6 +186,9 @@ class AssumeValidTest(BitcoinTestFramework):
         assert_equal(self.nodes[1].getblock(self.nodes[1].getbestblockhash())['height'], 2342)
 
         # Send blocks to node2. Block 242 will be rejected.
+        # Pepecoin: regtest has 1 second blocks, so the block download timeout is about a second.
+        # Send node2 its headers only now, or it times out its block requests while node1 syncs.
+        p2p2.send_header_for_blocks(self.blocks[0:200])
         self.send_blocks_until_disconnected(p2p2)
         self.assert_blockchain_height(self.nodes[2], 241)
 

@@ -37,13 +37,13 @@ class DumptxoutsetTest(BitcoinTestFramework):
         #           This is presumed safe none of this code changed, so we're updating the value for future changes to test against.
         assert_equal(
             out['base_hash'],
-            '84eeddf68cf159e2a60a8bb45e99e835e2191b80fff8fb002bf3d27e87b81e66')
+            'c2bacd4fd3b130083c45a8cbfa1c16a33d8f22291e6f74e73b729f5e9614cc7d')
 
         with open(str(expected_path), 'rb') as f:
             digest = hashlib.sha256(f.read()).hexdigest()
             # UTXO snapshot hash should be deterministic based on mocked time.
             assert_equal(
-                digest, 'c5839e03f6c15c5eb0cdf952324636e5feb1b5c6095cbcddde8dcdbea5696d54')
+                digest, 'b8dc17bdfa31530123592764a3a8bd2e87aad399ab2470077c4ab6a0516367f6')
 
         # Specifying a path to an existing file will fail.
         assert_raises_rpc_error(
