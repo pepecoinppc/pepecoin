@@ -10,6 +10,16 @@ MW_NAMESPACE
 
 bool Keychain::RewindOutput(const Output& output, mw::Coin& coin) const
 {
+    assert(!GetScanSecret().IsNull());
+    if (RewindOutput(output, m_scanSecret, coin)) return true;
+    for (const SecretKey& old_scan_secret : m_oldScanSecrets) {
+        if (RewindOutput(output, old_scan_secret, coin)) return true;
+    }
+    return false;
+}
+
+bool Keychain::RewindOutput(const Output& output, const SecretKey& scan_secret, mw::Coin& coin) const
+{
     if (!output.HasStandardFields()) {
         return false;
     }
@@ -19,8 +29,7 @@ bool Keychain::RewindOutput(const Output& output, mw::Coin& coin) const
     }
 
     try {
-        assert(!GetScanSecret().IsNull());
-        PublicKey shared_secret = output.Ke().Mul(GetScanSecret());
+        PublicKey shared_secret = output.Ke().Mul(scan_secret);
         uint8_t view_tag = Hashed(EHashTag::TAG, shared_secret)[0];
         if (view_tag != output.GetViewTag()) {
             return false;
@@ -30,7 +39,7 @@ bool Keychain::RewindOutput(const Output& output, mw::Coin& coin) const
         PublicKey B_i = output.Ko().Div(SecretKey::FromHash(Hashed(EHashTag::OUT_KEY, t)));
 
         // Check if B_i belongs to wallet
-        StealthAddress address(B_i.Mul(m_scanSecret), B_i);
+        StealthAddress address(B_i.Mul(scan_secret), B_i);
         auto pMetadata = m_spk_man.GetMetadata(address);
         if (!pMetadata) {
             return false;
@@ -66,7 +75,7 @@ bool Keychain::RewindOutput(const Output& output, mw::Coin& coin) const
         rewound_coin.output_id = output.GetOutputID();
         rewound_coin.address = address;
         rewound_coin.shared_secret = boost::make_optional(std::move(t));
-        rewound_coin.spend_key = CalculateOutputKey(rewound_coin);
+        // The spend key is not filled in here: it is derived when the coin is spent.
 
         coin = std::move(rewound_coin);
         return true;
@@ -82,8 +91,7 @@ boost::optional<SecretKey> Keychain::CalculateOutputKey(const mw::Coin& coin) co
         return coin.spend_key;
     }
 
-    // Watch-only or locked wallets will not have the spend secret.
-    if (!HasSpendSecret() || !coin.HasSharedSecret() || !coin.IsMine()) {
+    if (!coin.HasSharedSecret() || !coin.IsMine()) {
         return boost::none;
     }
 
@@ -93,22 +101,33 @@ boost::optional<SecretKey> Keychain::CalculateOutputKey(const mw::Coin& coin) co
             .Total();
     };
 
-    // An address_index of CUSTOM_KEY means the spend key was not generated from the MWEB keychain.
-    // We should lookup the secret key in the wallet DB, instead of calculating by index.
-    if (coin.address_index == CUSTOM_KEY) {
-        if (!coin.HasAddress()) {
-            return boost::none;
-        }
-
+    // Deviation from Litecoin: the address key is looked up in the wallet's key
+    // store first, by the public key of the address the coin was sent to. The
+    // index only gives the right key for the current seed; after `sethdseed` the
+    // coins of the old seed would get a wrong key. A locked wallet returns no key.
+    if (coin.HasAddress()) {
         CKey key;
-        if (!m_spk_man.GetKey(coin.address->B().GetID(), key)) {
-            return boost::none;
+        if (m_spk_man.GetKey(coin.address->B().GetID(), key)) {
+            return derive_output_key(SecretKey(key.begin()), *coin.shared_secret);
         }
-
-        return derive_output_key(SecretKey(key.begin()), *coin.shared_secret);
     }
 
-    return derive_output_key(GetSpendKey(coin.address_index), *coin.shared_secret);
+    // An address_index of CUSTOM_KEY means the spend key was not generated from the
+    // MWEB keychain, so only the key store can provide it.
+    // Watch-only or locked wallets will not have the spend secret.
+    if (coin.address_index == CUSTOM_KEY || !HasSpendSecret()) {
+        return boost::none;
+    }
+
+    // The index gives the key of the current seed. If the coin records the
+    // address it was sent to, that key must be the key of this address; a key
+    // of another seed would sign with a wrong output key without any error here.
+    const SecretKey index_key = GetSpendKey(coin.address_index);
+    if (coin.HasAddress() && !(PublicKey::From(index_key) == coin.address->B())) {
+        return boost::none;
+    }
+
+    return derive_output_key(index_key, *coin.shared_secret);
 }
 
 StealthAddress Keychain::GetStealthAddress(const uint32_t index) const

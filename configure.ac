@@ -78,7 +78,8 @@ dnl Require C++11 or C++17 compiler (no GNU extensions)
 if test "x$use_cxx17" = xyes -o "x$enable_fuzz" = xyes ; then
   AX_CXX_COMPILE_STDCXX([17], [noext], [mandatory])
 else
-  AX_CXX_COMPILE_STDCXX([11], [noext], [mandatory])
+  dnl Pepecoin: C++14, as Litecoin Core, for libmw (MWEB).
+  AX_CXX_COMPILE_STDCXX([14], [noext], [mandatory])
 fi
 
 dnl Check if -latomic is required for <std::atomic>
@@ -1395,6 +1396,10 @@ if test "x$use_zmq" = xyes; then
   esac
 fi
 
+dnl Pepecoin: libmw (MWEB) uses fmt, as in Litecoin Core.
+AC_CHECK_LIB([fmt],[main],[FMT_LIBS=-lfmt],[AC_MSG_ERROR([libfmt missing (needed by MWEB)])])
+AC_SUBST(FMT_LIBS)
+
 dnl univalue check
 
 need_bundled_univalue=yes
@@ -1748,6 +1753,11 @@ fi
 
 ac_configure_args="${ac_configure_args} --disable-shared --with-pic --enable-benchmark=no --with-bignum=no --enable-module-recovery --enable-module-schnorrsig --enable-experimental --disable-openssl-tests"
 AC_CONFIG_SUBDIRS([src/secp256k1])
+
+dnl Pepecoin: secp256k1-zkp for MWEB (libmw). Its configure gets the options above plus its own modules;
+dnl the consensus secp256k1 ignores the modules it does not have.
+ac_configure_args="${ac_configure_args} --enable-module-generator --enable-module-commitment --enable-module-bulletproof --enable-module-aggsig --enable-module-extrakeys --disable-jni"
+AC_CONFIG_SUBDIRS([src/secp256k1-zkp])
 
 AC_OUTPUT
 

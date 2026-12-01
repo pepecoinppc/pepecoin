@@ -2,7 +2,7 @@
 # Distributed under the MIT software license, see the accompanying
 # file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
-DIST_SUBDIRS = secp256k1 univalue
+DIST_SUBDIRS = secp256k1 secp256k1-zkp univalue
 
 AM_LDFLAGS = $(LIBTOOL_LDFLAGS) $(HARDENED_LDFLAGS) $(GPROF_LDFLAGS) $(SANITIZER_LDFLAGS)
 AM_CXXFLAGS = $(DEBUG_CXXFLAGS) $(HARDENED_CXXFLAGS) $(WARN_CXXFLAGS) $(NOWARN_CXXFLAGS) $(ERROR_CXXFLAGS) $(GPROF_CXXFLAGS) $(SANITIZER_CXXFLAGS)
@@ -23,6 +23,18 @@ endif
 BITCOIN_INCLUDES=-I$(builddir) -I$(srcdir)/secp256k1/include $(BDB_CPPFLAGS) $(BOOST_CPPFLAGS) $(LEVELDB_CPPFLAGS)
 
 BITCOIN_INCLUDES += $(UNIVALUE_CFLAGS)
+# MWEB: libmw and secp256k1-zkp from Litecoin Core 0.21.5.8. secp256k1-zkp is linked next to the
+# consensus secp256k1 with every symbol prefixed (libmw/secp256k1-zkp-prefix.h), so it never replaces
+# the consensus library's functions.
+BITCOIN_INCLUDES += -I$(srcdir)/libmw/include -I$(srcdir)/libmw/deps/caches/include -I$(srcdir)/libmw/deps/ghc/include -I$(srcdir)/libmw/deps/mio/include
+LIBMW = libmw.a
+LIBSECP256K1_ZKP = secp256k1-zkp/libsecp256k1.la
+MWEB_ZKP_PREFIX = -include $(abs_srcdir)/libmw/secp256k1-zkp-prefix.h
+MWEB_LIBS = $(LIBMW) $(LIBSECP256K1_ZKP) $(FMT_LIBS)
+LIBMW_CPPFLAGS = -I$(builddir) -I$(srcdir) -I$(srcdir)/libmw/include -I$(srcdir)/libmw/deps/caches/include -I$(srcdir)/libmw/deps/ghc/include -I$(srcdir)/libmw/deps/mio/include -I$(srcdir)/secp256k1-zkp/include $(BOOST_CPPFLAGS) $(MWEB_ZKP_PREFIX)
+
+$(LIBSECP256K1_ZKP): $(srcdir)/libmw/secp256k1-zkp-prefix.h $(wildcard secp256k1-zkp/src/*.h) $(wildcard secp256k1-zkp/src/*.c) $(wildcard secp256k1-zkp/include/*)
+	$(AM_V_at)$(MAKE) $(AM_MAKEFLAGS) -C $(@D) $(@F) CPPFLAGS="-include $(abs_builddir)/secp256k1-zkp/src/libsecp256k1-config.h $(MWEB_ZKP_PREFIX)"
 
 LIBBITCOIN_SERVER=libbitcoin_server.a
 LIBBITCOIN_COMMON=libbitcoin_common.a
@@ -159,6 +171,13 @@ BITCOIN_CORE_H = \
   memusage.h \
   merkleblock.h \
   miner.h \
+  mweb/mweb_db.h \
+  mweb/mweb_miner.h \
+  mweb/mweb_models.h \
+  mweb/mweb_node.h \
+  mweb/mweb_policy.h \
+  mweb/mweb_transact.h \
+  mweb/mweb_wallet.h \
   net.h \
   net_permissions.h \
   net_processing.h \
@@ -203,6 +222,7 @@ BITCOIN_CORE_H = \
   script/sign.h \
   script/signingprovider.h \
   script/standard.h \
+  script/address.h \
   shutdown.h \
   signet.h \
   streams.h \
@@ -257,10 +277,14 @@ BITCOIN_CORE_H = \
   wallet/fees.h \
   wallet/ismine.h \
   wallet/load.h \
+  wallet/reserve.h \
   wallet/rpcwallet.h \
   wallet/salvage.h \
   wallet/scriptpubkeyman.h \
   wallet/sqlite.h \
+  wallet/txassembler.h \
+  wallet/txlist.h \
+  wallet/txrecord.h \
   wallet/wallet.h \
   wallet/walletdb.h \
   wallet/wallettool.h \
@@ -305,6 +329,9 @@ libbitcoin_server_a_SOURCES = \
   interfaces/chain.cpp \
   interfaces/node.cpp \
   miner.cpp \
+  mweb/mweb_node.cpp \
+  mweb/mweb_policy.cpp \
+  mweb/mweb_miner.cpp \
   net.cpp \
   net_processing.cpp \
   node/coin.cpp \
@@ -367,14 +394,20 @@ libbitcoin_wallet_a_SOURCES = \
   wallet/coincontrol.cpp \
   wallet/context.cpp \
   wallet/crypter.cpp \
+  mweb/mweb_transact.cpp \
+  mweb/mweb_wallet.cpp \
   wallet/db.cpp \
   wallet/feebumper.cpp \
   wallet/fees.cpp \
   wallet/load.cpp \
+  wallet/reserve.cpp \
   wallet/rpcdump.cpp \
   wallet/rpcwallet.cpp \
   wallet/salvage.cpp \
   wallet/scriptpubkeyman.cpp \
+  wallet/txassembler.cpp \
+  wallet/txlist.cpp \
+  wallet/txrecord.cpp \
   wallet/wallet.cpp \
   wallet/walletdb.cpp \
   wallet/walletutil.cpp \
@@ -518,6 +551,7 @@ libbitcoin_common_a_SOURCES = \
   script/sign.cpp \
   script/signingprovider.cpp \
   script/standard.cpp \
+  script/address.cpp \
   versionbitsinfo.cpp \
   warnings.cpp \
   $(BITCOIN_CORE_H)
@@ -605,7 +639,7 @@ dogecoin_bin_ldadd = \
   $(LIBMEMENV) \
   $(LIBSECP256K1)
 
-dogecoin_bin_ldadd += $(BOOST_LIBS) $(BDB_LIBS) $(MINIUPNPC_LIBS) $(EVENT_PTHREADS_LIBS) $(EVENT_LIBS) $(ZMQ_LIBS) $(SQLITE_LIBS)
+dogecoin_bin_ldadd += $(MWEB_LIBS) $(BOOST_LIBS) $(BDB_LIBS) $(MINIUPNPC_LIBS) $(EVENT_PTHREADS_LIBS) $(EVENT_LIBS) $(ZMQ_LIBS) $(SQLITE_LIBS)
 
 pepecoind_SOURCES = $(dogecoin_daemon_sources)
 pepecoind_CPPFLAGS = $(dogecoin_bin_cppflags)
@@ -635,7 +669,7 @@ pepecoin_cli_LDADD = \
   $(LIBBITCOIN_UTIL) \
   $(LIBBITCOIN_CRYPTO)
 
-pepecoin_cli_LDADD += $(BOOST_LIBS) $(EVENT_LIBS)
+pepecoin_cli_LDADD += $(MWEB_LIBS) $(BOOST_LIBS) $(EVENT_LIBS)
 #
 
 # bitcoin-tx binary #
@@ -656,7 +690,7 @@ pepecoin_tx_LDADD = \
   $(LIBBITCOIN_CRYPTO) \
   $(LIBSECP256K1)
 
-pepecoin_tx_LDADD += $(BOOST_LIBS)
+pepecoin_tx_LDADD += $(MWEB_LIBS) $(BOOST_LIBS)
 #
 
 # bitcoin-wallet binary #
@@ -682,7 +716,7 @@ endif
 
 libbitcoinconsensus_la_LDFLAGS = $(AM_LDFLAGS) -no-undefined $(RELDFLAGS)
 libbitcoinconsensus_la_LIBADD = $(LIBSECP256K1) $(CRYPTO_LIBS)
-libbitcoinconsensus_la_CPPFLAGS = $(AM_CPPFLAGS) -I$(builddir)/obj -I$(srcdir)/secp256k1/include -DBUILD_BITCOIN_INTERNAL
+libbitcoinconsensus_la_CPPFLAGS = $(AM_CPPFLAGS) -I$(builddir)/obj -I$(srcdir)/secp256k1/include -I$(srcdir)/libmw/include -I$(srcdir)/libmw/deps/caches/include -I$(srcdir)/libmw/deps/ghc/include -I$(srcdir)/libmw/deps/mio/include $(BOOST_CPPFLAGS) -DBUILD_BITCOIN_INTERNAL
 libbitcoinconsensus_la_CXXFLAGS = $(AM_CXXFLAGS) $(PIE_FLAGS)
 
 endif
@@ -728,6 +762,7 @@ $(top_srcdir)/$(subdir)/config/bitcoin-config.h.in:  $(am__configure_deps)
 
 clean-local:
 	-$(MAKE) -C secp256k1 clean
+	-$(MAKE) -C secp256k1-zkp clean
 	-$(MAKE) -C univalue clean
 	-rm -f leveldb/*/*.gcda leveldb/*/*.gcno leveldb/helpers/memenv/*.gcda leveldb/helpers/memenv/*.gcno
 	-rm -f config.h
@@ -783,3 +818,175 @@ endif
 if ENABLE_QT_TESTS
 include Makefile.qttest.include
 endif
+
+# libmw (MWEB library), as in Litecoin Core.
+EXTRA_LIBRARIES += $(LIBMW)
+libmw_a_CPPFLAGS = $(AM_CPPFLAGS) $(LIBMW_CPPFLAGS)
+libmw_a_CXXFLAGS = $(AM_CXXFLAGS) $(PIE_FLAGS)
+libmw_a_SOURCES = \
+  libmw/src/common/Logger.cpp \
+  libmw/src/crypto/Bulletproofs.cpp \
+  libmw/src/crypto/ConversionUtil.cpp \
+  libmw/src/crypto/Hasher.cpp \
+  libmw/src/crypto/MuSig.cpp \
+  libmw/src/crypto/Pedersen.cpp \
+  libmw/src/crypto/PublicKeys.cpp \
+  libmw/src/crypto/Schnorr.cpp \
+  libmw/src/crypto/SecretKeys.cpp \
+  libmw/src/db/CoinDB.cpp \
+  libmw/src/db/LeafDB.cpp \
+  libmw/src/db/MMRInfoDB.cpp \
+  libmw/src/file/File.cpp \
+  libmw/src/mmr/ILeafSet.cpp \
+  libmw/src/mmr/IMMR.cpp \
+  libmw/src/mmr/Index.cpp \
+  libmw/src/mmr/LeafSet.cpp \
+  libmw/src/mmr/LeafSetCache.cpp \
+  libmw/src/mmr/MMRUtil.cpp \
+  libmw/src/mmr/MemMMR.cpp \
+  libmw/src/mmr/PMMR.cpp \
+  libmw/src/mmr/PMMRCache.cpp \
+  libmw/src/mmr/PruneList.cpp \
+  libmw/src/mmr/Segment.cpp \
+  libmw/src/models/block/Block.cpp \
+  libmw/src/models/crypto/Commitment.cpp \
+  libmw/src/models/crypto/PublicKey.cpp \
+  libmw/src/models/tx/Input.cpp \
+  libmw/src/models/tx/Kernel.cpp \
+  libmw/src/models/tx/Output.cpp \
+  libmw/src/models/tx/Transaction.cpp \
+  libmw/src/models/tx/TxBody.cpp \
+  libmw/src/node/BlockBuilder.cpp \
+  libmw/src/node/BlockValidator.cpp \
+  libmw/src/node/CoinsViewCache.cpp \
+  libmw/src/node/CoinsViewDB.cpp \
+  libmw/src/wallet/Keychain.cpp \
+  libmw/src/wallet/TxBuilder.cpp
+
+# Headers and other files of libmw and BLAKE3 that are in no _SOURCES list, for make dist.
+EXTRA_DIST += \
+  crypto/blake3/blake3.c \
+  crypto/blake3/blake3.h \
+  crypto/blake3/blake3_dispatch.c \
+  crypto/blake3/blake3_impl.h \
+  crypto/blake3/blake3_portable.c \
+  libmw/LICENSE \
+  libmw/README.md \
+  libmw/deps/caches/LICENSE.md \
+  libmw/deps/caches/README.md \
+  libmw/deps/caches/include/caches/Cache.h \
+  libmw/deps/caches/include/caches/internal/cache.hpp \
+  libmw/deps/caches/include/caches/internal/cache_policy.hpp \
+  libmw/deps/caches/include/caches/internal/fifo_cache_policy.hpp \
+  libmw/deps/caches/include/caches/internal/lfu_cache_policy.hpp \
+  libmw/deps/caches/include/caches/internal/lru_cache_policy.hpp \
+  libmw/deps/ghc/LICENSE \
+  libmw/deps/ghc/README.md \
+  libmw/deps/ghc/include/ghc/filesystem.hpp \
+  libmw/deps/ghc/include/ghc/fs_fwd.hpp \
+  libmw/deps/ghc/include/ghc/fs_impl.hpp \
+  libmw/deps/ghc/include/ghc/fs_std.hpp \
+  libmw/deps/ghc/include/ghc/fs_std_fwd.hpp \
+  libmw/deps/ghc/include/ghc/fs_std_impl.hpp \
+  libmw/deps/mio/include/mio/mmap.hpp \
+  libmw/include/mw/common/BitSet.h \
+  libmw/include/mw/common/Lock.h \
+  libmw/include/mw/common/Logger.h \
+  libmw/include/mw/common/Macros.h \
+  libmw/include/mw/common/Traits.h \
+  libmw/include/mw/consensus/Aggregation.h \
+  libmw/include/mw/consensus/Amount.h \
+  libmw/include/mw/consensus/KernelSumValidator.h \
+  libmw/include/mw/consensus/Params.h \
+  libmw/include/mw/consensus/StealthSumValidator.h \
+  libmw/include/mw/consensus/Weight.h \
+  libmw/include/mw/crypto/Blinds.h \
+  libmw/include/mw/crypto/Bulletproofs.h \
+  libmw/include/mw/crypto/Hasher.h \
+  libmw/include/mw/crypto/Keys.h \
+  libmw/include/mw/crypto/MuSig.h \
+  libmw/include/mw/crypto/Pedersen.h \
+  libmw/include/mw/crypto/PublicKeys.h \
+  libmw/include/mw/crypto/Schnorr.h \
+  libmw/include/mw/crypto/SecretKeys.h \
+  libmw/include/mw/db/CoinDB.h \
+  libmw/include/mw/db/LeafDB.h \
+  libmw/include/mw/db/MMRInfoDB.h \
+  libmw/include/mw/exceptions/CryptoException.h \
+  libmw/include/mw/exceptions/DatabaseException.h \
+  libmw/include/mw/exceptions/DeserializationException.h \
+  libmw/include/mw/exceptions/FileException.h \
+  libmw/include/mw/exceptions/InsufficientFundsException.h \
+  libmw/include/mw/exceptions/LTCException.h \
+  libmw/include/mw/exceptions/NotFoundException.h \
+  libmw/include/mw/exceptions/ValidationException.h \
+  libmw/include/mw/file/AppendOnlyFile.h \
+  libmw/include/mw/file/File.h \
+  libmw/include/mw/file/FilePath.h \
+  libmw/include/mw/file/MemMap.h \
+  libmw/include/mw/interfaces/db_interface.h \
+  libmw/include/mw/mmr/Index.h \
+  libmw/include/mw/mmr/Leaf.h \
+  libmw/include/mw/mmr/LeafIndex.h \
+  libmw/include/mw/mmr/LeafSet.h \
+  libmw/include/mw/mmr/MMR.h \
+  libmw/include/mw/mmr/MMRInfo.h \
+  libmw/include/mw/mmr/MMRUtil.h \
+  libmw/include/mw/mmr/PruneList.h \
+  libmw/include/mw/mmr/Segment.h \
+  libmw/include/mw/models/block/Block.h \
+  libmw/include/mw/models/block/BlockUndo.h \
+  libmw/include/mw/models/block/Header.h \
+  libmw/include/mw/models/crypto/BigInteger.h \
+  libmw/include/mw/models/crypto/BlindingFactor.h \
+  libmw/include/mw/models/crypto/Commitment.h \
+  libmw/include/mw/models/crypto/Hash.h \
+  libmw/include/mw/models/crypto/ProofData.h \
+  libmw/include/mw/models/crypto/ProofMessage.h \
+  libmw/include/mw/models/crypto/PublicKey.h \
+  libmw/include/mw/models/crypto/RangeProof.h \
+  libmw/include/mw/models/crypto/RewoundProof.h \
+  libmw/include/mw/models/crypto/SecretKey.h \
+  libmw/include/mw/models/crypto/Signature.h \
+  libmw/include/mw/models/crypto/SignedMessage.h \
+  libmw/include/mw/models/tx/Input.h \
+  libmw/include/mw/models/tx/Kernel.h \
+  libmw/include/mw/models/tx/Output.h \
+  libmw/include/mw/models/tx/OutputMask.h \
+  libmw/include/mw/models/tx/PegInCoin.h \
+  libmw/include/mw/models/tx/PegOutCoin.h \
+  libmw/include/mw/models/tx/Transaction.h \
+  libmw/include/mw/models/tx/TxBody.h \
+  libmw/include/mw/models/tx/UTXO.h \
+  libmw/include/mw/models/wallet/Coin.h \
+  libmw/include/mw/models/wallet/KeyChainPath.h \
+  libmw/include/mw/models/wallet/Recipient.h \
+  libmw/include/mw/models/wallet/StealthAddress.h \
+  libmw/include/mw/node/BlockBuilder.h \
+  libmw/include/mw/node/BlockValidator.h \
+  libmw/include/mw/node/CoinsView.h \
+  libmw/include/mw/util/BitUtil.h \
+  libmw/include/mw/util/StringUtil.h \
+  libmw/include/mw/util/VectorUtil.h \
+  libmw/include/mw/wallet/Keychain.h \
+  libmw/include/mw/wallet/TxBuilder.h \
+  libmw/secp256k1-zkp-prefix.h \
+  libmw/src/crypto/Context.h \
+  libmw/src/crypto/ConversionUtil.h \
+  libmw/src/crypto/secp256k1-zkp.h \
+  libmw/src/db/common/DBEntry.h \
+  libmw/src/db/common/DBTable.h \
+  libmw/src/db/common/DBTransaction.h \
+  libmw/src/db/common/Database.h \
+  libmw/src/db/common/OrderedMultimap.h \
+  libmw/src/db/common/SerializableVec.h \
+  libmw/src/node/CoinActions.h \
+  libmw/test/framework/include/test_framework/Deserializer.h \
+  libmw/test/framework/include/test_framework/Miner.h \
+  libmw/test/framework/include/test_framework/TestLeafSet.h \
+  libmw/test/framework/include/test_framework/TestMWEB.h \
+  libmw/test/framework/include/test_framework/TxBuilder.h \
+  libmw/test/framework/include/test_framework/models/MinedBlock.h \
+  libmw/test/framework/include/test_framework/models/Tx.h \
+  libmw/test/framework/include/test_framework/models/TxInput.h \
+  libmw/test/framework/include/test_framework/models/TxOutput.h

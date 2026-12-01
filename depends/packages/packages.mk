@@ -1,4 +1,4 @@
-packages:=boost libevent
+packages:=boost libevent libfmt
 
 qt_packages = zlib
 

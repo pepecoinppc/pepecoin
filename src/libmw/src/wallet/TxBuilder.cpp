@@ -24,7 +24,9 @@ mw::Transaction::CPtr TxBuilder::BuildTx(
     );
 
     // Get input coins
-    LOG_INFO_F(
+    // Deviation from Litecoin, which logs this at info level: these are the
+    // private amounts of the wallet's own transaction and do not belong in debug.log.
+    LOG_TRACE_F(
         "Creating Tx: Inputs({}), pegins({}), pegouts({}), recipient_total({}), fee({})",
         TotalAmount(input_coins),
         pegin_amount.value_or(0),

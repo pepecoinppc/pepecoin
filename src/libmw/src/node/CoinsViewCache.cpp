@@ -271,7 +271,10 @@ void CoinsViewCache::WriteBatch(const std::unique_ptr<mw::DBBatch>&, const Coins
 
 void CoinsViewCache::Flush(const std::unique_ptr<mw::DBBatch>& pBatch)
 {
-    if (GetBestHeader() == nullptr) {
+    // Deviation from Litecoin: a null header can mean the undo of the first MWEB block.
+    // Only a pristine/no-op empty view may skip propagation to the base.
+    if (GetBestHeader() == nullptr && m_pUpdates->GetActions().empty()
+        && m_pBase->GetBestHeader() == nullptr) {
         return;
     }
     

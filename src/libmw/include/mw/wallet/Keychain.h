@@ -5,6 +5,7 @@
 #include <mw/models/wallet/Coin.h>
 #include <mw/models/wallet/StealthAddress.h>
 #include <memory>
+#include <vector>
 
 // Forward Declarations
 class LegacyScriptPubKeyMan;
@@ -42,6 +43,13 @@ public:
     SecretKey GetSpendKey(const uint32_t index) const;
 
     const SecretKey& GetScanSecret() const noexcept { return m_scanSecret; }
+
+    // Deviation from Litecoin: scan secrets of earlier HD seeds of the same wallet
+    // (after `sethdseed`). Outputs paid to their addresses are still recognised;
+    // their spend keys come from the wallet's key store. Empty unless the seed of
+    // the wallet was replaced.
+    void AddOldScanSecret(const SecretKey& scan_secret) { m_oldScanSecrets.push_back(scan_secret); }
+    const std::vector<SecretKey>& GetOldScanSecrets() const noexcept { return m_oldScanSecrets; }
     const SecretKey& GetSpendSecret() const noexcept { return m_spendSecret; }
 
     bool HasSpendSecret() const noexcept { return !m_spendSecret.IsNull(); }
@@ -56,6 +64,9 @@ private:
     const LegacyScriptPubKeyMan& m_spk_man;
     SecretKey m_scanSecret;
     SecretKey m_spendSecret;
+    std::vector<SecretKey> m_oldScanSecrets;
+
+    bool RewindOutput(const Output& output, const SecretKey& scan_secret, mw::Coin& coin) const;
 };
 
 END_NAMESPACE

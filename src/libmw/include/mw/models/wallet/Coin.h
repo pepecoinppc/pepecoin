@@ -42,9 +42,18 @@ struct Coin : public Traits::ISerializable {
     uint32_t address_index{UNKNOWN_INDEX};
 
     // The private key needed in order to spend the coin.
-    // Will be empty for watch-only wallets.
-    // May be empty for locked wallets. Upon unlock, spend_key will get populated.
+    //
+    // Deviation from Litecoin 0.21.5.8, which stored this key in the wallet file
+    // in the clear, also in encrypted wallets. It is now derived when a
+    // transaction is built (Keychain::CalculateOutputKey) and is not kept in the
+    // wallet's coins, in memory or on disk.
     boost::optional<SecretKey> spend_key;
+
+    // Memory only. True for a coin that was read from a wallet file with its
+    // spend key. Such a coin keeps the key, and keeps writing it, until the
+    // wallet has shown that the same key can be derived
+    // (MWEB::Wallet::CleanStoredSpendKeys). Only then is the stored copy removed.
+    bool stored_spend_key{false};
 
     // The blinding factor of the coin's output.
     // May be empty for watch-only wallets.
@@ -82,6 +91,7 @@ struct Coin : public Traits::ISerializable {
     {
         address_index = UNKNOWN_INDEX;
         spend_key = boost::none;
+        stored_spend_key = false;
         blind = boost::none;
         amount = 0;
         output_id = mw::Hash();
@@ -122,7 +132,14 @@ struct Coin : public Traits::ISerializable {
         }
 
         READWRITE(VARINT(obj.address_index));
-        READWRITE(obj.spend_key);
+
+        // The spend key is written only for a coin that was read with one and
+        // has not been cleaned yet. The byte format is unchanged.
+        boost::optional<SecretKey> disk_spend_key;
+        SER_WRITE(obj, if (obj.stored_spend_key) disk_spend_key = obj.spend_key);
+        READWRITE(disk_spend_key);
+        SER_READ(obj, obj.spend_key = disk_spend_key);
+        SER_READ(obj, obj.stored_spend_key = !!disk_spend_key);
         READWRITE(obj.blind);
         READWRITE(VARINT_MODE(obj.amount, VarIntMode::NONNEGATIVE_SIGNED));
         READWRITE(obj.output_id);

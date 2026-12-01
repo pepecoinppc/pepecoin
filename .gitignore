@@ -12,6 +12,7 @@ src/dogecoin-wallet
 src/test/fuzz/*
 !src/test/fuzz/*.*
 src/test/test_dogecoin
+src/test/test_libmw
 src/qt/test/test_dogecoin-qt
 
 # autoreconf

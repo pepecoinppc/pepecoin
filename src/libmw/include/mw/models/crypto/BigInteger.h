@@ -5,6 +5,7 @@
 // file LICENSE or http://www.opensource.org/licenses/mit-license.php.
 
 #include <mw/common/Traits.h>
+#include <support/cleanse.h>
 #include <util/strencodings.h>
 
 #include <cassert>
@@ -40,10 +41,8 @@ public:
     //
     virtual ~BigInt()
     {
-        for (size_t i = 0; i < m_bytes.size(); i++)
-        {
-            m_bytes[i] = 0;
-        }
+        // A plain loop here may be removed by the compiler.
+        memory_cleanse(m_bytes.data(), m_bytes.size());
     }
 
     static size_t size() noexcept { return NUM_BYTES; }
