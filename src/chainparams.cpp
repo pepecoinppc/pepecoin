@@ -739,6 +739,76 @@ public:
     }
 };
 
+/**
+ * pepetest: a public MWEB test network with a chain of its own (other genesis, magic, ports and address
+ * prefixes than Pepecoin's testnet). Pepecoin's mainnet rules where they matter for MWEB (no segwit, no
+ * CSV, AuxPoW chain ID 63, DigiShield), Pepecoin's difficulty limit, one-minute blocks, merge mining from
+ * block 1, coinbase maturity 30 and MWEB from block 40, so that small scrypt miners can test it.
+ */
+class CPepeTestParams : public CDogecoinRegTestParams {
+public:
+    explicit CPepeTestParams(const ArgsManager& args) : CDogecoinRegTestParams(args) {
+        strNetworkID = CBaseChainParams::PEPETEST;
+        m_mweb_network = true;
+        consensus.mweb_activation_height = 40; // coinbase maturity 30: block 1 pays a peg-in at block 39
+        consensus.PEGOUT_MATURITY = 6;
+        consensus.fPepecoin = true;
+        consensus.fValidateAuxpow = true;
+        consensus.fAuxpowRequireZeroParentIndex = true;
+        consensus.fUseDeclaredCoinbaseMaturity = true;
+        consensus.nCoinbaseMaturity = 30;
+        consensus.nSubsidyHalvingInterval = 100000;
+        consensus.nAuxpowChainId = 63;
+        consensus.fStrictChainId = true;
+        consensus.nAuxPowHeight = 1;
+        consensus.fAllowLegacyBlocks = true;
+        consensus.fDigishieldDifficultyCalculation = true;
+        consensus.nHeightEffective = 0;
+        consensus.powLimit = uint256S("0x00000fffffffffffffffffffffffffffffffffffffffffffffffffffffffffff");
+        consensus.nPowTargetSpacing = 60;
+        consensus.nPowTargetTimespan = 60;
+        consensus.fPowNoRetargeting = false;
+        consensus.fPowAllowMinDifficultyBlocks = false;
+        consensus.fSimplifiedRewards = true;
+        consensus.BIP34Height = 100000000;
+        consensus.BIP34Hash.SetNull();
+        consensus.BIP65Height = 1351;
+        consensus.BIP66Height = 1251;
+        consensus.nRuleChangeActivationThreshold = 540;
+        consensus.nMinerConfirmationWindow = 720;
+        consensus.CSVHeight = consensus.SegwitHeight = std::numeric_limits<int>::max();
+        consensus.MinBIP9WarningHeight = std::numeric_limits<int>::max();
+        consensus.vDeployments[Consensus::DEPLOYMENT_TESTDUMMY].bit = 28;
+        consensus.vDeployments[Consensus::DEPLOYMENT_TESTDUMMY].nStartTime = 0;
+        consensus.vDeployments[Consensus::DEPLOYMENT_TESTDUMMY].nTimeout = 999999999999LL;
+        consensus.vDeployments[Consensus::DEPLOYMENT_TAPROOT].nStartTime = Consensus::BIP9Deployment::NEVER_ACTIVE;
+        consensus.nMinimumChainWork.SetNull();
+        consensus.defaultAssumeValid.SetNull();
+        const char* stamp = "WSJ 1/22/24 - Fed Review Clears Central Bank Officials of Violating Rules";
+        const CScript output = CScript() << ParseHex("0436d04f40a76a1094ea10b14a513b62bfd0b47472dda1c25aa9cf8266e53f3c4353680146177f8a3b328ed2c6e02f2b8e051d9d5ffc61a4e6ccabd03409109a5a") << OP_CHECKSIG;
+        genesis = CreateGenesisBlock(stamp, output, 1795737600, 178192, 0x1e0ffff0, 1, 88 * COIN);
+        consensus.hashGenesisBlock = genesis.GetHash();
+        assert(consensus.hashGenesisBlock == uint256S("1d32857b35bff1b4f3c515f613ef4de543486b8a6fb89ea8c9393c9fb5e3b240"));
+        assert(genesis.hashMerkleRoot == uint256S("d22a1ba59a39cbd5904624933efb822c8baa121f97060c4cc9ea2f00a4bc6512"));
+        pchMessageStart[0]=0xfa; pchMessageStart[1]=0xc2; pchMessageStart[2]=0xde; pchMessageStart[3]=0xcd;
+        nDefaultPort = 44884;
+        base58Prefixes[PUBKEY_ADDRESS] = {113};
+        base58Prefixes[SCRIPT_ADDRESS] = {196};
+        base58Prefixes[SECRET_KEY] = {241};
+        base58Prefixes[EXT_PUBLIC_KEY] = {0x04,0x35,0x87,0xcf};
+        base58Prefixes[EXT_SECRET_KEY] = {0x04,0x35,0x83,0x94};
+        bech32_hrp = "tpep"; // segwit is not active on pepetest
+        mweb_hrp = "tpepmweb";
+        fRequireStandard = false;
+        vSeeds.clear(); vFixedSeeds.clear();
+        fDefaultConsistencyChecks = false;
+        m_is_mockable_chain = false;
+        checkpointData = {{{0, consensus.hashGenesisBlock}}};
+        chainTxData = {};
+        m_consensus_eras.clear(); m_consensus_eras[0] = consensus;
+    }
+};
+
 static std::unique_ptr<const CChainParams> globalChainParams;
 
 const CChainParams &Params() {
@@ -756,6 +826,8 @@ std::unique_ptr<const CChainParams> CreateChainParams(const ArgsManager& args, c
         return std::unique_ptr<CChainParams>(new SigNetParams(args));
     } else if (chain == CBaseChainParams::REGTEST) {
         return std::unique_ptr<CChainParams>(new CRegTestParams(args));
+    } else if (chain == CBaseChainParams::PEPETEST) {
+        return std::unique_ptr<CChainParams>(new CPepeTestParams(args));
     }
     throw std::runtime_error(strprintf("%s: Unknown chain %s.", __func__, chain));
 }

@@ -78,7 +78,7 @@ public:
     bool RequireStandard() const { return fRequireStandard; }
     /** If this chain is exclusively used for testing */
     bool IsTestChain() const { return m_is_test_chain; }
-    /** Networks that carry MWEB data on the wire and in RPC (regtest with -mwebheight). */
+    /** Networks that carry MWEB data on the wire and in RPC (pepetest, and regtest with -mwebheight). */
     bool IsMWEBNetwork() const { return m_mweb_network; }
     /** If this chain allows time to be mocked */
     bool IsMockableChain() const { return m_is_mockable_chain; }
