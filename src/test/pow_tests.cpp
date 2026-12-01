@@ -184,16 +184,12 @@ BOOST_AUTO_TEST_CASE(ChainParams_SIGNET_sanity)
 BOOST_AUTO_TEST_CASE(pepecoin_difficulty_differential)
 {
     const auto lab = CreateChainParams(*m_node.args, CBaseChainParams::MAIN);
-    // Differential against Pepecoin v1.1.0: needs its fixture and oracle files
-    // (PEPECOIN_DIFFICULTY_INPUTS); skipped when they are not provided.
-    const char* inputs = std::getenv("PEPECOIN_DIFFICULTY_INPUTS");
-    if (!inputs) return;
-    std::ifstream fixtures(std::string(inputs) + "/fixtures.tsv");
-    std::ofstream result(std::string(inputs) + "/candidate.tsv");
-    std::ifstream oracle(std::string(inputs) + "/oracle.tsv");
+    // Differential against Pepecoin v1.1.0: rows of (height, time delta, previous bits, v1.1.0's next
+    // bits). The committed file is a sample of the 24192-row oracle that keeps every row near the era
+    // boundaries (1000, 1250, 42000) and the 145000 rule; PEPECOIN_DIFFICULTY_ORACLE names the full one.
+    const char* oracle_path = std::getenv("PEPECOIN_DIFFICULTY_ORACLE");
+    std::ifstream oracle(oracle_path ? oracle_path : "test/data/pepecoin_difficulty_oracle.tsv"); // run from src/
     BOOST_REQUIRE(oracle.good());
-    BOOST_REQUIRE(fixtures.good());
-    BOOST_REQUIRE(result.good());
     std::vector<CBlockIndex> chain(145002);
     for (size_t i=0; i<chain.size(); ++i) {
         chain[i].nHeight=i;
@@ -201,8 +197,8 @@ BOOST_AUTO_TEST_CASE(pepecoin_difficulty_differential)
         chain[i].pprev=i ? &chain[i-1] : nullptr;
         chain[i].BuildSkip();
     }
-    int h, delta; uint32_t bits; size_t count=0;
-    while (fixtures >> h >> delta >> bits) {
+    int h, delta; uint32_t bits, expected; size_t count=0;
+    while (oracle >> h >> delta >> bits >> expected) {
         BOOST_REQUIRE(h>=0 && h<static_cast<int>(chain.size()));
         const auto& params=lab->GetConsensus(h);
         CBlockIndex* last=h ? &chain[h-1] : nullptr;
@@ -214,23 +210,17 @@ BOOST_AUTO_TEST_CASE(pepecoin_difficulty_differential)
         CBlockHeader block;
         block.nTime=last ? last->nTime+60 : 1705975200;
         const uint32_t next=GetNextWorkRequired(last,&block,params);
-        int oracle_h, oracle_delta; uint32_t oracle_bits, expected;
-        BOOST_REQUIRE(static_cast<bool>(oracle >> oracle_h >> oracle_delta >> oracle_bits >> expected));
-        BOOST_REQUIRE(h==oracle_h && delta==oracle_delta && bits==oracle_bits);
         BOOST_CHECK_MESSAGE(next==expected, "difficulty differential: height=" << h << " delta=" << delta << " bits=" << bits);
-        result << h << ' ' << delta << ' ' << bits << ' ' << next << '\n';
         if (last) last->nTime=saved_time;
         ++count;
     }
-    BOOST_CHECK_EQUAL(count,24192U);
+    BOOST_CHECK_EQUAL(count, oracle_path ? 24192U : 1399U);
 }
 
 #define REVIEW3_SETUP const auto network=CreateChainParams(*m_node.args,CBaseChainParams::MAIN); const auto& params=network->GetConsensus(42034);
 #define REVIEW3_HEADER_CHECKS
-#define REVIEW3_LABEL "D21"
 #include "data/pepelab_auxpow/review3.inc"
 #undef REVIEW3_SETUP
-#undef REVIEW3_LABEL
 #undef REVIEW3_HEADER_CHECKS
 
 BOOST_AUTO_TEST_CASE(pepecoin_auxpow_property_scope)

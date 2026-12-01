@@ -5,7 +5,6 @@ BOOST_AUTO_TEST_CASE(pepelab_auxpow_differential)
     const char* directory=std::getenv("PEPELAB_AUXPOW_INPUTS");
     if (!directory) directory="test/data/pepelab_auxpow"; // run from src/
     std::ifstream cases(std::string(directory)+"/cases.tsv"); BOOST_REQUIRE(cases.good());
-    std::ofstream results(std::string(directory)+"/"+REVIEW3_LABEL+"-results.tsv");
     std::string name; int expected; unsigned count=0;
     while (cases >> name >> expected) {
         BOOST_TEST_CONTEXT(name) {
@@ -20,7 +19,7 @@ BOOST_AUTO_TEST_CASE(pepelab_auxpow_differential)
             CDataStream roundtrip(SER_NETWORK,version); roundtrip << block;
             const std::vector<unsigned char> encoded(roundtrip.begin(),roundtrip.end());
             BOOST_CHECK_EQUAL_COLLECTIONS(raw.begin(),raw.end(),encoded.begin(),encoded.end());
-            results << name << ' ' << actual << '\n'; ++count;
+            ++count;
             if (name=="parent-chain-id") {
                 auto relaxed=params; relaxed.fStrictChainId=false;
                 BOOST_CHECK(block.auxpow->check(block.GetHash(),block.GetChainId(),relaxed));

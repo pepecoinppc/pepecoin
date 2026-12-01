@@ -4469,6 +4469,8 @@ void CWallet::SetupDescriptorScriptPubKeyMans()
 
     for (bool internal : {false, true}) {
         for (OutputType t : OUTPUT_TYPES) {
+            // Pepecoin: no segwit descriptors where segwit never activates.
+            if (t != OutputType::LEGACY && !SegwitOutputsAllowed()) continue;
             auto spk_manager = std::unique_ptr<DescriptorScriptPubKeyMan>(new DescriptorScriptPubKeyMan(*this, internal));
             if (IsCrypted()) {
                 if (IsLocked()) {

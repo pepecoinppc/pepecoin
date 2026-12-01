@@ -15,7 +15,12 @@
 
 BOOST_FIXTURE_TEST_SUITE(ismine_tests, BasicTestingSetup)
 
-BOOST_AUTO_TEST_CASE(ismine_standard)
+// Pepecoin: the inherited cases need segwit, which only regtest has; Pepecoin mainnet is tested below.
+struct RegTestingSetup : public BasicTestingSetup {
+    RegTestingSetup() : BasicTestingSetup(CBaseChainParams::REGTEST) {}
+};
+
+BOOST_FIXTURE_TEST_CASE(ismine_standard, RegTestingSetup)
 {
     CKey keys[2];
     CPubKey pubkeys[2];
@@ -415,6 +420,27 @@ BOOST_AUTO_TEST_CASE(ismine_standard)
         result = keystore.GetLegacyScriptPubKeyMan()->IsMine(scriptPubKey);
         BOOST_CHECK_EQUAL(result, ISMINE_NO);
     }
+}
+
+BOOST_AUTO_TEST_CASE(pepecoin_ismine_no_segwit)
+{
+    // Pepecoin mainnet: segwit never activates, so witness forms of our own key (bare or in P2SH) are not
+    // ours; a miner could take them and the wallet could not spend them.
+    CKey key;
+    key.MakeNewKey(true);
+    const CPubKey pubkey = key.GetPubKey();
+    NodeContext node;
+    std::unique_ptr<interfaces::Chain> chain = interfaces::MakeChain(node);
+    CWallet keystore(chain.get(), "", CreateDummyWalletDatabase());
+    keystore.SetupLegacyScriptPubKeyMan();
+    LOCK(keystore.GetLegacyScriptPubKeyMan()->cs_KeyStore);
+    BOOST_REQUIRE(keystore.GetLegacyScriptPubKeyMan()->AddKey(key));
+
+    BOOST_CHECK_EQUAL(keystore.GetLegacyScriptPubKeyMan()->IsMine(GetScriptForDestination(PKHash(pubkey))), ISMINE_SPENDABLE);
+    BOOST_CHECK_EQUAL(keystore.GetLegacyScriptPubKeyMan()->IsMine(GetScriptForRawPubKey(pubkey)), ISMINE_SPENDABLE);
+    const CScript witness = GetScriptForDestination(WitnessV0KeyHash(pubkey));
+    BOOST_CHECK_EQUAL(keystore.GetLegacyScriptPubKeyMan()->IsMine(witness), ISMINE_NO);
+    BOOST_CHECK_EQUAL(keystore.GetLegacyScriptPubKeyMan()->IsMine(GetScriptForDestination(ScriptHash(witness))), ISMINE_NO);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

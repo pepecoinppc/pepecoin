@@ -814,6 +814,8 @@ static RPCHelpMan getblocktemplate()
     }
 
     UniValue aux(UniValue::VOBJ);
+    // Pepecoin: v1.1.0 returns coinbaseaux.flags (empty); pool software reads it to build the coinbase.
+    aux.pushKV("flags", "");
 
     arith_uint256 hashTarget = arith_uint256().SetCompact(pblock->nBits);
 

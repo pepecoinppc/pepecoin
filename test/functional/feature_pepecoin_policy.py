@@ -14,6 +14,7 @@ import os
 from decimal import Decimal
 
 from test_framework.messages import CTransaction, CTxInWitness, FromHex
+from test_framework.script import hash160
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.test_node import ErrorMatch
 from test_framework.util import assert_equal, assert_raises_rpc_error, assert_greater_than_or_equal
@@ -146,8 +147,19 @@ class PepecoinPolicyTest(BitcoinTestFramework):
         res = node1.testmempoolaccept([node1.signrawtransactionwithwallet(raw)['hex']])[0]
         assert res['allowed'], res
 
-        self.log.info("-segwitheight=-1: getblocktemplate works without the segwit rule, as v1.1.0")
+        self.log.info("-segwitheight=-1: a payment to the P2SH-segwit form of our key is not ours")
+        node2 = self.nodes[2]
+        pubkey2 = node2.getaddressinfo(node2.getnewaddress())['pubkey']
+        p2sh_p2wpkh = node1.decodescript("0014" + hash160(bytes.fromhex(pubkey2)).hex())['p2sh']
+        node1.sendtoaddress(p2sh_p2wpkh, 5)
+        node1.generate(1)
+        self.sync_blocks(self.nodes[1:])
+        assert_equal(node2.getbalances()['mine']['trusted'] + node2.getbalances()['mine']['immature'], 0)
+        assert_equal(node2.listunspent(0), [])
+
+        self.log.info("-segwitheight=-1: getblocktemplate works without the segwit rule and has coinbaseaux.flags, as v1.1.0")
         template = node1.getblocktemplate()
+        assert_equal(template['coinbaseaux'], {"flags": ""})
         assert "!segwit" not in template['rules']
         # Where segwit is active, the rule is still required (mining_basic.py covers that).
 

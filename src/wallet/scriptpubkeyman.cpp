@@ -11,6 +11,7 @@
 #include <util/string.h>
 #include <util/translation.h>
 #include <wallet/scriptpubkeyman.h>
+#include <wallet/wallet.h> // Pepecoin: SegwitOutputsAllowed
 
 //! Value for the first BIP 32 hardened derivation. Can be used as a bit mask and as a value. See BIP 32 for more details.
 const uint32_t BIP32_HARDENED_KEY_LIMIT = 0x80000000;
@@ -109,6 +110,10 @@ IsMineResult IsMineInner(const LegacyScriptPubKeyMan& keystore, const CScript& s
         break;
     case TxoutType::WITNESS_V0_KEYHASH:
     {
+        // Pepecoin: where segwit never activates, witness outputs (bare or in P2SH) are not ours to
+        // spend: a miner could take them, and our witness spends would be refused (v1.1.0 only
+        // matched them after addwitnessaddress).
+        if (!SegwitOutputsAllowed()) break;
         if (sigversion == IsMineSigVersion::WITNESS_V0) {
             // P2WPKH inside P2WSH is invalid.
             return IsMineResult::INVALID;
@@ -149,6 +154,7 @@ IsMineResult IsMineInner(const LegacyScriptPubKeyMan& keystore, const CScript& s
     }
     case TxoutType::WITNESS_V0_SCRIPTHASH:
     {
+        if (!SegwitOutputsAllowed()) break; // Pepecoin: see WITNESS_V0_KEYHASH
         if (sigversion == IsMineSigVersion::WITNESS_V0) {
             // P2WSH inside P2WSH is invalid.
             return IsMineResult::INVALID;

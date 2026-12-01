@@ -56,12 +56,20 @@ static std::string DecodeDumpString(const std::string &str) {
     return ret.str();
 }
 
+// Pepecoin: where segwit never activates, a key's addresses are its legacy address only; the segwit
+// forms of the key could be spent by a miner and are not labelled or watched.
+static std::vector<CTxDestination> WalletDestinationsForKey(const CPubKey& key)
+{
+    if (!SegwitOutputsAllowed()) return {PKHash(key)};
+    return GetAllDestinationsForKey(key);
+}
+
 static bool GetWalletAddressesForKey(LegacyScriptPubKeyMan* spk_man, const CWallet* const pwallet, const CKeyID& keyid, std::string& strAddr, std::string& strLabel) EXCLUSIVE_LOCKS_REQUIRED(pwallet->cs_wallet)
 {
     bool fLabelFound = false;
     CKey key;
     spk_man->GetKey(keyid, key);
-    for (const auto& dest : GetAllDestinationsForKey(key.GetPubKey())) {
+    for (const auto& dest : WalletDestinationsForKey(key.GetPubKey())) {
         const auto* address_book_entry = pwallet->FindAddressBookEntry(dest);
         if (address_book_entry) {
             if (!strAddr.empty()) {
@@ -167,7 +175,7 @@ RPCHelpMan importprivkey()
             // We don't know which corresponding address will be used;
             // label all new addresses, and label existing addresses if a
             // label was passed.
-            for (const auto& dest : GetAllDestinationsForKey(pubkey)) {
+            for (const auto& dest : WalletDestinationsForKey(pubkey)) {
                 if (!request.params[1].isNull() || !pwallet->FindAddressBookEntry(dest)) {
                     pwallet->SetAddressBook(dest, strLabel, "receive");
                 }
@@ -483,7 +491,7 @@ RPCHelpMan importpubkey()
         LOCK(pwallet->cs_wallet);
 
         std::set<CScript> script_pub_keys;
-        for (const auto& dest : GetAllDestinationsForKey(pubKey)) {
+        for (const auto& dest : WalletDestinationsForKey(pubKey)) {
             script_pub_keys.insert(GetScriptForDestination(dest));
         }
 
