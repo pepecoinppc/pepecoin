@@ -6,6 +6,7 @@
 
 #include <wallet/wallet.h>
 
+#include <chainparams.h>
 #include <chain.h>
 #include <consensus/consensus.h>
 #include <consensus/validation.h>
@@ -32,7 +33,9 @@
 #include <util/string.h>
 #include <util/translation.h>
 #include <wallet/coincontrol.h>
+#include <wallet/txassembler.h>
 #include <wallet/fees.h>
+#include <wallet/reserve.h>
 
 #include <univalue.h>
 
@@ -56,6 +59,12 @@ static const size_t OUTPUT_GROUP_MAX_ENTRIES = 10;
 static RecursiveMutex cs_wallets;
 static std::vector<std::shared_ptr<CWallet>> vpwallets GUARDED_BY(cs_wallets);
 static std::list<LoadWalletFn> g_load_wallet_fns GUARDED_BY(cs_wallets);
+
+static bool IsFrozenMWEBOutput(const CWallet& wallet, const mw::Hash& output_id)
+{
+    const auto& frozen_outputs = Params().GetConsensus().frozen_mweb_output_ids;
+    return std::find(frozen_outputs.begin(), frozen_outputs.end(), uint256(output_id.vec())) != frozen_outputs.end();
+}
 
 bool AddWalletSetting(interfaces::Chain& chain, const std::string& wallet_name)
 {
@@ -250,6 +259,13 @@ std::shared_ptr<CWallet> CreateWallet(interfaces::Chain& chain, const std::strin
     uint64_t wallet_creation_flags = options.create_flags;
     const SecureString& passphrase = options.create_passphrase;
 
+    // As Litecoin Core: descriptor wallets have no MWEB support. Pepecoin: they stay available where MWEB
+    // is not enabled, as before MWEB.
+    if ((wallet_creation_flags & WALLET_FLAG_DESCRIPTORS) && Params().IsMWEBNetwork()) {
+        error = Untranslated("Descriptor wallets not supported.") + Untranslated(" ") + error;
+        status = DatabaseStatus::FAILED_CREATE;
+        return nullptr;
+    }
     if (wallet_creation_flags & WALLET_FLAG_DESCRIPTORS) options.require_format = DatabaseFormat::SQLITE;
 
     // Indicate that the wallet is actually supposed to be blank and not just blank to make it encrypted
@@ -338,6 +354,15 @@ std::string COutput::ToString() const
     return strprintf("COutput(%s, %d, %d) [%s]", tx->GetHash().ToString(), i, nDepth, FormatMoney(tx->tx->vout[i].nValue));
 }
 
+CWalletTx* CWallet::GetWalletTx(const uint256& hash)
+{
+    AssertLockHeld(cs_wallet);
+    std::map<uint256, CWalletTx>::iterator it = mapWallet.find(hash);
+    if (it == mapWallet.end())
+        return nullptr;
+    return &(it->second);
+}
+
 const CWalletTx* CWallet::GetWalletTx(const uint256& hash) const
 {
     AssertLockHeld(cs_wallet);
@@ -378,6 +403,15 @@ bool CWallet::Unlock(const SecureString& strWalletPassphrase, bool accept_no_key
             if (Unlock(_vMasterKey, accept_no_keys)) {
                 // Now that we've unlocked, upgrade the key metadata
                 UpgradeKeyMetadata();
+
+                // MWEB: Load MWEB keychain
+                auto mweb_spk_man = GetScriptPubKeyMan(OutputType::MWEB, false);
+                if (mweb_spk_man) {
+                    mweb_spk_man->LoadMWEBKeychain();
+                    LOCK(cs_wallet);
+                    mweb_wallet->CleanStoredSpendKeys();
+                }
+
                 return true;
             }
         }
@@ -465,11 +499,11 @@ std::set<uint256> CWallet::GetConflicts(const uint256& txid) const
 
     std::pair<TxSpends::const_iterator, TxSpends::const_iterator> range;
 
-    for (const CTxIn& txin : wtx.tx->vin)
+    for (const CTxInput& txin : wtx.GetInputs())
     {
-        if (mapTxSpends.count(txin.prevout) <= 1)
+        if (mapTxSpends.count(txin.GetIndex()) <= 1)
             continue;  // No conflict if zero or one spends
-        range = mapTxSpends.equal_range(txin.prevout);
+        range = mapTxSpends.equal_range(txin.GetIndex());
         for (TxSpends::const_iterator _it = range.first; _it != range.second; ++_it)
             result.insert(_it->second);
     }
@@ -480,7 +514,7 @@ bool CWallet::HasWalletSpend(const uint256& txid) const
 {
     AssertLockHeld(cs_wallet);
     auto iter = mapTxSpends.lower_bound(COutPoint(txid, 0));
-    return (iter != mapTxSpends.end() && iter->first.hash == txid);
+    return (iter != mapTxSpends.end() && iter->first.type() == typeid(COutPoint) && boost::get<COutPoint>(iter->first).hash == txid);
 }
 
 void CWallet::Flush()
@@ -536,11 +570,10 @@ void CWallet::SyncMetaData(std::pair<TxSpends::iterator, TxSpends::iterator> ran
  * Outpoint is spent if any non-conflicted transaction
  * spends it:
  */
-bool CWallet::IsSpent(const uint256& hash, unsigned int n) const
+bool CWallet::IsSpent(const OutputIndex& idx) const
 {
-    const COutPoint outpoint(hash, n);
     std::pair<TxSpends::const_iterator, TxSpends::const_iterator> range;
-    range = mapTxSpends.equal_range(outpoint);
+    range = mapTxSpends.equal_range(idx);
 
     for (TxSpends::const_iterator it = range.first; it != range.second; ++it)
     {
@@ -555,14 +588,14 @@ bool CWallet::IsSpent(const uint256& hash, unsigned int n) const
     return false;
 }
 
-void CWallet::AddToSpends(const COutPoint& outpoint, const uint256& wtxid)
+void CWallet::AddToSpends(const OutputIndex& idx, const uint256& wtxid)
 {
-    mapTxSpends.insert(std::make_pair(outpoint, wtxid));
+    mapTxSpends.insert(std::make_pair(idx, wtxid));
 
-    setLockedCoins.erase(outpoint);
+    setLockedCoins.erase(idx);
 
     std::pair<TxSpends::iterator, TxSpends::iterator> range;
-    range = mapTxSpends.equal_range(outpoint);
+    range = mapTxSpends.equal_range(idx);
     SyncMetaData(range);
 }
 
@@ -575,8 +608,29 @@ void CWallet::AddToSpends(const uint256& wtxid)
     if (thisTx.IsCoinBase()) // Coinbases don't spend anything!
         return;
 
-    for (const CTxIn& txin : thisTx.tx->vin)
-        AddToSpends(txin.prevout, wtxid);
+    for (const CTxInput& input : thisTx.tx->GetInputs()) {
+        AddToSpends(input.GetIndex(), wtxid);
+    }
+
+    if (!!thisTx.mweb_wtx_info && !!thisTx.mweb_wtx_info->spent_input) {
+        AddToSpends(*thisTx.mweb_wtx_info->spent_input, wtxid);
+    }
+}
+
+void CWallet::AddMWEBOrigins(const CWalletTx& wtx)
+{
+    for (const mw::Hash& output_id : wtx.tx->mweb_tx.GetOutputIDs()) {
+        mapOutputsMWEB.insert(std::make_pair(output_id, wtx.GetHash()));
+    }
+
+    if (wtx.mweb_wtx_info && wtx.mweb_wtx_info->received_coin) {
+        const mw::Hash& output_id = wtx.mweb_wtx_info->received_coin->output_id;
+        mapOutputsMWEB.insert(std::make_pair(output_id, wtx.GetHash()));
+    }
+
+    for (const mw::Hash& kernel_id : wtx.tx->mweb_tx.GetKernelIDs()) {
+        mapKernelsMWEB.insert(std::make_pair(kernel_id, wtx.GetHash()));
+    }
 }
 
 bool CWallet::EncryptWallet(const SecureString& strWalletPassphrase)
@@ -653,14 +707,18 @@ bool CWallet::EncryptWallet(const SecureString& strWalletPassphrase)
         Lock();
         Unlock(strWalletPassphrase);
 
-        // If we are using descriptors, make new descriptors with a new seed
-        if (IsWalletFlagSet(WALLET_FLAG_DESCRIPTORS) && !IsWalletFlagSet(WALLET_FLAG_BLANK_WALLET)) {
-            SetupDescriptorScriptPubKeyMans();
-        } else if (auto spk_man = GetLegacyScriptPubKeyMan()) {
-            // if we are using HD, replace the HD seed with a new one
-            if (spk_man->IsHDEnabled()) {
-                if (!spk_man->SetupGeneration(true)) {
-                    return false;
+        // MWEB wallets keep their HD seed (as Litecoin Core): replacing it would complicate MWEB key
+        // management. Pepecoin: other wallets get a new seed, as in Bitcoin Core and Pepecoin v1.1.0.
+        if (!CanSupportFeature(FEATURE_MWEB)) {
+            // If we are using descriptors, make new descriptors with a new seed
+            if (IsWalletFlagSet(WALLET_FLAG_DESCRIPTORS) && !IsWalletFlagSet(WALLET_FLAG_BLANK_WALLET)) {
+                SetupDescriptorScriptPubKeyMans();
+            } else if (auto spk_man = GetLegacyScriptPubKeyMan()) {
+                // if we are using HD, replace the HD seed with a new one
+                if (spk_man->IsHDEnabled()) {
+                    if (!spk_man->SetupGeneration(true)) {
+                        return false;
+                    }
                 }
             }
         }
@@ -808,48 +866,50 @@ void CWallet::SetSpentKeyState(WalletBatch& batch, const uint256& hash, unsigned
     }
 }
 
-bool CWallet::IsSpentKey(const uint256& hash, unsigned int n) const
+bool CWallet::IsSpentKey(const CTxOutput& output) const
 {
     AssertLockHeld(cs_wallet);
-    const CWalletTx* srctx = GetWalletTx(hash);
-    if (srctx) {
-        assert(srctx->tx->vout.size() > n);
-        CTxDestination dest;
-        if (!ExtractDestination(srctx->tx->vout[n].scriptPubKey, dest)) {
-            return false;
-        }
-        if (GetDestData(dest, "used", nullptr)) {
-            return true;
-        }
-        if (IsLegacy()) {
-            LegacyScriptPubKeyMan* spk_man = GetLegacyScriptPubKeyMan();
-            assert(spk_man != nullptr);
-            for (const auto& keyid : GetAffectedKeys(srctx->tx->vout[n].scriptPubKey, *spk_man)) {
-                WitnessV0KeyHash wpkh_dest(keyid);
-                if (GetDestData(wpkh_dest, "used", nullptr)) {
-                    return true;
-                }
-                ScriptHash sh_wpkh_dest(GetScriptForDestination(wpkh_dest));
-                if (GetDestData(sh_wpkh_dest, "used", nullptr)) {
-                    return true;
-                }
-                PKHash pkh_dest(keyid);
-                if (GetDestData(pkh_dest, "used", nullptr)) {
-                    return true;
-                }
+    CTxDestination dest;
+    if (!ExtractOutputDestination(output, dest)) {
+        return false;
+    }
+    if (GetDestData(dest, "used", nullptr)) {
+        return true;
+    }
+
+    DestinationAddr dest_addr;
+    if (!ExtractDestinationScript(output, dest_addr)) {
+        return false;
+    }
+    if (IsLegacy()) {
+        LegacyScriptPubKeyMan* spk_man = GetLegacyScriptPubKeyMan();
+        assert(spk_man != nullptr);
+        for (const auto& keyid : GetAffectedKeys(dest_addr, *spk_man)) {
+            WitnessV0KeyHash wpkh_dest(keyid);
+            if (GetDestData(wpkh_dest, "used", nullptr)) {
+                return true;
+            }
+            ScriptHash sh_wpkh_dest(GetScriptForDestination(wpkh_dest));
+            if (GetDestData(sh_wpkh_dest, "used", nullptr)) {
+                return true;
+            }
+            PKHash pkh_dest(keyid);
+            if (GetDestData(pkh_dest, "used", nullptr)) {
+                return true;
             }
         }
     }
+
     return false;
 }
 
-CWalletTx* CWallet::AddToWallet(CTransactionRef tx, const CWalletTx::Confirmation& confirm, const UpdateWalletTxFn& update_wtx, bool fFlushOnClose)
+CWalletTx* CWallet::AddToWallet(CTransactionRef tx, const boost::optional<MWEB::WalletTxInfo>& mweb_wtx_info, const CWalletTx::Confirmation& confirm, const UpdateWalletTxFn& update_wtx, bool fFlushOnClose)
 {
     LOCK(cs_wallet);
 
     WalletBatch batch(*database, fFlushOnClose);
 
-    uint256 hash = tx->GetHash();
+    uint256 hash = CWalletTx(this, tx, mweb_wtx_info).GetHash();
 
     if (IsWalletFlagSet(WALLET_FLAG_AVOID_REUSE)) {
         // Mark used destinations
@@ -864,7 +924,7 @@ CWalletTx* CWallet::AddToWallet(CTransactionRef tx, const CWalletTx::Confirmatio
     }
 
     // Inserts only if not already there, returns tx inserted or tx found
-    auto ret = mapWallet.emplace(std::piecewise_construct, std::forward_as_tuple(hash), std::forward_as_tuple(this, tx));
+    auto ret = mapWallet.emplace(std::piecewise_construct, std::forward_as_tuple(hash), std::forward_as_tuple(this, tx, mweb_wtx_info));
     CWalletTx& wtx = (*ret.first).second;
     bool fInsertedNew = ret.second;
     bool fUpdated = update_wtx && update_wtx(wtx, fInsertedNew);
@@ -875,21 +935,20 @@ CWalletTx* CWallet::AddToWallet(CTransactionRef tx, const CWalletTx::Confirmatio
         wtx.m_it_wtxOrdered = wtxOrdered.insert(std::make_pair(wtx.nOrderPos, &wtx));
         wtx.nTimeSmart = ComputeTimeSmart(wtx);
         AddToSpends(hash);
+
+        AddMWEBOrigins(wtx);
     }
 
     if (!fInsertedNew)
     {
-        if (confirm.status != wtx.m_confirm.status) {
+        if (confirm != wtx.m_confirm) {
             wtx.m_confirm.status = confirm.status;
             wtx.m_confirm.nIndex = confirm.nIndex;
             wtx.m_confirm.hashBlock = confirm.hashBlock;
             wtx.m_confirm.block_height = confirm.block_height;
             fUpdated = true;
-        } else {
-            assert(wtx.m_confirm.nIndex == confirm.nIndex);
-            assert(wtx.m_confirm.hashBlock == confirm.hashBlock);
-            assert(wtx.m_confirm.block_height == confirm.block_height);
         }
+
         // If we have a witness-stripped version of this transaction, and we
         // see a new version with a witness, then we must be upgrading a pre-segwit
         // wallet.  Store the new version of the transaction with the witness,
@@ -897,6 +956,13 @@ CWalletTx* CWallet::AddToWallet(CTransactionRef tx, const CWalletTx::Confirmatio
         // TODO: Store all versions of the transaction, instead of just one.
         if (tx->HasWitness() && !wtx.tx->HasWitness()) {
             wtx.SetTx(tx);
+            fUpdated = true;
+        }
+
+        // MWEB: If we have only a partial transaction, and tx is not partial, replace it.
+        if (wtx.tx->IsNull() && !tx->IsNull()) {
+            wtx.SetTx(tx);
+            wtx.mweb_wtx_info = mweb_wtx_info;
             fUpdated = true;
         }
     }
@@ -908,6 +974,10 @@ CWalletTx* CWallet::AddToWallet(CTransactionRef tx, const CWalletTx::Confirmatio
     if (fInsertedNew || fUpdated)
         if (!batch.WriteTx(wtx))
             return nullptr;
+
+    // Not on an unchanged entry only: an entry left by a failed attempt, or by an
+    // earlier build, is replaced at the next update of the transaction.
+    ReplaceOutputOnlyEntries(wtx, batch);
 
     // Break debit/credit balance caches:
     wtx.MarkDirty();
@@ -938,13 +1008,78 @@ CWalletTx* CWallet::AddToWallet(CTransactionRef tx, const CWalletTx::Confirmatio
     return &wtx;
 }
 
+bool CWallet::OwnsOutput(const CWalletTx& wtx, const CTxOutput& output) const
+{
+    AssertLockHeld(cs_wallet);
+    if (!output.IsMWEB()) return true;
+    const auto it = mapOutputsMWEB.find(output.ToMWEB());
+    return it == mapOutputsMWEB.end() || it->second == wtx.GetHash() || mapWallet.count(it->second) == 0;
+}
+
+void CWallet::ReplaceOutputOnlyEntries(CWalletTx& wtx, WalletBatch& batch)
+{
+    // Deviation from Litecoin: a received MWEB coin can be recorded on its own (an
+    // output-only entry, from a rescan or a block) before the wallet sees the
+    // transaction that created it. The two entries have different hashes, so the
+    // coin was listed and counted twice. Only the owner of an output counts it
+    // (OwnsOutput); here the transaction takes over from the output-only entry.
+    //
+    // A confirmed output-only entry states what the chain shows. It is not replaced
+    // by a transaction that is not itself confirmed, and lends it no confirmation.
+    // (An MWEB-only transaction has no inputs or outputs of its own, so
+    // tx->IsNull() cannot tell it from an output-only entry.)
+    AssertLockHeld(cs_wallet);
+    if (wtx.IsPartialMWEB()) return;
+    const uint256 hash = wtx.GetHash();
+    for (const mw::Hash& output_id : wtx.tx->mweb_tx.GetOutputIDs()) {
+        // An output-only entry has the output id as its hash.
+        const auto old_it = mapWallet.find(uint256(output_id.vec()));
+        if (old_it == mapWallet.end()) continue;
+        const CWalletTx& old_wtx = old_it->second;
+        if (!old_wtx.IsPartialMWEB() || !old_wtx.mweb_wtx_info->received_coin || old_wtx.mweb_wtx_info->spent_input) continue;
+        if (old_wtx.isConfirmed() && !wtx.isConfirmed()) continue;
+
+        // The file first, both records together; memory follows only on success.
+        const uint256 old_hash = old_it->first;
+        if (!batch.TxnBegin()) {
+            WalletLogPrintf("MWEB: the output-only entry %s was not replaced: no database transaction\n", old_hash.ToString());
+            continue;
+        }
+        if (!batch.WriteTx(wtx) || !batch.EraseTx(old_hash)) {
+            batch.TxnAbort();
+            WalletLogPrintf("MWEB: the output-only entry %s could not be replaced in the wallet file\n", old_hash.ToString());
+            continue;
+        }
+        if (!batch.TxnCommit()) {
+            WalletLogPrintf("MWEB: the output-only entry %s could not be replaced in the wallet file\n", old_hash.ToString());
+            continue;
+        }
+        wtxOrdered.erase(old_wtx.m_it_wtxOrdered);
+        mapWallet.erase(old_it);
+        mapOutputsMWEB[output_id] = hash;
+        NotifyTransactionChanged(this, old_hash, CT_DELETED);
+        WalletLogPrintf("MWEB: transaction %s replaces the output-only entry %s\n", hash.ToString(), old_hash.ToString());
+    }
+}
+
 bool CWallet::LoadToWallet(const uint256& hash, const UpdateWalletTxFn& fill_wtx)
 {
-    const auto& ins = mapWallet.emplace(std::piecewise_construct, std::forward_as_tuple(hash), std::forward_as_tuple(this, nullptr));
-    CWalletTx& wtx = ins.first->second;
-    if (!fill_wtx(wtx, ins.second)) {
+    CWalletTx wtx_tmp(this, nullptr);
+    if (!fill_wtx(wtx_tmp, true)) {
         return false;
     }
+
+    uint256 wtx_hash = wtx_tmp.GetHash();
+    if (mapWallet.count(wtx_hash) > 0 && wtx_tmp.tx->IsNull()) {
+        WalletLogPrintf("%s already exists\n", wtx_hash.ToString());
+        return true;
+    }
+
+    const auto& ins = mapWallet.emplace(wtx_hash, std::move(wtx_tmp));
+    assert(ins.second);
+
+    CWalletTx& wtx = ins.first->second;
+
     // If wallet doesn't have a chain (e.g wallet-tool), don't bother to update txn.
     if (HaveChain()) {
         Optional<int> block_height = chain().getBlockHeight(wtx.m_confirm.hashBlock);
@@ -968,31 +1103,44 @@ bool CWallet::LoadToWallet(const uint256& hash, const UpdateWalletTxFn& fill_wtx
     if (/* insertion took place */ ins.second) {
         wtx.m_it_wtxOrdered = wtxOrdered.insert(std::make_pair(wtx.nOrderPos, &wtx));
     }
-    AddToSpends(hash);
-    for (const CTxIn& txin : wtx.tx->vin) {
-        auto it = mapWallet.find(txin.prevout.hash);
-        if (it != mapWallet.end()) {
-            CWalletTx& prevtx = it->second;
-            if (prevtx.isConflicted()) {
-                MarkConflicted(prevtx.m_confirm.hashBlock, prevtx.m_confirm.block_height, wtx.GetHash());
+    AddToSpends(wtx.GetHash());
+    AddMWEBOrigins(wtx);
+    // Two entries for one output in the file (an earlier build, or an interrupted
+    // replacement): a confirmed entry owns it, whatever the load order.
+    if (wtx.isConfirmed()) {
+        for (const CTxOutput& output : wtx.GetOutputs()) {
+            if (!output.IsMWEB()) continue;
+            uint256& owner = mapOutputsMWEB[output.ToMWEB()];
+            const auto owner_it = mapWallet.find(owner);
+            if (owner_it == mapWallet.end() || !owner_it->second.isConfirmed()) owner = wtx.GetHash();
+        }
+    }
+    for (const CTxInput& txin : wtx.GetInputs()) {
+        CWalletTx* prevtx = FindPrevTx(txin);
+        if (prevtx != nullptr) {
+            if (prevtx->isConflicted()) {
+                MarkConflicted(prevtx->m_confirm.hashBlock, prevtx->m_confirm.block_height, wtx.GetHash());
             }
         }
     }
     return true;
 }
 
-bool CWallet::AddToWalletIfInvolvingMe(const CTransactionRef& ptx, CWalletTx::Confirmation confirm, bool fUpdate)
+bool CWallet::AddToWalletIfInvolvingMe(const CTransactionRef& ptx, const boost::optional<MWEB::WalletTxInfo>& mweb_wtx_info, CWalletTx::Confirmation confirm, bool fUpdate)
 {
+    CWalletTx wtx(this, ptx, mweb_wtx_info);
+    uint256 hash = wtx.GetHash();
+
     const CTransaction& tx = *ptx;
     {
         AssertLockHeld(cs_wallet);
 
         if (!confirm.hashBlock.IsNull()) {
-            for (const CTxIn& txin : tx.vin) {
-                std::pair<TxSpends::const_iterator, TxSpends::const_iterator> range = mapTxSpends.equal_range(txin.prevout);
+            for (const CTxInput& txin : wtx.GetInputs()) {
+                std::pair<TxSpends::const_iterator, TxSpends::const_iterator> range = mapTxSpends.equal_range(txin.GetIndex());
                 while (range.first != range.second) {
-                    if (range.first->second != tx.GetHash()) {
-                        WalletLogPrintf("Transaction %s (in block %s) conflicts with wallet transaction %s (both spend %s:%i)\n", tx.GetHash().ToString(), confirm.hashBlock.ToString(), range.first->second.ToString(), range.first->first.hash.ToString(), range.first->first.n);
+                    if (range.first->second != hash) {
+                        WalletLogPrintf("Transaction %s (in block %s) conflicts with wallet transaction %s\n", hash.ToString(), confirm.hashBlock.ToString(), range.first->second.ToString());
                         MarkConflicted(confirm.hashBlock, confirm.block_height, range.first->second);
                     }
                     range.first++;
@@ -1000,9 +1148,11 @@ bool CWallet::AddToWalletIfInvolvingMe(const CTransactionRef& ptx, CWalletTx::Co
             }
         }
 
-        bool fExisted = mapWallet.count(tx.GetHash()) != 0;
+        mweb_wallet->RewindOutputs(tx);
+
+        bool fExisted = mapWallet.count(hash) != 0;
         if (fExisted && !fUpdate) return false;
-        if (fExisted || IsMine(tx) || IsFromMe(tx))
+        if (fExisted || IsMine(tx, mweb_wtx_info) || IsFromMe(tx, mweb_wtx_info))
         {
             /* Check if any keys in the wallet keypool that were supposed to be unused
              * have appeared in a new transaction. If so, remove those keys from the keypool.
@@ -1011,15 +1161,25 @@ bool CWallet::AddToWalletIfInvolvingMe(const CTransactionRef& ptx, CWalletTx::Co
              */
 
             // loop though all outputs
-            for (const CTxOut& txout: tx.vout) {
+            for (const CTxOutput& txout : wtx.GetOutputs()) {
+                DestinationAddr dest;
+                if (ExtractDestinationScript(txout, dest)) {
+                    for (const auto& spk_man_pair : m_spk_managers) {
+                        spk_man_pair.second->MarkUnusedAddresses(dest);
+                    }
+                }
+            }
+
+            // Loop through pegout scripts
+            for (const PegOutCoin& pegout : tx.mweb_tx.GetPegOuts()) {
                 for (const auto& spk_man_pair : m_spk_managers) {
-                    spk_man_pair.second->MarkUnusedAddresses(txout.scriptPubKey);
+                    spk_man_pair.second->MarkUnusedAddresses(DestinationAddr{pegout.GetScriptPubKey()});
                 }
             }
 
             // Block disconnection override an abandoned tx as unconfirmed
             // which means user may have to call abandontransaction again
-            return AddToWallet(MakeTransactionRef(tx), confirm, /* update_wtx= */ nullptr, /* fFlushOnClose= */ false);
+            return AddToWallet(MakeTransactionRef(tx), mweb_wtx_info, confirm, /* update_wtx= */ nullptr, /* fFlushOnClose= */ false);
         }
     }
     return false;
@@ -1032,12 +1192,12 @@ bool CWallet::TransactionCanBeAbandoned(const uint256& hashTx) const
     return wtx && !wtx->isAbandoned() && wtx->GetDepthInMainChain() == 0 && !wtx->InMempool();
 }
 
-void CWallet::MarkInputsDirty(const CTransactionRef& tx)
+void CWallet::MarkInputsDirty(const CWalletTx& wtx)
 {
-    for (const CTxIn& txin : tx->vin) {
-        auto it = mapWallet.find(txin.prevout.hash);
-        if (it != mapWallet.end()) {
-            it->second.MarkDirty();
+    for (const CTxInput& txin : wtx.GetInputs()) {
+        CWalletTx* prev = FindPrevTx(txin);
+        if (prev != nullptr) {
+            prev->MarkDirty();
         }
     }
 }
@@ -1080,20 +1240,66 @@ bool CWallet::AbandonTransaction(const uint256& hashTx)
             batch.WriteTx(wtx);
             NotifyTransactionChanged(this, wtx.GetHash(), CT_UPDATED);
             // Iterate over all its outputs, and mark transactions in the wallet that spend them abandoned too
-            TxSpends::const_iterator iter = mapTxSpends.lower_bound(COutPoint(now, 0));
-            while (iter != mapTxSpends.end() && iter->first.hash == now) {
-                if (!done.count(iter->second)) {
-                    todo.insert(iter->second);
+            for (const CTxOutput& output : wtx.GetOutputs()) {
+                // Deviation from Litecoin, which followed only one spender of each output:
+                // an output can have several (a replaced transaction and its replacement).
+                const auto range = mapTxSpends.equal_range(output.GetIndex());
+                for (auto iter = range.first; iter != range.second; ++iter) {
+                    if (!done.count(iter->second)) {
+                        todo.insert(iter->second);
+                    }
                 }
-                iter++;
             }
             // If a transaction changes 'conflicted' state, that changes the balance
             // available of the outputs it spends. So force those to be recomputed
-            MarkInputsDirty(wtx.tx);
+            MarkInputsDirty(wtx);
         }
     }
 
     return true;
+}
+
+bool CWallet::TransactionCanBeRebroadcast(const uint256& hashTx) const
+{
+    LOCK(cs_wallet);
+
+    // Can't relay if wallet is not broadcasting
+    if (!GetBroadcastTransactions()) return false;
+
+    const CWalletTx* wtx = GetWalletTx(hashTx);
+    return wtx && !wtx->isAbandoned() && wtx->GetDepthInMainChain() == 0;
+}
+
+bool CWallet::RebroadcastTransaction(const uint256& hashTx)
+{
+    LOCK(cs_wallet);
+
+    // Can't relay if wallet is not broadcasting
+    if (!GetBroadcastTransactions()) return false;
+
+    // Can't mark abandoned if confirmed or in mempool
+    auto it = mapWallet.find(hashTx);
+    assert(it != mapWallet.end());
+    const CWalletTx& wtx = it->second;
+
+    // Don't relay abandoned transactions
+    if (wtx.isAbandoned()) return false;
+    // Don't try to submit coinbase or HogEx transactions. These would fail anyway but would
+    // cause log spam.
+    if (wtx.IsCoinBase() || wtx.IsHogEx()) return false;
+    // Don't try to submit conflicted or confirmed transactions.
+    if (wtx.GetDepthInMainChain() != 0) return false;
+
+    // Submit transaction to mempool for relay
+    WalletLogPrintf("Submitting wtx %s to mempool for relay\n", wtx.GetHash().ToString());
+
+    std::string err_string;
+    const bool ret = chain().broadcastTransaction(wtx.tx, m_default_max_tx_fee, true, err_string);
+    if (!ret) {
+        WalletLogPrintf("RebroadcastTransaction(): Transaction cannot be broadcast immediately, %s\n", err_string);
+    }
+
+    return ret;
 }
 
 void CWallet::MarkConflicted(const uint256& hashBlock, int conflicting_height, const uint256& hashTx)
@@ -1134,34 +1340,37 @@ void CWallet::MarkConflicted(const uint256& hashBlock, int conflicting_height, c
             wtx.MarkDirty();
             batch.WriteTx(wtx);
             // Iterate over all its outputs, and mark transactions in the wallet that spend them conflicted too
-            TxSpends::const_iterator iter = mapTxSpends.lower_bound(COutPoint(now, 0));
-            while (iter != mapTxSpends.end() && iter->first.hash == now) {
-                 if (!done.count(iter->second)) {
-                     todo.insert(iter->second);
-                 }
-                 iter++;
+            for (const CTxOutput& output : wtx.GetOutputs()) {
+                // Deviation from Litecoin, which followed only one spender of each output:
+                // an output can have several (a replaced transaction and its replacement).
+                const auto range = mapTxSpends.equal_range(output.GetIndex());
+                for (auto iter = range.first; iter != range.second; ++iter) {
+                    if (!done.count(iter->second)) {
+                        todo.insert(iter->second);
+                    }
+                }
             }
             // If a transaction changes 'conflicted' state, that changes the balance
             // available of the outputs it spends. So force those to be recomputed
-            MarkInputsDirty(wtx.tx);
+            MarkInputsDirty(wtx);
         }
     }
 }
 
-void CWallet::SyncTransaction(const CTransactionRef& ptx, CWalletTx::Confirmation confirm, bool update_tx)
+void CWallet::SyncTransaction(const CTransactionRef& ptx, const boost::optional<MWEB::WalletTxInfo>& mweb_wtx_info, CWalletTx::Confirmation confirm, bool update_tx)
 {
-    if (!AddToWalletIfInvolvingMe(ptx, confirm, update_tx))
+    if (!AddToWalletIfInvolvingMe(ptx, mweb_wtx_info, confirm, update_tx))
         return; // Not one of ours
 
     // If a transaction changes 'conflicted' state, that changes the balance
     // available of the outputs it spends. So force those to be
     // recomputed, also:
-    MarkInputsDirty(ptx);
+    MarkInputsDirty(CWalletTx(this, ptx, mweb_wtx_info));
 }
 
 void CWallet::transactionAddedToMempool(const CTransactionRef& tx, uint64_t mempool_sequence) {
     LOCK(cs_wallet);
-    SyncTransaction(tx, {CWalletTx::Status::UNCONFIRMED, /* block height */ 0, /* block hash */ {}, /* index */ 0});
+    SyncTransaction(tx, boost::none, {CWalletTx::Status::UNCONFIRMED, /* block height */ 0, /* block hash */ {}, /* index */ 0});
 
     auto it = mapWallet.find(tx->GetHash());
     if (it != mapWallet.end()) {
@@ -1175,6 +1384,17 @@ void CWallet::transactionRemovedFromMempool(const CTransactionRef& tx, MemPoolRe
     if (it != mapWallet.end()) {
         it->second.fInMempool = false;
     }
+
+    for (const mw::Hash& output_id : tx->mweb_tx.GetOutputIDs()) {
+        auto out_iter = mapOutputsMWEB.find(output_id);
+        if (out_iter != mapOutputsMWEB.end()) {
+            auto tx_iter = mapWallet.find(out_iter->second);
+            if (tx_iter != mapWallet.end()) {
+                tx_iter->second.fInMempool = false;
+            }
+        }
+    }
+
     // Handle transactions that were removed from the mempool because they
     // conflict with transactions in a newly connected block.
     if (reason == MemPoolRemovalReason::CONFLICT) {
@@ -1203,7 +1423,7 @@ void CWallet::transactionRemovedFromMempool(const CTransactionRef& tx, MemPoolRe
         // distinguishing between conflicted and unconfirmed transactions are
         // imperfect, and could be improved in general, see
         // https://github.com/bitcoin-core/bitcoin-devwiki/wiki/Wallet-Transaction-Conflict-Tracking
-        SyncTransaction(tx, {CWalletTx::Status::UNCONFIRMED, /* block height */ 0, /* block hash */ {}, /* index */ 0});
+        SyncTransaction(tx, boost::none, {CWalletTx::Status::UNCONFIRMED, /* block height */ 0, /* block hash */ {}, /* index */ 0});
     }
 }
 
@@ -1215,8 +1435,131 @@ void CWallet::blockConnected(const CBlock& block, int height)
     m_last_block_processed_height = height;
     m_last_block_processed = block_hash;
     for (size_t index = 0; index < block.vtx.size(); index++) {
-        SyncTransaction(block.vtx[index], {CWalletTx::Status::CONFIRMED, height, block_hash, (int)index});
+        SyncTransaction(block.vtx[index], boost::none, {CWalletTx::Status::CONFIRMED, height, block_hash, (int)index});
         transactionRemovedFromMempool(block.vtx[index], MemPoolRemovalReason::BLOCK, 0 /* mempool_sequence */);
+    }
+
+    if (!block.mweb_block.IsNull()) {
+        CWalletTx* hogex_wtx = GetWalletTx(block.vtx.back()->GetHash());
+        if (hogex_wtx != nullptr) {
+            hogex_wtx->pegout_indices.clear();
+            hogex_wtx->pegout_indices.push_back({mw::Hash(), 0}); // HogAddr doesn't have a corresponding kernel
+
+            std::multimap<PegOutCoin, std::pair<mw::Hash, size_t>> pegout_kernels;
+            for (const Kernel& kernel : block.mweb_block.m_block->GetKernels()) {
+                const auto& kernel_pegouts = kernel.GetPegOuts();
+                for (size_t pegout_idx = 0; pegout_idx < kernel_pegouts.size(); pegout_idx++) {
+                    pegout_kernels.insert({kernel_pegouts[pegout_idx], {kernel.GetKernelID(), pegout_idx}});
+                }
+            }
+
+            for (size_t i = 1; i < hogex_wtx->tx->vout.size(); i++) {
+                const auto& hogex_out = hogex_wtx->tx->vout[i];
+                PegOutCoin pegout{hogex_out.nValue, hogex_out.scriptPubKey};
+                auto iter = pegout_kernels.find(pegout);
+                if (iter != pegout_kernels.end()) {
+                    hogex_wtx->pegout_indices.push_back(iter->second);
+                    pegout_kernels.erase(iter);
+                } else {
+                    assert(false);
+                }
+            }
+
+            assert(hogex_wtx->tx->vout.size() == hogex_wtx->pegout_indices.size());
+            WalletBatch(*database).WriteTx(*hogex_wtx);
+        }
+
+        for (const Kernel& kernel : block.mweb_block.m_block->GetKernels()) {
+            auto wtx = FindWalletTxByKernelId(kernel.GetKernelID());
+            if (wtx != nullptr) {
+                SyncTransaction(wtx->tx, wtx->mweb_wtx_info, {CWalletTx::Status::CONFIRMED, height, block_hash, wtx->m_confirm.nIndex});
+                transactionRemovedFromMempool(wtx->tx, MemPoolRemovalReason::BLOCK, 0 /* mempool_sequence */);
+            }
+        }
+
+        mw::Coin mweb_coin;
+        for (const Output& output : block.mweb_block.m_block->GetOutputs()) {
+            if (mweb_wallet->RewindOutput(output, mweb_coin)) {
+                auto wtx = FindWalletTx(output.GetOutputID());
+                if (wtx != nullptr) {
+                    SyncTransaction(wtx->tx, wtx->mweb_wtx_info, {CWalletTx::Status::CONFIRMED, height, block_hash, wtx->m_confirm.nIndex});
+                    transactionRemovedFromMempool(wtx->tx, MemPoolRemovalReason::BLOCK, 0 /* mempool_sequence */);
+                } else {
+                    AddToWallet(
+                        MakeTransactionRef(),
+                        boost::make_optional<MWEB::WalletTxInfo>(mweb_coin),
+                        {CWalletTx::Status::CONFIRMED, height, block_hash, 0}
+                    );
+                }
+            }
+        }
+
+        SyncMWEBSpends(block, height, block_hash, /* fUpdate= */ true, /* fFlushOnClose= */ true);
+    }
+}
+
+void CWallet::SyncMWEBSpends(const CBlock& block, int height, const uint256& block_hash, bool fUpdate, bool fFlushOnClose)
+{
+    AssertLockHeld(cs_wallet);
+
+    // Deviation from Litecoin, which decides from the wallet's own history: it
+    // skipped a coin that any unconfirmed wallet transaction already spent, and
+    // on rescan confirmed whichever spender came first in the map. When two
+    // wallets share a seed, the spend in the block need not be the one this
+    // wallet made; a rescan then confirmed the losing transaction and counted
+    // its change. The block decides: a wallet transaction spends the coin in
+    // this block only if one of its kernels is in the block.
+    const std::set<mw::Hash> block_kernels = block.mweb_block.GetKernelIDs();
+
+    mw::Coin coin;
+    for (const mw::Hash& spent_id : block.mweb_block.GetSpentIDs()) {
+        if (!GetCoin(spent_id, coin) || !coin.IsMine()) continue;
+
+        std::vector<uint256> spenders;
+        const auto range = mapTxSpends.equal_range(spent_id);
+        for (auto it = range.first; it != range.second; ++it) spenders.push_back(it->second);
+
+        uint256 confirmed;
+        bool found = false;
+        for (const uint256& hash : spenders) {
+            const auto it = mapWallet.find(hash);
+            if (it == mapWallet.end() || !it->second.tx || !it->second.tx->HasMWEBTx()) continue;
+            for (const mw::Hash& kernel_id : it->second.tx->mweb_tx.GetKernelIDs()) {
+                if (block_kernels.count(kernel_id)) {
+                    found = true;
+                    break;
+                }
+            }
+            if (found) {
+                confirmed = hash;
+                SyncTransaction(it->second.tx, it->second.mweb_wtx_info, {CWalletTx::Status::CONFIRMED, height, block_hash, it->second.m_confirm.nIndex}, fUpdate);
+                break;
+            }
+        }
+
+        if (!found) {
+            // Spent by a transaction this wallet does not hold: record the spend itself.
+            const CWalletTx* spend = AddToWallet(
+                MakeTransactionRef(),
+                boost::make_optional<MWEB::WalletTxInfo>(spent_id),
+                {CWalletTx::Status::CONFIRMED, height, block_hash, 0},
+                nullptr,
+                fFlushOnClose
+            );
+            if (spend != nullptr) confirmed = spend->GetHash();
+        }
+
+        // Every other spender of this coin lost to the block.
+        for (const uint256& hash : spenders) {
+            if (hash != confirmed && mapWallet.count(hash)) {
+                MarkConflicted(block_hash, height, hash);
+            }
+        }
+
+        CWalletTx* prev = FindPrevTx(spent_id);
+        if (prev != nullptr) {
+            prev->MarkDirty();
+        }
     }
 }
 
@@ -1230,8 +1573,67 @@ void CWallet::blockDisconnected(const CBlock& block, int height)
     // future with a stickier abandoned state or even removing abandontransaction call.
     m_last_block_processed_height = height - 1;
     m_last_block_processed = block.hashPrevBlock;
+    const uint256 disconnected_hash = block.GetHash();
     for (const CTransactionRef& ptx : block.vtx) {
-        SyncTransaction(ptx, {CWalletTx::Status::UNCONFIRMED, /* block height */ 0, /* block hash */ {}, /* index */ 0});
+        SyncTransaction(ptx, boost::none, {CWalletTx::Status::UNCONFIRMED, /* block height */ 0, /* block hash */ {}, /* index */ 0});
+    }
+
+    if (!block.mweb_block.IsNull()) {
+        mw::Coin coin;
+        for (const mw::Hash& spent_id : block.mweb_block.GetSpentIDs()) {
+            if (GetCoin(spent_id, coin) && coin.IsMine()) {
+                // Deviation from Litecoin, which reset only the first spender in the
+                // map. Every spender tied to this block is released: the one that was
+                // confirmed in it and those that were conflicted by it.
+                std::vector<uint256> spenders;
+                const auto range = mapTxSpends.equal_range(spent_id);
+                for (auto it = range.first; it != range.second; ++it) spenders.push_back(it->second);
+                for (const uint256& hash : spenders) {
+                    auto tx_iter = mapWallet.find(hash);
+                    if (tx_iter == mapWallet.end() || tx_iter->second.m_confirm.hashBlock != disconnected_hash) continue;
+                    CWalletTx& spender = tx_iter->second;
+                    if (spender.mweb_wtx_info && spender.mweb_wtx_info->spent_input) {
+                        // A recorded spend by a transaction the wallet does not hold. With
+                        // its block gone it no longer says the coin is spent; it is
+                        // confirmed again if a block spends the coin again.
+                        spender.setAbandoned();
+                        spender.MarkDirty();
+                        WalletBatch(*database).WriteTx(spender);
+                        MarkInputsDirty(spender);
+                    } else {
+                        SyncTransaction(
+                            spender.tx,
+                            spender.mweb_wtx_info,
+                            {CWalletTx::Status::UNCONFIRMED, /* block height */ 0, /* block hash */ {}, /* index */ 0}
+                        );
+                    }
+                }
+            }
+        }
+
+        for (const mw::Hash& kernel_id : block.mweb_block.GetKernelIDs()) {
+            auto wtx = FindWalletTxByKernelId(kernel_id);
+            if (wtx != nullptr) {
+                SyncTransaction(
+                    wtx->tx,
+                    wtx->mweb_wtx_info,
+                    {CWalletTx::Status::UNCONFIRMED, /* block height */ 0, /* block hash */ {}, /* index */ 0}
+                );
+            }
+        }
+
+        for (const Output& output : block.mweb_block.m_block->GetOutputs()) {
+            if (mweb_wallet->RewindOutput(output, coin)) {
+                auto wtx = FindWalletTx(output.GetOutputID());
+                if (wtx != nullptr) {
+                    SyncTransaction(
+                        wtx->tx,
+                        wtx->mweb_wtx_info,
+                        {CWalletTx::Status::UNCONFIRMED, /* block height */ 0, /* block hash */ {}, /* index */ 0}
+                    );
+                }
+            }
+        }
     }
 }
 
@@ -1252,50 +1654,70 @@ void CWallet::BlockUntilSyncedToCurrentChain() const {
 }
 
 
-isminetype CWallet::IsMine(const CTxIn &txin) const
+isminetype CWallet::IsMine(const CTxInput& input) const
 {
     AssertLockHeld(cs_wallet);
-    std::map<uint256, CWalletTx>::const_iterator mi = mapWallet.find(txin.prevout.hash);
-    if (mi != mapWallet.end())
+    if (input.IsMWEB()) {
+        mw::Coin coin;
+        return GetCoin(input.ToMWEB(), coin) && coin.IsMine() ? ISMINE_SPENDABLE : ISMINE_NO;
+    }
+
+    const CWalletTx* prev = FindPrevTx(input);
+    if (prev != nullptr)
     {
-        const CWalletTx& prev = (*mi).second;
-        if (txin.prevout.n < prev.tx->vout.size())
-            return IsMine(prev.tx->vout[txin.prevout.n]);
+        const CTxIn& txin = input.GetTxIn();
+        if (txin.prevout.n < prev->tx->vout.size())
+            return IsMine(prev->tx->GetOutput(txin.prevout.n));
     }
     return ISMINE_NO;
 }
 
 // Note that this function doesn't distinguish between a 0-valued input,
 // and a not-"is mine" (according to the filter) input.
-CAmount CWallet::GetDebit(const CTxIn &txin, const isminefilter& filter) const
+CAmount CWallet::GetDebit(const CTxInput& input, const isminefilter& filter) const
 {
     {
         LOCK(cs_wallet);
-        std::map<uint256, CWalletTx>::const_iterator mi = mapWallet.find(txin.prevout.hash);
-        if (mi != mapWallet.end())
-        {
-            const CWalletTx& prev = (*mi).second;
-            if (txin.prevout.n < prev.tx->vout.size())
-                if (IsMine(prev.tx->vout[txin.prevout.n]) & filter)
-                    return prev.tx->vout[txin.prevout.n].nValue;
+        if (input.IsMWEB()) {
+            mw::Coin coin;
+            if ((filter & ISMINE_SPENDABLE) && GetCoin(input.ToMWEB(), coin) && coin.IsMine()) {
+                return coin.amount;
+            }
+
+            return 0;
+        }
+
+        const CWalletTx* prev = FindPrevTx(input);
+        if (prev != nullptr) {
+            const CTxIn& txin = input.GetTxIn();
+            if (txin.prevout.n < prev->tx->vout.size()) {
+                if (IsMine(prev->tx->GetOutput(txin.prevout.n)) & filter) {
+                    return prev->tx->vout[txin.prevout.n].nValue;
+                }
+            }
         }
     }
     return 0;
 }
 
-isminetype CWallet::IsMine(const CTxOut& txout) const
+isminetype CWallet::IsMine(const CTxOutput& output) const
 {
     AssertLockHeld(cs_wallet);
-    return IsMine(txout.scriptPubKey);
+    if (output.IsMWEB()) {
+        mw::Coin coin;
+        return GetCoin(output.ToMWEB(), coin) && coin.IsMine() ? ISMINE_SPENDABLE : ISMINE_NO;
+    }
+
+    return IsMine(DestinationAddr(output.GetScriptPubKey()));
 }
 
 isminetype CWallet::IsMine(const CTxDestination& dest) const
 {
     AssertLockHeld(cs_wallet);
-    return IsMine(GetScriptForDestination(dest));
+    return IsMine(DestinationAddr(dest));
 }
 
-isminetype CWallet::IsMine(const CScript& script) const
+isminetype CWallet::IsMine(const DestinationAddr& script) const
 {
     AssertLockHeld(cs_wallet);
     isminetype result = ISMINE_NO;
@@ -1305,21 +1727,35 @@ isminetype CWallet::IsMine(const CScript& script) const
     return result;
 }
 
-CAmount CWallet::GetCredit(const CTxOut& txout, const isminefilter& filter) const
+CAmount CWallet::GetCredit(const CTxOutput& output, const isminefilter& filter) const
 {
-    if (!MoneyRange(txout.nValue))
+    const CAmount amount = GetValue(output);
+    if (!MoneyRange(amount))
         throw std::runtime_error(std::string(__func__) + ": value out of range");
     LOCK(cs_wallet);
-    return ((IsMine(txout) & filter) ? txout.nValue : 0);
+    return ((IsMine(output) & filter) ? amount : 0);
 }
 
-bool CWallet::IsChange(const CTxOut& txout) const
+bool CWallet::IsChange(const CTxOutput& output) const
 {
-    return IsChange(txout.scriptPubKey);
+    if (output.IsMWEB()) {
+        mw::Coin coin;
+        if (GetCoin(output.ToMWEB(), coin)) {
+            return coin.IsChange();
+        }
+
+        return false;
+    }
+
+    return IsChange(output.GetScriptPubKey());
 }
 
-bool CWallet::IsChange(const CScript& script) const
+bool CWallet::IsChange(const DestinationAddr& script) const
 {
+    if (script.IsMWEB()) {
+        return GetMWWallet()->IsChange(script.GetMWEBAddress());
+    }
+
     // TODO: fix handling of 'change' outputs. The assumption is that any
     // payment to a script that is ours, but is not in the address book
     // is change. That assumption is likely to break when we implement multisignature
@@ -1331,7 +1767,7 @@ bool CWallet::IsChange(const CScript& script) const
     if (IsMine(script))
     {
         CTxDestination address;
-        if (!ExtractDestination(script, address))
+        if (!script.ExtractDestination(address))
             return true;
         if (!FindAddressBookEntry(address)) {
             return true;
@@ -1340,37 +1776,58 @@ bool CWallet::IsChange(const CScript& script) const
     return false;
 }
 
-CAmount CWallet::GetChange(const CTxOut& txout) const
+CAmount CWallet::GetChange(const CTxOutput& output) const
 {
     AssertLockHeld(cs_wallet);
-    if (!MoneyRange(txout.nValue))
+    const CAmount amount = GetValue(output);
+    if (!MoneyRange(amount))
         throw std::runtime_error(std::string(__func__) + ": value out of range");
-    return (IsChange(txout) ? txout.nValue : 0);
+    return (IsChange(output) ? amount : 0);
 }
 
-bool CWallet::IsMine(const CTransaction& tx) const
+bool CWallet::IsMine(const CTransaction& tx, const boost::optional<MWEB::WalletTxInfo>& mweb_wtx_info) const
 {
     AssertLockHeld(cs_wallet);
-    for (const CTxOut& txout : tx.vout)
+    for (const CTxOutput& txout : tx.GetOutputs())
         if (IsMine(txout))
             return true;
+
+    for (const PegOutCoin& pegout : tx.mweb_tx.GetPegOuts()) {
+        if (IsMine(DestinationAddr{pegout.GetScriptPubKey()})) {
+            return true;
+        }
+    }
+
+    if (mweb_wtx_info && mweb_wtx_info->received_coin) {
+        if (mweb_wtx_info->received_coin->IsMine()) {
+            return true;
+        }
+    }
+
     return false;
 }
 
-bool CWallet::IsFromMe(const CTransaction& tx) const
+bool CWallet::IsFromMe(const CTransaction& tx, const boost::optional<MWEB::WalletTxInfo>& mweb_wtx_info) const
 {
-    return (GetDebit(tx, ISMINE_ALL) > 0);
+    return (GetDebit(tx, mweb_wtx_info, ISMINE_ALL) > 0);
 }
 
-CAmount CWallet::GetDebit(const CTransaction& tx, const isminefilter& filter) const
+CAmount CWallet::GetDebit(const CTransaction& tx, const boost::optional<MWEB::WalletTxInfo>& mweb_wtx_info, const isminefilter& filter) const
 {
     CAmount nDebit = 0;
-    for (const CTxIn& txin : tx.vin)
+    for (const CTxInput& txin : tx.GetInputs())
     {
         nDebit += GetDebit(txin, filter);
         if (!MoneyRange(nDebit))
             throw std::runtime_error(std::string(__func__) + ": value out of range");
     }
+
+    if (mweb_wtx_info && mweb_wtx_info->spent_input) {
+        nDebit += GetDebit(CTxInput{*mweb_wtx_info->spent_input}, filter);
+        if (!MoneyRange(nDebit))
+            throw std::runtime_error(std::string(__func__) + ": value out of range");
+    }
+    
     return nDebit;
 }
 
@@ -1378,45 +1835,69 @@ bool CWallet::IsAllFromMe(const CTransaction& tx, const isminefilter& filter) co
 {
     LOCK(cs_wallet);
 
-    for (const CTxIn& txin : tx.vin)
+    for (const CTxInput& txin : tx.GetInputs())
     {
-        auto mi = mapWallet.find(txin.prevout.hash);
-        if (mi == mapWallet.end())
-            return false; // any unknown inputs can't be from us
-
-        const CWalletTx& prev = (*mi).second;
-
-        if (txin.prevout.n >= prev.tx->vout.size())
-            return false; // invalid input!
-
-        if (!(IsMine(prev.tx->vout[txin.prevout.n]) & filter))
+        if (!(IsMine(txin) & filter))
             return false;
     }
     return true;
 }
 
-CAmount CWallet::GetCredit(const CTransaction& tx, const isminefilter& filter) const
+CAmount CWallet::GetCredit(const CTransaction& tx, const boost::optional<MWEB::WalletTxInfo>& mweb_wtx_info, const isminefilter& filter) const
 {
     CAmount nCredit = 0;
-    for (const CTxOut& txout : tx.vout)
+    for (const CTxOutput& txout : tx.GetOutputs())
     {
         nCredit += GetCredit(txout, filter);
         if (!MoneyRange(nCredit))
             throw std::runtime_error(std::string(__func__) + ": value out of range");
     }
+
+    if (mweb_wtx_info && mweb_wtx_info->received_coin) {
+        nCredit += GetCredit(CTxOutput{mweb_wtx_info->received_coin->output_id}, filter);
+        if (!MoneyRange(nCredit))
+            throw std::runtime_error(std::string(__func__) + ": value out of range");
+    }
+
+    for (const PegOutCoin& pegout : tx.mweb_tx.GetPegOuts()) {
+        LOCK(cs_wallet);
+        if (IsMine(DestinationAddr(pegout.GetScriptPubKey())) & filter) {
+            nCredit += pegout.GetAmount();
+            if (!MoneyRange(nCredit))
+                throw std::runtime_error(std::string(__func__) + ": value out of range");
+        }
+    }
+
     return nCredit;
 }
 
-CAmount CWallet::GetChange(const CTransaction& tx) const
+CAmount CWallet::GetChange(const CTransaction& tx, const boost::optional<MWEB::WalletTxInfo>& mweb_wtx_info) const
 {
     LOCK(cs_wallet);
     CAmount nChange = 0;
-    for (const CTxOut& txout : tx.vout)
+    for (const CTxOutput& txout : tx.GetOutputs())
     {
         nChange += GetChange(txout);
         if (!MoneyRange(nChange))
             throw std::runtime_error(std::string(__func__) + ": value out of range");
     }
+
+    if (mweb_wtx_info && mweb_wtx_info->received_coin) {
+        nChange += GetChange(CTxOutput{mweb_wtx_info->received_coin->output_id});
+        if (!MoneyRange(nChange))
+            throw std::runtime_error(std::string(__func__) + ": value out of range");
+    }
+
+    for (const PegOutCoin& pegout : tx.mweb_tx.GetPegOuts()) {
+        LOCK(cs_wallet);
+        if (IsChange(DestinationAddr{pegout.GetScriptPubKey()})) {
+            nChange += pegout.GetAmount();
+            if (!MoneyRange(nChange))
+                throw std::runtime_error(std::string(__func__) + ": value out of range");
+        
+        }
+    }
+
     return nChange;
 }
 
@@ -1436,7 +1917,7 @@ bool CWallet::CanGetAddresses(bool internal) const
     if (m_spk_managers.empty()) return false;
     for (OutputType t : OUTPUT_TYPES) {
         auto spk_man = GetScriptPubKeyMan(t, internal);
-        if (spk_man && spk_man->CanGetAddresses(internal)) {
+        if (spk_man && spk_man->CanGetAddresses(t == OutputType::MWEB ? KeyPurpose::MWEB : (internal ? KeyPurpose::INTERNAL : KeyPurpose::EXTERNAL))) {
             return true;
         }
     }
@@ -1572,7 +2053,7 @@ bool CWallet::ImportPubKeys(const std::vector<CKeyID>& ordered_pubkeys, const st
     return spk_man->ImportPubKeys(ordered_pubkeys, pubkey_map, key_origins, add_keypool, internal, timestamp);
 }
 
-bool CWallet::ImportScriptPubKeys(const std::string& label, const std::set<CScript>& script_pub_keys, const bool have_solving_data, const bool apply_label, const int64_t timestamp)
+bool CWallet::ImportScriptPubKeys(const std::string& label, const std::set<DestinationAddr>& script_pub_keys, const bool have_solving_data, const bool apply_label, const int64_t timestamp)
 {
     auto spk_man = GetLegacyScriptPubKeyMan();
     if (!spk_man) {
@@ -1584,9 +2065,9 @@ bool CWallet::ImportScriptPubKeys(const std::string& label, const std::set<CScri
     }
     if (apply_label) {
         WalletBatch batch(*database);
-        for (const CScript& script : script_pub_keys) {
+        for (const DestinationAddr& script : script_pub_keys) {
             CTxDestination dest;
-            ExtractDestination(script, dest);
+            script.ExtractDestination(dest);
             if (IsValidDestination(dest)) {
                 SetAddressBookWithDB(batch, dest, label, "receive");
             }
@@ -1633,23 +2114,22 @@ int CalculateMaximumSignedInputSize(const CTxOut& txout, const CWallet* wallet, 
 void CWalletTx::GetAmounts(std::list<COutputEntry>& listReceived,
                            std::list<COutputEntry>& listSent, CAmount& nFee, const isminefilter& filter) const
 {
-    nFee = 0;
+    nFee = GetFee(filter);
     listReceived.clear();
     listSent.clear();
 
     // Compute fee:
     CAmount nDebit = GetDebit(filter);
-    if (nDebit > 0) // debit>0 means we signed/sent this transaction
-    {
-        CAmount nValueOut = tx->GetValueOut();
-        nFee = nDebit - nValueOut;
-    }
 
     LOCK(pwallet->cs_wallet);
     // Sent/received.
-    for (unsigned int i = 0; i < tx->vout.size(); ++i)
+    for (const CTxOutput& txout : tx->GetOutputs())
     {
-        const CTxOut& txout = tx->vout[i];
+        if (!txout.IsMWEB() && txout.GetScriptPubKey().IsMWEBPegin()) {
+            continue;
+        }
+        if (!pwallet->OwnsOutput(*this, txout)) continue;
+
         isminetype fIsMine = pwallet->IsMine(txout);
         // Only need to handle txouts if AT LEAST one of these is true:
         //   1) they debit from us (sent)
@@ -1666,14 +2146,14 @@ void CWalletTx::GetAmounts(std::list<COutputEntry>& listReceived,
         // In either case, we need to get the destination address
         CTxDestination address;
 
-        if (!ExtractDestination(txout.scriptPubKey, address) && !txout.scriptPubKey.IsUnspendable())
+        if (!pwallet->ExtractOutputDestination(txout, address) && (txout.IsMWEB() || !txout.GetScriptPubKey().IsUnspendable()))
         {
             pwallet->WalletLogPrintf("CWalletTx::GetAmounts: Unknown transaction type found, txid %s\n",
                                     this->GetHash().ToString());
             address = CNoDestination();
         }
 
-        COutputEntry output = {address, txout.nValue, (int)i};
+        COutputEntry output = {address, pwallet->GetValue(txout), txout.GetIndex()};
 
         // If we are debited by the transaction, add the output as a "sent" entry
         if (nDebit > 0)
@@ -1684,6 +2164,50 @@ void CWalletTx::GetAmounts(std::list<COutputEntry>& listReceived,
             listReceived.push_back(output);
     }
 
+    // Deviation from Litecoin: a coin received from another wallet is stored
+    // as an entry without a transaction, so the loop above never sees it and
+    // listtransactions / listsinceblock did not report MWEB receipts. Report it
+    // here. Change coins found by a rescan are skipped.
+    if (mweb_wtx_info && mweb_wtx_info->received_coin && tx->IsNull()) {
+        const mw::Coin& coin = *mweb_wtx_info->received_coin;
+        const CTxOutput received{coin.output_id};
+        if (!coin.IsChange() && pwallet->OwnsOutput(*this, received) && (pwallet->IsMine(received) & filter)) {
+            CTxDestination address;
+            if (!pwallet->ExtractOutputDestination(received, address)) {
+                address = CNoDestination();
+            }
+            listReceived.push_back({address, coin.amount, coin.output_id});
+        }
+    }
+
+    // MWEB: Treat pegouts as outputs
+    for (const PegOutCoin& pegout : tx->mweb_tx.GetPegOuts()) {
+        DestinationAddr dest_addr{pegout.GetScriptPubKey()};
+
+        isminetype fIsMine = pwallet->IsMine(dest_addr);
+        // Only need to handle txouts if AT LEAST one of these is true:
+        //   1) they debit from us (sent)
+        //   2) the output is to us (received)
+        if (nDebit > 0) {
+            // Don't report 'change' txouts
+            if (pwallet->IsChange(dest_addr))
+                continue;
+        } else if (!(fIsMine & filter))
+            continue;
+
+        CTxDestination address;
+        dest_addr.ExtractDestination(address);
+
+        COutputEntry output = {address, pegout.GetAmount(), mw::Hash()};
+
+        // If we are debited by the transaction, add the output as a "sent" entry
+        if (nDebit > 0)
+            listSent.push_back(output);
+
+        // If we are receiving the output, add it as a "received" entry
+        if (fIsMine & filter)
+            listReceived.push_back(output);
+    }
 }
 
 /**
@@ -1789,8 +2313,48 @@ CWallet::ScanResult CWallet::ScanForWalletTransactions(const uint256& start_bloc
                 break;
             }
             for (size_t posInBlock = 0; posInBlock < block.vtx.size(); ++posInBlock) {
-                SyncTransaction(block.vtx[posInBlock], {CWalletTx::Status::CONFIRMED, block_height, block_hash, (int)posInBlock}, fUpdate);
+                SyncTransaction(block.vtx[posInBlock], boost::none, {CWalletTx::Status::CONFIRMED, block_height, block_hash, (int)posInBlock}, fUpdate);
             }
+
+            if (!block.mweb_block.IsNull()) {
+                for (const Kernel& kernel : block.mweb_block.m_block->GetKernels()) {
+                    const CWalletTx* wtx = FindWalletTxByKernelId(kernel.GetKernelID());
+                    if (wtx) {
+                        SyncTransaction(
+                            wtx->tx,
+                            wtx->mweb_wtx_info,
+                            {CWalletTx::Status::CONFIRMED, block_height, block_hash, wtx->m_confirm.nIndex},
+                            fUpdate
+                        );
+                    }
+                }
+
+                mw::Coin mweb_coin;
+                for (const Output& output : block.mweb_block.m_block->GetOutputs()) {
+                    if (mweb_wallet->RewindOutput(output, mweb_coin)) {
+                        const CWalletTx* wtx = FindWalletTx(mweb_coin.output_id);
+                        if (wtx) {
+                            SyncTransaction(
+                                wtx->tx,
+                                wtx->mweb_wtx_info,
+                                {CWalletTx::Status::CONFIRMED, block_height, block_hash, wtx->m_confirm.nIndex},
+                                fUpdate
+                            );
+                        } else {
+                            AddToWallet(
+                                MakeTransactionRef(),
+                                boost::make_optional<MWEB::WalletTxInfo>(mweb_coin),
+                                {CWalletTx::Status::CONFIRMED, block_height, block_hash, 0},
+                                nullptr,
+                                false
+                            );
+                        }
+                    }
+                }
+
+                SyncMWEBSpends(block, block_height, block_hash, fUpdate, /* fFlushOnClose= */ false);
+            }
+
             // scan succeeded, record block as most recent successfully scanned
             result.last_scanned_block = block_hash;
             result.last_scanned_height = block_height;
@@ -1852,7 +2416,7 @@ void CWallet::ReacceptWalletTransactions()
 
         int nDepth = wtx.GetDepthInMainChain();
 
-        if (!wtx.IsCoinBase() && (nDepth == 0 && !wtx.isAbandoned())) {
+        if (!wtx.IsCoinBase() && !wtx.IsHogEx() && (nDepth == 0 && !wtx.isAbandoned())) {
             mapSorted.insert(std::make_pair(wtx.nOrderPos, &wtx));
         }
     }
@@ -1909,7 +2473,7 @@ CAmount CWalletTx::GetCachableAmount(AmountType type, const isminefilter& filter
 {
     auto& amount = m_amounts[type];
     if (recalculate || !amount.m_cached[filter]) {
-        amount.Set(filter, type == DEBIT ? pwallet->GetDebit(*tx, filter) : pwallet->GetCredit(*tx, filter));
+        amount.Set(filter, (type == DEBIT) ? pwallet->GetDebit(*tx, mweb_wtx_info, filter) : pwallet->GetCredit(*tx, mweb_wtx_info, filter));
         m_is_cache_empty = false;
     }
     return amount.m_value[filter];
@@ -1917,7 +2481,7 @@ CAmount CWalletTx::GetCachableAmount(AmountType type, const isminefilter& filter
 
 CAmount CWalletTx::GetDebit(const isminefilter& filter) const
 {
-    if (tx->vin.empty())
+    if (GetInputs().empty())
         return 0;
 
     CAmount debit = 0;
@@ -1933,7 +2497,7 @@ CAmount CWalletTx::GetDebit(const isminefilter& filter) const
 CAmount CWalletTx::GetCredit(const isminefilter& filter) const
 {
     // Must wait until coinbase is safely deep enough in the chain before valuing it
-    if (IsImmatureCoinBase())
+    if (IsImmature())
         return 0;
 
     CAmount credit = 0;
@@ -1949,7 +2513,7 @@ CAmount CWalletTx::GetCredit(const isminefilter& filter) const
 
 CAmount CWalletTx::GetImmatureCredit(bool fUseCache) const
 {
-    if (IsImmatureCoinBase() && IsInMainChain()) {
+    if (IsImmature() && IsInMainChain()) {
         return GetCachableAmount(IMMATURE_CREDIT, ISMINE_SPENDABLE, !fUseCache);
     }
 
@@ -1965,7 +2529,7 @@ CAmount CWalletTx::GetAvailableCredit(bool fUseCache, const isminefilter& filter
     bool allow_cache = (filter & ISMINE_ALL) && (filter & ISMINE_ALL) != ISMINE_ALL;
 
     // Must wait until coinbase is safely deep enough in the chain before valuing it
-    if (IsImmatureCoinBase())
+    if (IsImmature())
         return 0;
 
     if (fUseCache && allow_cache && m_amounts[AVAILABLE_CREDIT].m_cached[filter]) {
@@ -1974,12 +2538,15 @@ CAmount CWalletTx::GetAvailableCredit(bool fUseCache, const isminefilter& filter
 
     bool allow_used_addresses = (filter & ISMINE_USED) || !pwallet->IsWalletFlagSet(WALLET_FLAG_AVOID_REUSE);
     CAmount nCredit = 0;
-    uint256 hashTx = GetHash();
-    for (unsigned int i = 0; i < tx->vout.size(); i++)
+    for (const CTxOutput& output : GetOutputs())
     {
-        if (!pwallet->IsSpent(hashTx, i) && (allow_used_addresses || !pwallet->IsSpentKey(hashTx, i))) {
-            const CTxOut &txout = tx->vout[i];
-            nCredit += pwallet->GetCredit(txout, filter);
+        if (output.IsMWEB() && IsFrozenMWEBOutput(*pwallet, output.ToMWEB())) {
+            continue;
+        }
+        if (!pwallet->OwnsOutput(*this, output)) continue;
+
+        if (!pwallet->IsSpent(output.GetIndex()) && (allow_used_addresses || !pwallet->IsSpentKey(output))) {
+            nCredit += pwallet->GetCredit(output, filter);
             if (!MoneyRange(nCredit))
                 throw std::runtime_error(std::string(__func__) + " : value out of range");
         }
@@ -1995,7 +2562,7 @@ CAmount CWalletTx::GetAvailableCredit(bool fUseCache, const isminefilter& filter
 
 CAmount CWalletTx::GetImmatureWatchOnlyCredit(const bool fUseCache) const
 {
-    if (IsImmatureCoinBase() && IsInMainChain()) {
+    if (IsImmature() && IsInMainChain()) {
         return GetCachableAmount(IMMATURE_CREDIT, ISMINE_WATCH_ONLY, !fUseCache);
     }
 
@@ -2006,9 +2573,33 @@ CAmount CWalletTx::GetChange() const
 {
     if (fChangeCached)
         return nChangeCached;
-    nChangeCached = pwallet->GetChange(*tx);
+    nChangeCached = pwallet->GetChange(*tx, mweb_wtx_info);
     fChangeCached = true;
     return nChangeCached;
+}
+
+CAmount CWalletTx::GetFee(const isminefilter& filter) const
+{
+    CAmount nFee = 0;
+
+    CAmount nDebit = GetDebit(filter);
+    // debit>0 means we signed/sent this transaction
+    if (nDebit > 0) {
+        CAmount nValueOut = 0;
+        for (const CTxOutput& output : GetOutputs()) {
+            if (!IsPegInOutput(output)) {
+                nValueOut += pwallet->GetValue(output);
+            }
+        }
+
+        for (const PegOutCoin& pegout : tx->mweb_tx.GetPegOuts()) {
+            nValueOut += pegout.GetAmount();
+        }
+
+        nFee = nDebit - nValueOut;
+    }
+
+    return nFee;
 }
 
 bool CWalletTx::InMempool() const
@@ -2031,6 +2622,10 @@ bool CWallet::IsTrusted(const CWalletTx& wtx, std::set<uint256>& trusted_parents
     int nDepth = wtx.GetDepthInMainChain();
     if (nDepth >= 1) return true;
     if (nDepth < 0) return false;
+
+    // If the HogEx is not in the main chain, then we should assume it has been replaced during a reorg.
+    if (wtx.IsHogEx()) return false;
+
     // using wtx's cached debit
     if (!m_spend_zero_conf_change || !wtx.IsFromMe(ISMINE_ALL)) return false;
 
@@ -2038,12 +2633,12 @@ bool CWallet::IsTrusted(const CWalletTx& wtx, std::set<uint256>& trusted_parents
     if (!wtx.InMempool()) return false;
 
     // Trusted if all inputs are from us and are in the mempool:
-    for (const CTxIn& txin : wtx.tx->vin)
+    for (const CTxInput& input : wtx.tx->GetInputs())
     {
         // Transactions not sent by us: not trusted
-        const CWalletTx* parent = GetWalletTx(txin.prevout.hash);
+        const CWalletTx* parent = FindPrevTx(input);
         if (parent == nullptr) return false;
-        const CTxOut& parentOut = parent->tx->vout[txin.prevout.n];
+        CTxOutput parentOut = parent->tx->GetOutput(input.GetIndex());
         // Check that this specific input being spent is trusted
         if (IsMine(parentOut) != ISMINE_SPENDABLE) return false;
         // If we've already trusted this parent, continue
@@ -2159,17 +2754,17 @@ CAmount CWallet::GetAvailableBalance(const CCoinControl* coinControl) const
     LOCK(cs_wallet);
 
     CAmount balance = 0;
-    std::vector<COutput> vCoins;
+    std::vector<COutputCoin> vCoins;
     AvailableCoins(vCoins, true, coinControl);
-    for (const COutput& out : vCoins) {
-        if (out.fSpendable) {
-            balance += out.tx->tx->vout[out.i].nValue;
+    for (const COutputCoin& output_coin : vCoins) {
+        if (output_coin.IsSpendable()) {
+            balance += output_coin.GetValue();
         }
     }
     return balance;
 }
 
-void CWallet::AvailableCoins(std::vector<COutput>& vCoins, bool fOnlySafe, const CCoinControl* coinControl, const CAmount& nMinimumAmount, const CAmount& nMaximumAmount, const CAmount& nMinimumSumAmount, const uint64_t nMaximumCount) const
+void CWallet::AvailableCoins(std::vector<COutputCoin>& vCoins, bool fOnlySafe, const CCoinControl* coinControl, const CAmount& nMinimumAmount, const CAmount& nMaximumAmount, const CAmount& nMinimumSumAmount, const uint64_t nMaximumCount) const
 {
     AssertLockHeld(cs_wallet);
 
@@ -2184,14 +2779,13 @@ void CWallet::AvailableCoins(std::vector<COutput>& vCoins, bool fOnlySafe, const
     std::set<uint256> trusted_parents;
     for (const auto& entry : mapWallet)
     {
-        const uint256& wtxid = entry.first;
         const CWalletTx& wtx = entry.second;
 
         if (!chain().checkFinalTx(*wtx.tx)) {
             continue;
         }
 
-        if (wtx.IsImmatureCoinBase())
+        if (wtx.IsImmature())
             continue;
 
         int nDepth = wtx.GetDepthInMainChain();
@@ -2244,44 +2838,68 @@ void CWallet::AvailableCoins(std::vector<COutput>& vCoins, bool fOnlySafe, const
             continue;
         }
 
-        for (unsigned int i = 0; i < wtx.tx->vout.size(); i++) {
+        for (const CTxOutput& output : wtx.GetOutputs()) {
+            if (coinControl && ((output.IsMWEB() && coinControl->fPegIn) || (!output.IsMWEB() && coinControl->fPegOut)))
+                continue;
+
+            if (output.IsMWEB() && IsFrozenMWEBOutput(*this, output.ToMWEB())) {
+                continue;
+            }
+            if (!OwnsOutput(wtx, output)) continue;
+
             // Only consider selected coins if add_inputs is false
-            if (coinControl && !coinControl->m_add_inputs && !coinControl->IsSelected(COutPoint(entry.first, i))) {
+            if (coinControl && !coinControl->m_add_inputs && !coinControl->IsSelected(output.GetIndex())) {
                 continue;
             }
 
-            if (wtx.tx->vout[i].nValue < nMinimumAmount || wtx.tx->vout[i].nValue > nMaximumAmount)
+            CAmount value = GetValue(output);
+            if (value < nMinimumAmount || value > nMaximumAmount)
                 continue;
 
-            if (coinControl && coinControl->HasSelected() && !coinControl->fAllowOtherInputs && !coinControl->IsSelected(COutPoint(entry.first, i)))
+            if (coinControl && coinControl->HasSelected() && !coinControl->fAllowOtherInputs && !coinControl->IsSelected(output.GetIndex()))
                 continue;
 
-            if (IsLockedCoin(entry.first, i))
+            if (IsLockedCoin(output.GetIndex()))
                 continue;
 
-            if (IsSpent(wtxid, i))
+            if (IsSpent(output.GetIndex()))
                 continue;
 
-            isminetype mine = IsMine(wtx.tx->vout[i]);
+            isminetype mine = IsMine(output);
 
             if (mine == ISMINE_NO) {
                 continue;
             }
 
-            if (!allow_used_addresses && IsSpentKey(wtxid, i)) {
+            if (!allow_used_addresses && IsSpentKey(output)) {
                 continue;
             }
 
-            std::unique_ptr<SigningProvider> provider = GetSolvingProvider(wtx.tx->vout[i].scriptPubKey);
+            std::unique_ptr<SigningProvider> provider = output.IsMWEB() ? nullptr : GetSolvingProvider(output.GetScriptPubKey());
 
-            bool solvable = provider ? IsSolvable(*provider, wtx.tx->vout[i].scriptPubKey) : false;
+            bool solvable = provider ? IsSolvable(*provider, output.GetScriptPubKey()) : output.IsMWEB();
             bool spendable = ((mine & ISMINE_SPENDABLE) != ISMINE_NO) || (((mine & ISMINE_WATCH_ONLY) != ISMINE_NO) && (coinControl && coinControl->fAllowWatchOnly && solvable));
 
-            vCoins.push_back(COutput(&wtx, i, nDepth, spendable, solvable, safeTx, (coinControl && coinControl->fAllowWatchOnly)));
+            if (output.IsMWEB()) {
+                mw::Coin coin;
+                if (!GetCoin(output.ToMWEB(), coin) || !coin.IsMine()) {
+                    continue;
+                }
+
+                StealthAddress address;
+                if (!mweb_wallet->GetStealthAddress(coin, address)) {
+                    continue;
+                }
+
+                vCoins.push_back(MWOutput{coin, nDepth, address, &wtx});
+            } else {
+                size_t i = boost::get<COutPoint>(output.GetIndex()).n;
+                vCoins.push_back(COutput(&wtx, i, nDepth, spendable, solvable, safeTx, (coinControl && coinControl->fAllowWatchOnly)));
+            }
 
             // Checks the sum amount of all UTXO's.
             if (nMinimumSumAmount != MAX_MONEY) {
-                nTotal += wtx.tx->vout[i].nValue;
+                nTotal += value;
 
                 if (nTotal >= nMinimumSumAmount) {
                     return;
@@ -2296,39 +2914,46 @@ void CWallet::AvailableCoins(std::vector<COutput>& vCoins, bool fOnlySafe, const
     }
 }
 
-std::map<CTxDestination, std::vector<COutput>> CWallet::ListCoins() const
+std::map<CTxDestination, std::vector<COutputCoin>> CWallet::ListCoins() const
 {
     AssertLockHeld(cs_wallet);
 
-    std::map<CTxDestination, std::vector<COutput>> result;
-    std::vector<COutput> availableCoins;
+    std::map<CTxDestination, std::vector<COutputCoin>> result;
+    std::vector<COutputCoin> availableCoins;
 
     AvailableCoins(availableCoins);
 
-    for (const COutput& coin : availableCoins) {
+    for (const COutputCoin& coin : availableCoins) {
         CTxDestination address;
-        if ((coin.fSpendable || (IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS) && coin.fSolvable)) &&
-            ExtractDestination(FindNonChangeParentOutput(*coin.tx->tx, coin.i).scriptPubKey, address)) {
+        if ((coin.IsSpendable() || (IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS) && coin.IsSolvable())) &&
+            ExtractOutputDestination(FindNonChangeParentOutput(*coin.GetWalletTx()->tx, coin.GetIndex()), address)) {
             result[address].emplace_back(std::move(coin));
         }
     }
 
-    std::vector<COutPoint> lockedCoins;
+    std::vector<OutputIndex> lockedCoins;
     ListLockedCoins(lockedCoins);
     // Include watch-only for LegacyScriptPubKeyMan wallets without private keys
     const bool include_watch_only = GetLegacyScriptPubKeyMan() && IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS);
     const isminetype is_mine_filter = include_watch_only ? ISMINE_WATCH_ONLY : ISMINE_SPENDABLE;
-    for (const COutPoint& output : lockedCoins) {
-        auto it = mapWallet.find(output.hash);
-        if (it != mapWallet.end()) {
-            int depth = it->second.GetDepthInMainChain();
-            if (depth >= 0 && output.n < it->second.tx->vout.size() &&
-                IsMine(it->second.tx->vout[output.n]) == is_mine_filter
-            ) {
+    for (const OutputIndex& output_idx : lockedCoins) {
+        const CWalletTx* wtx = FindWalletTx(output_idx);
+        if (wtx != nullptr) {
+            int depth = wtx->GetDepthInMainChain();
+            if (depth >= 0 && IsMine(wtx->tx->GetOutput(output_idx)) == is_mine_filter) {
                 CTxDestination address;
-                if (ExtractDestination(FindNonChangeParentOutput(*it->second.tx, output.n).scriptPubKey, address)) {
-                    result[address].emplace_back(
-                        &it->second, output.n, depth, true /* spendable */, true /* solvable */, false /* safe */);
+                if (ExtractOutputDestination(FindNonChangeParentOutput(*wtx->tx, output_idx), address)) {
+                    if (output_idx.type() == typeid(mw::Hash)) {
+                        mw::Coin coin;
+                        if (GetCoin(boost::get<mw::Hash>(output_idx), coin) && mweb_wallet->CanSpend(coin)) {
+                            StealthAddress stealth_address;
+                            mweb_wallet->GetStealthAddress(coin, stealth_address);
+                            result[address].emplace_back(MWOutput{coin, depth, stealth_address, wtx});
+                        }
+                    } else {
+                        result[address].emplace_back(
+                            COutput(wtx, boost::get<COutPoint>(output_idx).n, depth, true /* spendable */, true /* solvable */, false /* safe */));
+                    }
                 }
             }
         }
@@ -2337,22 +2962,23 @@ std::map<CTxDestination, std::vector<COutput>> CWallet::ListCoins() const
     return result;
 }
 
-const CTxOut& CWallet::FindNonChangeParentOutput(const CTransaction& tx, int output) const
+CTxOutput CWallet::FindNonChangeParentOutput(const CTransaction& tx, const OutputIndex& output_idx) const
 {
     AssertLockHeld(cs_wallet);
     const CTransaction* ptx = &tx;
-    int n = output;
-    while (IsChange(ptx->vout[n]) && ptx->vin.size() > 0) {
-        const COutPoint& prevout = ptx->vin[0].prevout;
-        auto it = mapWallet.find(prevout.hash);
-        if (it == mapWallet.end() || it->second.tx->vout.size() <= prevout.n ||
-            !IsMine(it->second.tx->vout[prevout.n])) {
+    OutputIndex idx = output_idx;
+    while (IsChange(ptx->GetOutput(idx)) && ptx->GetInputs().size() > 0) {
+        CTxInput input = ptx->GetInputs().front();
+        const CWalletTx* wtx = FindPrevTx(input);
+        if (wtx == nullptr || !IsMine(wtx->tx->GetOutput(input.GetIndex()))) {
             break;
         }
-        ptx = it->second.tx.get();
-        n = prevout.n;
+
+        ptx = wtx->tx.get();
+        idx = input.GetIndex();
     }
-    return ptx->vout[n];
+
+    return ptx->GetOutput(idx);
 }
 
 bool CWallet::SelectCoinsMinConf(const CAmount& nTargetValue, const CoinEligibilityFilter& eligibility_filter, std::vector<OutputGroup> groups,
@@ -2364,11 +2990,13 @@ bool CWallet::SelectCoinsMinConf(const CAmount& nTargetValue, const CoinEligibil
     std::vector<OutputGroup> utxo_pool;
     if (coin_selection_params.use_bnb) {
         // Calculate cost of change
-        CAmount cost_of_change = coin_selection_params.m_discard_feerate.GetFee(coin_selection_params.change_spend_size) + coin_selection_params.m_effective_feerate.GetFee(coin_selection_params.change_output_size);
+        size_t mweb_change_spend_weight = 0; // MWEB inputs are weightless
+        CAmount cost_of_change = coin_selection_params.m_discard_feerate.GetTotalFee(coin_selection_params.change_spend_size, mweb_change_spend_weight)
+            + coin_selection_params.m_effective_feerate.GetTotalFee(coin_selection_params.change_output_size, coin_selection_params.mweb_change_output_weight);
 
         // Filter by the min conf specs and add to utxo_pool and calculate effective value
         for (OutputGroup& group : groups) {
-            if (!group.EligibleForSpending(eligibility_filter)) continue;
+            if (!group.EligibleForSpending(eligibility_filter, coin_selection_params.input_preference)) continue;
 
             if (coin_selection_params.m_subtract_fee_outputs) {
                 // Set the effective feerate to 0 as we don't want to use the effective value since the fees will be deducted from the output
@@ -2381,13 +3009,13 @@ bool CWallet::SelectCoinsMinConf(const CAmount& nTargetValue, const CoinEligibil
             if (pos_group.effective_value > 0) utxo_pool.push_back(pos_group);
         }
         // Calculate the fees for things that aren't inputs
-        CAmount not_input_fees = coin_selection_params.m_effective_feerate.GetFee(coin_selection_params.tx_noinputs_size);
+        CAmount not_input_fees = coin_selection_params.m_effective_feerate.GetTotalFee(coin_selection_params.tx_noinputs_size, coin_selection_params.mweb_nochange_weight);
         bnb_used = true;
         return SelectCoinsBnB(utxo_pool, nTargetValue, cost_of_change, setCoinsRet, nValueRet, not_input_fees);
     } else {
         // Filter by the min conf specs and add to utxo_pool
         for (const OutputGroup& group : groups) {
-            if (!group.EligibleForSpending(eligibility_filter)) continue;
+            if (!group.EligibleForSpending(eligibility_filter, coin_selection_params.input_preference)) continue;
             utxo_pool.push_back(group);
         }
         bnb_used = false;
@@ -2395,9 +3023,9 @@ bool CWallet::SelectCoinsMinConf(const CAmount& nTargetValue, const CoinEligibil
     }
 }
 
-bool CWallet::SelectCoins(const std::vector<COutput>& vAvailableCoins, const CAmount& nTargetValue, std::set<CInputCoin>& setCoinsRet, CAmount& nValueRet, const CCoinControl& coin_control, CoinSelectionParams& coin_selection_params, bool& bnb_used) const
+bool CWallet::SelectCoins(const std::vector<COutputCoin>& vAvailableCoins, const CAmount& nTargetValue, std::set<CInputCoin>& setCoinsRet, CAmount& nValueRet, const CCoinControl& coin_control, CoinSelectionParams& coin_selection_params, bool& bnb_used) const
 {
-    std::vector<COutput> vCoins(vAvailableCoins);
+    std::vector<COutputCoin> vCoins(vAvailableCoins);
     CAmount value_to_select = nTargetValue;
 
     // Default to bnb was not used. If we use it, we set it later
@@ -2406,11 +3034,11 @@ bool CWallet::SelectCoins(const std::vector<COutput>& vAvailableCoins, const CAm
     // coin control -> return all selected outputs (we want all selected to go into the transaction for sure)
     if (coin_control.HasSelected() && !coin_control.fAllowOtherInputs)
     {
-        for (const COutput& out : vCoins)
+        for (const COutputCoin& out : vCoins)
         {
-            if (!out.fSpendable)
+            if (!out.IsSpendable())
                  continue;
-            nValueRet += out.tx->tx->vout[out.i].nValue;
+            nValueRet += out.GetValue();
             setCoinsRet.insert(out.GetInputCoin());
         }
         return (nValueRet >= nTargetValue);
@@ -2420,10 +3048,31 @@ bool CWallet::SelectCoins(const std::vector<COutput>& vAvailableCoins, const CAm
     std::set<CInputCoin> setPresetCoins;
     CAmount nValueFromPresetInputs = 0;
 
-    std::vector<COutPoint> vPresetInputs;
+    std::vector<OutputIndex> vPresetInputs;
     coin_control.ListSelected(vPresetInputs);
-    for (const COutPoint& outpoint : vPresetInputs)
+    for (const OutputIndex& idx : vPresetInputs)
     {
+        if (idx.type() == typeid(mw::Hash)) {
+            mw::Coin mweb_coin;
+            const mw::Hash& output_id = boost::get<mw::Hash>(idx);
+            if (IsFrozenMWEBOutput(*this, output_id) || !GetCoin(output_id, mweb_coin) || !mweb_coin.IsMine() || FindWalletTx(idx) == nullptr) {
+                return false;
+            }
+
+            CInputCoin coin(mweb_coin);
+            coin.effective_value = coin.GetAmount() - coin.CalculateFee(coin_selection_params.m_effective_feerate);
+            if (coin_selection_params.use_bnb) {
+                value_to_select -= coin.effective_value;
+            } else {
+                value_to_select -= coin.GetAmount();
+            }
+
+            nValueFromPresetInputs += coin.GetAmount();
+            setPresetCoins.insert(coin);
+            continue;
+        }
+
+        const COutPoint& outpoint = boost::get<COutPoint>(idx);
         std::map<uint256, CWalletTx>::const_iterator it = mapWallet.find(outpoint.hash);
         if (it != mapWallet.end())
         {
@@ -2434,15 +3083,15 @@ bool CWallet::SelectCoins(const std::vector<COutput>& vAvailableCoins, const CAm
             }
             // Just to calculate the marginal byte size
             CInputCoin coin(wtx.tx, outpoint.n, wtx.GetSpendSize(outpoint.n, false));
-            nValueFromPresetInputs += coin.txout.nValue;
+            nValueFromPresetInputs += coin.GetAmount();
             if (coin.m_input_bytes <= 0) {
                 return false; // Not solvable, can't estimate size for fee
             }
-            coin.effective_value = coin.txout.nValue - coin_selection_params.m_effective_feerate.GetFee(coin.m_input_bytes);
+            coin.effective_value = coin.GetAmount() - coin.CalculateFee(coin_selection_params.m_effective_feerate);
             if (coin_selection_params.use_bnb) {
                 value_to_select -= coin.effective_value;
             } else {
-                value_to_select -= coin.txout.nValue;
+                value_to_select -= coin.GetAmount();
             }
             setPresetCoins.insert(coin);
         } else {
@@ -2451,7 +3100,7 @@ bool CWallet::SelectCoins(const std::vector<COutput>& vAvailableCoins, const CAm
     }
 
     // remove preset inputs from vCoins
-    for (std::vector<COutput>::iterator it = vCoins.begin(); it != vCoins.end() && coin_control.HasSelected();)
+    for (std::vector<COutputCoin>::iterator it = vCoins.begin(); it != vCoins.end() && coin_control.HasSelected();)
     {
         if (setPresetCoins.count(it->GetInputCoin()))
             it = vCoins.erase(it);
@@ -2506,7 +3155,7 @@ bool CWallet::SignTransaction(CMutableTransaction& tx) const
             return false;
         }
         const CWalletTx& wtx = mi->second;
-        coins[input.prevout] = Coin(wtx.tx->vout[input.prevout.n], wtx.m_confirm.block_height, wtx.IsCoinBase());
+        coins[input.prevout] = Coin(wtx.tx->vout[input.prevout.n], wtx.m_confirm.block_height, wtx.IsCoinBase(), wtx.IsHogEx());
     }
     std::map<int, std::string> input_errors;
     return SignTransaction(tx, coins, SIGHASH_ALL, input_errors);
@@ -2589,9 +3238,22 @@ SigningResult CWallet::SignMessage(const std::string& message, const PKHash& pkh
     return SigningResult::PRIVATE_KEY_NOT_AVAILABLE;
 }
 
+bool WalletStoresMWEBFormat(const CWallet* wallet)
+{
+    // Without a wallet (tools, tests) keep everything: the MWEB format is lossless.
+    return wallet == nullptr || IsFeatureSupported(wallet->GetVersion(), FEATURE_MWEB);
+}
+
 bool CWallet::FundTransaction(CMutableTransaction& tx, CAmount& nFeeRet, int& nChangePosInOut, bilingual_str& error, bool lockUnspents, const std::set<int>& setSubtractFeeFromOutputs, CCoinControl coinControl)
 {
     std::vector<CRecipient> vecSend;
+
+    // Raw funding only handles canonical transactions; refuse anything that
+    // already carries MWEB data before touching the wallet.
+    if (tx.m_hogEx || !tx.mweb_tx.IsNull()) {
+        error = _("Funding a raw transaction with MWEB coins is not supported. Send from MWEB with sendtoaddress, or peg out first.");
+        return false;
+    }
 
     // Turn the txout set into a CRecipient vector.
     for (size_t idx = 0; idx < tx.vout.size(); idx++) {
@@ -2601,6 +3263,7 @@ bool CWallet::FundTransaction(CMutableTransaction& tx, CAmount& nFeeRet, int& nC
     }
 
     coinControl.fAllowOtherInputs = true;
+    coinControl.m_canonical_only = true;
 
     for (const CTxIn& txin : tx.vin) {
         coinControl.Select(txin.prevout);
@@ -2613,6 +3276,21 @@ bool CWallet::FundTransaction(CMutableTransaction& tx, CAmount& nFeeRet, int& nC
     CTransactionRef tx_new;
     FeeCalculation fee_calc_out;
     if (!CreateTransaction(vecSend, tx_new, nFeeRet, nChangePosInOut, error, coinControl, fee_calc_out, false)) {
+        // MWEB coins are left out of the selection (m_canonical_only). If the
+        // wallet holds some, say that they are the reason rather than "insufficient funds".
+        // Only for the funds error: other refusals (fee estimation, bad parameters) keep their own text.
+        std::vector<COutputCoin> coins;
+        if (error.original == "Insufficient funds") AvailableCoins(coins);
+        if (std::any_of(coins.begin(), coins.end(), [](const COutputCoin& c) { return c.IsMWEB(); })) {
+            error = _("Funding a raw transaction with MWEB coins is not supported. Send from MWEB with sendtoaddress, or peg out first.");
+        }
+        return false;
+    }
+
+    // Second line of defence: a canonical-only request must never come back
+    // with an MWEB part or without the caller's outputs.
+    if (tx_new->HasMWEBTx() || tx_new->vout.size() < tx.vout.size()) {
+        error = _("Funding a raw transaction with MWEB coins is not supported. Send from MWEB with sendtoaddress, or peg out first.");
         return false;
     }
 
@@ -2641,488 +3319,11 @@ bool CWallet::FundTransaction(CMutableTransaction& tx, CAmount& nFeeRet, int& nC
     return true;
 }
 
-static bool IsCurrentForAntiFeeSniping(interfaces::Chain& chain, const uint256& block_hash)
-{
-    if (chain.isInitialBlockDownload()) {
-        return false;
-    }
-    constexpr int64_t MAX_ANTI_FEE_SNIPING_TIP_AGE = 8 * 60 * 60; // in seconds
-    int64_t block_time;
-    CHECK_NONFATAL(chain.findBlock(block_hash, FoundBlock().time(block_time)));
-    if (block_time < (GetTime() - MAX_ANTI_FEE_SNIPING_TIP_AGE)) {
-        return false;
-    }
-    return true;
-}
-
-/**
- * Return a height-based locktime for new transactions (uses the height of the
- * current chain tip unless we are not synced with the current chain
- */
-static uint32_t GetLocktimeForNewTransaction(interfaces::Chain& chain, const uint256& block_hash, int block_height)
-{
-    uint32_t locktime;
-    // Discourage fee sniping.
-    //
-    // For a large miner the value of the transactions in the best block and
-    // the mempool can exceed the cost of deliberately attempting to mine two
-    // blocks to orphan the current best block. By setting nLockTime such that
-    // only the next block can include the transaction, we discourage this
-    // practice as the height restricted and limited blocksize gives miners
-    // considering fee sniping fewer options for pulling off this attack.
-    //
-    // A simple way to think about this is from the wallet's point of view we
-    // always want the blockchain to move forward. By setting nLockTime this
-    // way we're basically making the statement that we only want this
-    // transaction to appear in the next block; we don't want to potentially
-    // encourage reorgs by allowing transactions to appear at lower heights
-    // than the next block in forks of the best chain.
-    //
-    // Of course, the subsidy is high enough, and transaction volume low
-    // enough, that fee sniping isn't a problem yet, but by implementing a fix
-    // now we ensure code won't be written that makes assumptions about
-    // nLockTime that preclude a fix later.
-    if (IsCurrentForAntiFeeSniping(chain, block_hash)) {
-        locktime = block_height;
-
-        // Secondly occasionally randomly pick a nLockTime even further back, so
-        // that transactions that are delayed after signing for whatever reason,
-        // e.g. high-latency mix networks and some CoinJoin implementations, have
-        // better privacy.
-        if (GetRandInt(10) == 0)
-            locktime = std::max(0, (int)locktime - GetRandInt(100));
-    } else {
-        // If our chain is lagging behind, we can't discourage fee sniping nor help
-        // the privacy of high-latency transactions. To avoid leaking a potentially
-        // unique "nLockTime fingerprint", set nLockTime to a constant.
-        locktime = 0;
-    }
-    assert(locktime < LOCKTIME_THRESHOLD);
-    return locktime;
-}
-
 // Pepecoin: segwit never activates on Pepecoin mainnet and testnet. Outputs to segwit scripts there are
 // anyone-can-spend for a miner and cannot be spent by their owner, so the wallet only makes legacy ones.
 bool SegwitOutputsAllowed()
 {
     return Params().GetConsensus().SegwitHeight != std::numeric_limits<int>::max();
-}
-
-
-OutputType CWallet::TransactionChangeType(const Optional<OutputType>& change_type, const std::vector<CRecipient>& vecSend)
-{
-    if (!SegwitOutputsAllowed()) return OutputType::LEGACY;
-
-    // If -changetype is specified, always use that change type.
-    if (change_type) {
-        return *change_type;
-    }
-
-    // if m_default_address_type is legacy, use legacy address as change (even
-    // if some of the outputs are P2WPKH or P2WSH).
-    if (m_default_address_type == OutputType::LEGACY) {
-        return OutputType::LEGACY;
-    }
-
-    // if any destination is P2WPKH or P2WSH, use P2WPKH for the change
-    // output.
-    for (const auto& recipient : vecSend) {
-        // Check if any destination contains a witness program:
-        int witnessversion = 0;
-        std::vector<unsigned char> witnessprogram;
-        if (recipient.scriptPubKey.IsWitnessProgram(witnessversion, witnessprogram)) {
-            return OutputType::BECH32;
-        }
-    }
-
-    // else use m_default_address_type for change
-    return m_default_address_type;
-}
-
-bool CWallet::CreateTransactionInternal(
-        const std::vector<CRecipient>& vecSend,
-        CTransactionRef& tx,
-        CAmount& nFeeRet,
-        int& nChangePosInOut,
-        bilingual_str& error,
-        const CCoinControl& coin_control,
-        FeeCalculation& fee_calc_out,
-        bool sign)
-{
-    CAmount nValue = 0;
-    const OutputType change_type = TransactionChangeType(coin_control.m_change_type ? *coin_control.m_change_type : m_default_change_type, vecSend);
-    ReserveDestination reservedest(this, change_type);
-    int nChangePosRequest = nChangePosInOut;
-    unsigned int nSubtractFeeFromAmount = 0;
-    for (const auto& recipient : vecSend)
-    {
-        if (nValue < 0 || recipient.nAmount < 0)
-        {
-            error = _("Transaction amounts must not be negative");
-            return false;
-        }
-        nValue += recipient.nAmount;
-
-        if (recipient.fSubtractFeeFromAmount)
-            nSubtractFeeFromAmount++;
-    }
-    if (vecSend.empty())
-    {
-        error = _("Transaction must have at least one recipient");
-        return false;
-    }
-
-    CMutableTransaction txNew;
-    FeeCalculation feeCalc;
-    CAmount nFeeNeeded;
-    int nBytes;
-    {
-        std::set<CInputCoin> setCoins;
-        LOCK(cs_wallet);
-        txNew.nLockTime = GetLocktimeForNewTransaction(chain(), GetLastBlockHash(), GetLastBlockHeight());
-        {
-            std::vector<COutput> vAvailableCoins;
-            AvailableCoins(vAvailableCoins, true, &coin_control, 1, MAX_MONEY, MAX_MONEY, 0);
-            CoinSelectionParams coin_selection_params; // Parameters for coin selection, init with dummy
-
-            // Create change script that will be used if we need change
-            // TODO: pass in scriptChange instead of reservedest so
-            // change transaction isn't always pay-to-bitcoin-address
-            CScript scriptChange;
-
-            // coin control: send change to custom address
-            if (!boost::get<CNoDestination>(&coin_control.destChange)) {
-                scriptChange = GetScriptForDestination(coin_control.destChange);
-                // Pepecoin: no change to a witness program where segwit never activates.
-                int witness_version;
-                std::vector<unsigned char> witness_program;
-                if (!SegwitOutputsAllowed() && scriptChange.IsWitnessProgram(witness_version, witness_program)) {
-                    error = Untranslated(SEGWIT_NOT_ACTIVE_ERROR);
-                    return false;
-                }
-            } else { // no coin control: send change to newly generated address
-                // Note: We use a new key here to keep it from being obvious which side is the change.
-                //  The drawback is that by not reusing a previous key, the change may be lost if a
-                //  backup is restored, if the backup doesn't have the new private key for the change.
-                //  If we reused the old key, it would be possible to add code to look for and
-                //  rediscover unknown transactions that were written with keys of ours to recover
-                //  post-backup change.
-
-                // Reserve a new key pair from key pool. If it fails, provide a dummy
-                // destination in case we don't need change.
-                CTxDestination dest;
-                if (!reservedest.GetReservedDestination(dest, true)) {
-                    error = _("Transaction needs a change address, but we can't generate it. Please call keypoolrefill first.");
-                }
-                scriptChange = GetScriptForDestination(dest);
-                // A valid destination implies a change script (and
-                // vice-versa). An empty change script will abort later, if the
-                // change keypool ran out, but change is required.
-                CHECK_NONFATAL(IsValidDestination(dest) != scriptChange.empty());
-            }
-            CTxOut change_prototype_txout(0, scriptChange);
-            coin_selection_params.change_output_size = GetSerializeSize(change_prototype_txout);
-
-            // Set discard feerate
-            coin_selection_params.m_discard_feerate = GetDiscardRate(*this);
-
-            // Get the fee rate to use effective values in coin selection
-            coin_selection_params.m_effective_feerate = GetMinimumFeeRate(*this, coin_control, &feeCalc);
-            // Do not, ever, assume that it's fine to change the fee rate if the user has explicitly
-            // provided one
-            if (coin_control.m_feerate && coin_selection_params.m_effective_feerate > *coin_control.m_feerate) {
-                error = strprintf(_("Fee rate (%s) is lower than the minimum fee rate setting (%s)"), coin_control.m_feerate->ToString(FeeEstimateMode::SAT_VB), coin_selection_params.m_effective_feerate.ToString(FeeEstimateMode::SAT_VB));
-                return false;
-            }
-            if (feeCalc.reason == FeeReason::FALLBACK && !m_allow_fallback_fee) {
-                // eventually allow a fallback fee
-                error = _("Fee estimation failed. Fallbackfee is disabled. Wait a few blocks or enable -fallbackfee.");
-                return false;
-            }
-
-            // Get long term estimate
-            CCoinControl cc_temp;
-            cc_temp.m_confirm_target = chain().estimateMaxBlocks();
-            coin_selection_params.m_long_term_feerate = GetMinimumFeeRate(*this, cc_temp, nullptr);
-
-            nFeeRet = 0;
-            bool pick_new_inputs = true;
-            CAmount nValueIn = 0;
-
-            // BnB selector is the only selector used when this is true.
-            // That should only happen on the first pass through the loop.
-            coin_selection_params.use_bnb = true;
-            coin_selection_params.m_subtract_fee_outputs = nSubtractFeeFromAmount != 0; // If we are doing subtract fee from recipient, don't use effective values
-            // Start with no fee and loop until there is enough fee
-            while (true)
-            {
-                nChangePosInOut = nChangePosRequest;
-                txNew.vin.clear();
-                txNew.vout.clear();
-                bool fFirst = true;
-
-                CAmount nValueToSelect = nValue;
-                if (nSubtractFeeFromAmount == 0)
-                    nValueToSelect += nFeeRet;
-
-                // vouts to the payees
-                if (!coin_selection_params.m_subtract_fee_outputs) {
-                    coin_selection_params.tx_noinputs_size = 11; // Static vsize overhead + outputs vsize. 4 nVersion, 4 nLocktime, 1 input count, 1 output count, 1 witness overhead (dummy, flag, stack size)
-                }
-                for (const auto& recipient : vecSend)
-                {
-                    CTxOut txout(recipient.nAmount, recipient.scriptPubKey);
-
-                    if (recipient.fSubtractFeeFromAmount)
-                    {
-                        assert(nSubtractFeeFromAmount != 0);
-                        txout.nValue -= nFeeRet / nSubtractFeeFromAmount; // Subtract fee equally from each selected recipient
-
-                        if (fFirst) // first receiver pays the remainder not divisible by output count
-                        {
-                            fFirst = false;
-                            txout.nValue -= nFeeRet % nSubtractFeeFromAmount;
-                        }
-                    }
-                    // Include the fee cost for outputs. Note this is only used for BnB right now
-                    if (!coin_selection_params.m_subtract_fee_outputs) {
-                        coin_selection_params.tx_noinputs_size += ::GetSerializeSize(txout, PROTOCOL_VERSION);
-                    }
-
-                    // Pepecoin: no payments to witness programs where segwit is not active (a miner
-                    // could take them), and none below the soft dust limit (v1.1.0 refused them too).
-                    int witness_version;
-                    std::vector<unsigned char> witness_program;
-                    if (!SegwitOutputsAllowed() && txout.scriptPubKey.IsWitnessProgram(witness_version, witness_program)) {
-                        error = Untranslated(SEGWIT_NOT_ACTIVE_ERROR);
-                        return false;
-                    }
-                    if (IsDust(txout, chain().relayDustFee()) || (!txout.scriptPubKey.IsUnspendable() && txout.nValue < nDustLimit))
-                    {
-                        if (recipient.fSubtractFeeFromAmount && nFeeRet > 0)
-                        {
-                            if (txout.nValue < 0)
-                                error = _("The transaction amount is too small to pay the fee");
-                            else
-                                error = _("The transaction amount is too small to send after the fee has been deducted");
-                        }
-                        else
-                            error = _("Transaction amount too small");
-                        return false;
-                    }
-                    txNew.vout.push_back(txout);
-                }
-
-                // Choose coins to use
-                bool bnb_used = false;
-                if (pick_new_inputs) {
-                    nValueIn = 0;
-                    setCoins.clear();
-                    int change_spend_size = CalculateMaximumSignedInputSize(change_prototype_txout, this);
-                    // If the wallet doesn't know how to sign change output, assume p2sh-p2wpkh
-                    // as lower-bound to allow BnB to do it's thing
-                    if (change_spend_size == -1) {
-                        coin_selection_params.change_spend_size = DUMMY_NESTED_P2WPKH_INPUT_SIZE;
-                    } else {
-                        coin_selection_params.change_spend_size = (size_t)change_spend_size;
-                    }
-                    if (!SelectCoins(vAvailableCoins, nValueToSelect, setCoins, nValueIn, coin_control, coin_selection_params, bnb_used))
-                    {
-                        // If BnB was used, it was the first pass. No longer the first pass and continue loop with knapsack.
-                        if (bnb_used) {
-                            coin_selection_params.use_bnb = false;
-                            continue;
-                        }
-                        else {
-                            error = _("Insufficient funds");
-                            return false;
-                        }
-                    }
-                } else {
-                    bnb_used = false;
-                }
-
-                const CAmount nChange = nValueIn - nValueToSelect;
-                if (nChange > 0)
-                {
-                    // Fill a vout to ourself
-                    CTxOut newTxOut(nChange, scriptChange);
-
-                    // Never create dust outputs; if we would, just
-                    // add the dust to the fee.
-                    // The nChange when BnB is used is always going to go to fees.
-                    // Pepecoin: change below the soft dust limit would add the limit to the fee (v1.1.0), so it goes to the fee.
-                    if (IsDust(newTxOut, coin_selection_params.m_discard_feerate) || newTxOut.nValue < nDustLimit || bnb_used)
-                    {
-                        nChangePosInOut = -1;
-                        nFeeRet += nChange;
-                    }
-                    else
-                    {
-                        if (nChangePosInOut == -1)
-                        {
-                            // Insert change txn at random position:
-                            nChangePosInOut = GetRandInt(txNew.vout.size()+1);
-                        }
-                        else if ((unsigned int)nChangePosInOut > txNew.vout.size())
-                        {
-                            error = _("Change index out of range");
-                            return false;
-                        }
-
-                        std::vector<CTxOut>::iterator position = txNew.vout.begin()+nChangePosInOut;
-                        txNew.vout.insert(position, newTxOut);
-                    }
-                } else {
-                    nChangePosInOut = -1;
-                }
-
-                // Dummy fill vin for maximum size estimation
-                //
-                for (const auto& coin : setCoins) {
-                    txNew.vin.push_back(CTxIn(coin.outpoint,CScript()));
-                }
-
-                nBytes = CalculateMaximumSignedTxSize(CTransaction(txNew), this, coin_control.fAllowWatchOnly);
-                if (nBytes < 0) {
-                    error = _("Signing transaction failed");
-                    return false;
-                }
-
-                // Pepecoin: each output below the soft dust limit adds the limit to the fee (v1.1.0).
-                nFeeNeeded = coin_selection_params.m_effective_feerate.GetFee(nBytes) + GetPepecoinDustFee(txNew.vout, nDustLimit);
-                if (nFeeRet >= nFeeNeeded) {
-                    // Reduce fee to only the needed amount if possible. This
-                    // prevents potential overpayment in fees if the coins
-                    // selected to meet nFeeNeeded result in a transaction that
-                    // requires less fee than the prior iteration.
-
-                    // If we have no change and a big enough excess fee, then
-                    // try to construct transaction again only without picking
-                    // new inputs. We now know we only need the smaller fee
-                    // (because of reduced tx size) and so we should add a
-                    // change output. Only try this once.
-                    if (nChangePosInOut == -1 && nSubtractFeeFromAmount == 0 && pick_new_inputs) {
-                        unsigned int tx_size_with_change = nBytes + coin_selection_params.change_output_size + 2; // Add 2 as a buffer in case increasing # of outputs changes compact size
-                        CAmount fee_needed_with_change = coin_selection_params.m_effective_feerate.GetFee(tx_size_with_change) + GetPepecoinDustFee(txNew.vout, nDustLimit);
-                        CAmount minimum_value_for_change = std::max(nDustLimit, GetDustThreshold(change_prototype_txout, coin_selection_params.m_discard_feerate));
-                        if (nFeeRet >= fee_needed_with_change + minimum_value_for_change) {
-                            pick_new_inputs = false;
-                            nFeeRet = fee_needed_with_change;
-                            continue;
-                        }
-                    }
-
-                    // If we have change output already, just increase it
-                    if (nFeeRet > nFeeNeeded && nChangePosInOut != -1 && nSubtractFeeFromAmount == 0) {
-                        CAmount extraFeePaid = nFeeRet - nFeeNeeded;
-                        std::vector<CTxOut>::iterator change_position = txNew.vout.begin()+nChangePosInOut;
-                        change_position->nValue += extraFeePaid;
-                        nFeeRet -= extraFeePaid;
-                    }
-                    break; // Done, enough fee included.
-                }
-                else if (!pick_new_inputs) {
-                    // This shouldn't happen, we should have had enough excess
-                    // fee to pay for the new output and still meet nFeeNeeded
-                    // Or we should have just subtracted fee from recipients and
-                    // nFeeNeeded should not have changed
-                    error = _("Transaction fee and change calculation failed");
-                    return false;
-                }
-
-                // Try to reduce change to include necessary fee
-                if (nChangePosInOut != -1 && nSubtractFeeFromAmount == 0) {
-                    CAmount additionalFeeNeeded = nFeeNeeded - nFeeRet;
-                    std::vector<CTxOut>::iterator change_position = txNew.vout.begin()+nChangePosInOut;
-                    // Only reduce change if remaining amount is still a large enough output.
-                    // Pepecoin: and not below the soft dust limit.
-                    if (change_position->nValue >= std::max(MIN_FINAL_CHANGE, nDustLimit) + additionalFeeNeeded) {
-                        change_position->nValue -= additionalFeeNeeded;
-                        nFeeRet += additionalFeeNeeded;
-                        break; // Done, able to increase fee from change
-                    }
-                }
-
-                // If subtracting fee from recipients, we now know what fee we
-                // need to subtract, we have no reason to reselect inputs
-                if (nSubtractFeeFromAmount > 0) {
-                    pick_new_inputs = false;
-                }
-
-                // Include more fee and try again.
-                nFeeRet = nFeeNeeded;
-                coin_selection_params.use_bnb = false;
-                continue;
-            }
-
-            // Give up if change keypool ran out and change is required
-            if (scriptChange.empty() && nChangePosInOut != -1) {
-                return false;
-            }
-        }
-
-        // Shuffle selected coins and fill in final vin
-        txNew.vin.clear();
-        std::vector<CInputCoin> selected_coins(setCoins.begin(), setCoins.end());
-        Shuffle(selected_coins.begin(), selected_coins.end(), FastRandomContext());
-
-        // Note how the sequence number is set to non-maxint so that
-        // the nLockTime set above actually works.
-        //
-        // BIP125 defines opt-in RBF as any nSequence < maxint-1, so
-        // we use the highest possible value in that range (maxint-2)
-        // to avoid conflicting with other possible uses of nSequence,
-        // and in the spirit of "smallest possible change from prior
-        // behavior."
-        const uint32_t nSequence = coin_control.m_signal_bip125_rbf.get_value_or(m_signal_rbf) ? MAX_BIP125_RBF_SEQUENCE : (CTxIn::SEQUENCE_FINAL - 1);
-        for (const auto& coin : selected_coins) {
-            txNew.vin.push_back(CTxIn(coin.outpoint, CScript(), nSequence));
-        }
-
-        if (sign && !SignTransaction(txNew)) {
-            error = _("Signing transaction failed");
-            return false;
-        }
-
-        // Return the constructed transaction data.
-        tx = MakeTransactionRef(std::move(txNew));
-
-        // Limit size
-        if (GetTransactionWeight(*tx) > MAX_STANDARD_TX_WEIGHT)
-        {
-            error = _("Transaction too large");
-            return false;
-        }
-    }
-
-    if (nFeeRet > m_default_max_tx_fee) {
-        error = TransactionErrorString(TransactionError::MAX_FEE_EXCEEDED);
-        return false;
-    }
-
-    if (gArgs.GetBoolArg("-walletrejectlongchains", DEFAULT_WALLET_REJECT_LONG_CHAINS)) {
-        // Lastly, ensure this tx will pass the mempool's chain limits
-        if (!chain().checkChainLimits(tx)) {
-            error = _("Transaction has too long of a mempool chain");
-            return false;
-        }
-    }
-
-    // Before we return success, we assume any change key will be used to prevent
-    // accidental re-use.
-    reservedest.KeepDestination();
-    fee_calc_out = feeCalc;
-
-    WalletLogPrintf("Fee Calculation: Fee:%d Bytes:%u Needed:%d Tgt:%d (requested %d) Reason:\"%s\" Decay %.5f: Estimation: (%g - %g) %.2f%% %.1f/(%.1f %d mem %.1f out) Fail: (%g - %g) %.2f%% %.1f/(%.1f %d mem %.1f out)\n",
-              nFeeRet, nBytes, nFeeNeeded, feeCalc.returnedTarget, feeCalc.desiredTarget, StringForFeeReason(feeCalc.reason), feeCalc.est.decay,
-              feeCalc.est.pass.start, feeCalc.est.pass.end,
-              (feeCalc.est.pass.totalConfirmed + feeCalc.est.pass.inMempool + feeCalc.est.pass.leftMempool) > 0.0 ? 100 * feeCalc.est.pass.withinTarget / (feeCalc.est.pass.totalConfirmed + feeCalc.est.pass.inMempool + feeCalc.est.pass.leftMempool) : 0.0,
-              feeCalc.est.pass.withinTarget, feeCalc.est.pass.totalConfirmed, feeCalc.est.pass.inMempool, feeCalc.est.pass.leftMempool,
-              feeCalc.est.fail.start, feeCalc.est.fail.end,
-              (feeCalc.est.fail.totalConfirmed + feeCalc.est.fail.inMempool + feeCalc.est.fail.leftMempool) > 0.0 ? 100 * feeCalc.est.fail.withinTarget / (feeCalc.est.fail.totalConfirmed + feeCalc.est.fail.inMempool + feeCalc.est.fail.leftMempool) : 0.0,
-              feeCalc.est.fail.withinTarget, feeCalc.est.fail.totalConfirmed, feeCalc.est.fail.inMempool, feeCalc.est.fail.leftMempool);
-    return true;
 }
 
 bool CWallet::CreateTransaction(
@@ -3136,27 +3337,36 @@ bool CWallet::CreateTransaction(
         bool sign)
 {
     int nChangePosIn = nChangePosInOut;
-    CTransactionRef tx2 = tx;
-    bool res = CreateTransactionInternal(vecSend, tx, nFeeRet, nChangePosInOut, error, coin_control, fee_calc_out, sign);
+
+    Optional<AssembledTx> tx1 = TxAssembler(*this).AssembleTx(vecSend, coin_control, nChangePosIn, sign, error);
+    if (tx1) {
+        tx = tx1->tx;
+        nFeeRet = tx1->fee;
+        nChangePosInOut = tx1->change_position;
+        fee_calc_out = tx1->fee_calc;
+    }
+
     // try with avoidpartialspends unless it's enabled already
-    if (res && nFeeRet > 0 /* 0 means non-functional fee rate estimation */ && m_max_aps_fee > -1 && !coin_control.m_avoid_partial_spends) {
+    if (tx1 && tx1->fee > 0 /* 0 means non-functional fee rate estimation */ && m_max_aps_fee > -1 && !coin_control.m_avoid_partial_spends) {
         CCoinControl tmp_cc = coin_control;
         tmp_cc.m_avoid_partial_spends = true;
-        CAmount nFeeRet2;
-        int nChangePosInOut2 = nChangePosIn;
         bilingual_str error2; // fired and forgotten; if an error occurs, we discard the results
-        if (CreateTransactionInternal(vecSend, tx2, nFeeRet2, nChangePosInOut2, error2, tmp_cc, fee_calc_out, sign)) {
+
+        Optional<AssembledTx> tx2 = TxAssembler(*this).AssembleTx(vecSend, tmp_cc, nChangePosIn, sign, error2);
+        if (tx2) {
             // if fee of this alternative one is within the range of the max fee, we use this one
-            const bool use_aps = nFeeRet2 <= nFeeRet + m_max_aps_fee;
-            WalletLogPrintf("Fee non-grouped = %lld, grouped = %lld, using %s\n", nFeeRet, nFeeRet2, use_aps ? "grouped" : "non-grouped");
+            const bool use_aps = tx2->fee <= tx1->fee + m_max_aps_fee;
+            WalletLogPrintf("Fee non-grouped = %lld, grouped = %lld, using %s\n", tx1->fee, tx2->fee, use_aps ? "grouped" : "non-grouped");
             if (use_aps) {
-                tx = tx2;
-                nFeeRet = nFeeRet2;
-                nChangePosInOut = nChangePosInOut2;
+                tx = tx2->tx;
+                nFeeRet = tx2->fee;
+                nChangePosInOut = tx2->change_position;
+                fee_calc_out = tx2->fee_calc;
             }
         }
     }
-    return res;
+
+    return !!tx1;
 }
 
 void CWallet::CommitTransaction(CTransactionRef tx, mapValue_t mapValue, std::vector<std::pair<std::string, std::string>> orderForm)
@@ -3164,9 +3374,11 @@ void CWallet::CommitTransaction(CTransactionRef tx, mapValue_t mapValue, std::ve
     LOCK(cs_wallet);
     WalletLogPrintf("CommitTransaction:\n%s", tx->ToString()); /* Continued */
 
+    mweb_wallet->RewindOutputs(*tx);
+
     // Add tx to wallet, because if it has change it's also ours,
     // otherwise just for transaction history.
-    AddToWallet(tx, {}, [&](CWalletTx& wtx, bool new_tx) {
+    AddToWallet(tx, boost::none, {}, [&](CWalletTx& wtx, bool new_tx) {
         CHECK_NONFATAL(wtx.mapValue.empty());
         CHECK_NONFATAL(wtx.vOrderForm.empty());
         wtx.mapValue = std::move(mapValue);
@@ -3177,10 +3389,11 @@ void CWallet::CommitTransaction(CTransactionRef tx, mapValue_t mapValue, std::ve
     });
 
     // Notify that old coins are spent
-    for (const CTxIn& txin : tx->vin) {
-        CWalletTx &coin = mapWallet.at(txin.prevout.hash);
-        coin.MarkDirty();
-        NotifyTransactionChanged(this, coin.GetHash(), CT_UPDATED);
+    for (const CTxInput& txin : tx->GetInputs()) {
+        CWalletTx* coin = FindPrevTx(txin);
+        if (coin == nullptr) continue; // the spend is recorded; there is no entry to refresh
+        coin->MarkDirty();
+        NotifyTransactionChanged(this, coin->GetHash(), CT_UPDATED);
     }
 
     // Get the inserted-CWalletTx from mapWallet so that the
@@ -3215,6 +3428,12 @@ DBErrors CWallet::LoadWallet(bool& fFirstRunRet)
         }
     }
 
+    // MWEB: remove output spend keys an earlier build stored in the file. An
+    // encrypted wallet is still locked here and is cleaned at its first unlock.
+    if (nLoadWalletRet == DBErrors::LOAD_OK) {
+        mweb_wallet->CleanStoredSpendKeys();
+    }
+
     // This wallet is in its first run if there are no ScriptPubKeyMans and it isn't blank or no privkeys
     fFirstRunRet = m_spk_managers.empty() && !IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS) && !IsWalletFlagSet(WALLET_FLAG_BLANK_WALLET);
     if (fFirstRunRet) {
@@ -3235,8 +3454,19 @@ DBErrors CWallet::ZapSelectTx(std::vector<uint256>& vHashIn, std::vector<uint256
     for (const uint256& hash : vHashOut) {
         const auto& it = mapWallet.find(hash);
         wtxOrdered.erase(it->second.m_it_wtxOrdered);
-        for (const auto& txin : it->second.tx->vin)
-            mapTxSpends.erase(txin.prevout);
+        // Only the edges of this entry: other spenders of the same output stay.
+        for (const CTxInput& txin : it->second.GetInputs()) {
+            const auto range = mapTxSpends.equal_range(txin.GetIndex());
+            for (auto spend = range.first; spend != range.second;) {
+                if (spend->second == hash) spend = mapTxSpends.erase(spend); else ++spend;
+            }
+        }
+        for (auto out = mapOutputsMWEB.begin(); out != mapOutputsMWEB.end();) {
+            if (out->second == hash) out = mapOutputsMWEB.erase(out); else ++out;
+        }
+        for (auto kernel = mapKernelsMWEB.begin(); kernel != mapKernelsMWEB.end();) {
+            if (kernel->second == hash) kernel = mapKernelsMWEB.erase(kernel); else ++kernel;
+        }
         mapWallet.erase(it);
         NotifyTransactionChanged(this, hash, CT_DELETED);
     }
@@ -3351,6 +3581,7 @@ bool CWallet::GetNewDestination(const OutputType type, const std::string label, 
 {
     LOCK(cs_wallet);
     error.clear();
+
     bool result = false;
     auto spk_man = GetScriptPubKeyMan(type, false /* internal */);
     if (spk_man) {
@@ -3419,22 +3650,22 @@ std::map<CTxDestination, CAmount> CWallet::GetAddressBalances() const
             if (!IsTrusted(wtx, trusted_parents))
                 continue;
 
-            if (wtx.IsImmatureCoinBase())
+            if (wtx.IsImmature())
                 continue;
 
             int nDepth = wtx.GetDepthInMainChain();
             if (nDepth < (wtx.IsFromMe(ISMINE_ALL) ? 0 : 1))
                 continue;
 
-            for (unsigned int i = 0; i < wtx.tx->vout.size(); i++)
+            for (const CTxOutput& output : wtx.GetOutputs())
             {
                 CTxDestination addr;
-                if (!IsMine(wtx.tx->vout[i]))
+                if (!IsMine(output) || !OwnsOutput(wtx, output))
                     continue;
-                if(!ExtractDestination(wtx.tx->vout[i].scriptPubKey, addr))
+                if(!ExtractOutputDestination(output, addr))
                     continue;
 
-                CAmount n = IsSpent(walletEntry.first, i) ? 0 : wtx.tx->vout[i].nValue;
+                CAmount n = IsSpent(output.GetIndex()) ? 0 : GetValue(output);
                 balances[addr] += n;
             }
         }
@@ -3453,16 +3684,19 @@ std::set< std::set<CTxDestination> > CWallet::GetAddressGroupings() const
     {
         const CWalletTx& wtx = walletEntry.second;
 
-        if (wtx.tx->vin.size() > 0)
+        if (wtx.tx->GetInputs().size() > 0)
         {
             bool any_mine = false;
             // group all input addresses with each other
-            for (const CTxIn& txin : wtx.tx->vin)
+            for (const CTxInput& input : wtx.tx->GetInputs())
             {
                 CTxDestination address;
-                if(!IsMine(txin)) /* If this input isn't mine, ignore it */
+                if (!IsMine(input)) /* If this input isn't mine, ignore it */
                     continue;
-                if(!ExtractDestination(mapWallet.at(txin.prevout.hash).tx->vout[txin.prevout.n].scriptPubKey, address))
+                const CWalletTx* prev = FindPrevTx(input);
+                if (!prev)
+                    continue;
+                if (!ExtractOutputDestination(prev->tx->GetOutput(input.GetIndex()), address))
                     continue;
                 grouping.insert(address);
                 any_mine = true;
@@ -3471,14 +3705,14 @@ std::set< std::set<CTxDestination> > CWallet::GetAddressGroupings() const
             // group change with input addresses
             if (any_mine)
             {
-               for (const CTxOut& txout : wtx.tx->vout)
-                   if (IsChange(txout))
-                   {
-                       CTxDestination txoutAddr;
-                       if(!ExtractDestination(txout.scriptPubKey, txoutAddr))
-                           continue;
-                       grouping.insert(txoutAddr);
-                   }
+                for (const CTxOutput& txout : wtx.GetOutputs()) {
+                    if (IsChange(txout)) {
+                        CTxDestination txoutAddr;
+                        if (!ExtractOutputDestination(txout, txoutAddr))
+                            continue;
+                        grouping.insert(txoutAddr);
+                    }
+                }
             }
             if (grouping.size() > 0)
             {
@@ -3488,11 +3722,11 @@ std::set< std::set<CTxDestination> > CWallet::GetAddressGroupings() const
         }
 
         // group lone addrs by themselves
-        for (const auto& txout : wtx.tx->vout)
+        for (const auto& txout : wtx.GetOutputs())
             if (IsMine(txout))
             {
                 CTxDestination address;
-                if(!ExtractDestination(txout.scriptPubKey, address))
+                if(!ExtractOutputDestination(txout, address))
                     continue;
                 grouping.insert(address);
                 groupings.insert(grouping);
@@ -3551,53 +3785,13 @@ std::set<CTxDestination> CWallet::GetLabelAddresses(const std::string& label) co
     return result;
 }
 
-bool ReserveDestination::GetReservedDestination(CTxDestination& dest, bool internal)
-{
-    m_spk_man = pwallet->GetScriptPubKeyMan(type, internal);
-    if (!m_spk_man) {
-        return false;
-    }
-
-
-    if (nIndex == -1)
-    {
-        m_spk_man->TopUp();
-
-        CKeyPool keypool;
-        if (!m_spk_man->GetReservedDestination(type, internal, address, nIndex, keypool)) {
-            return false;
-        }
-        fInternal = keypool.fInternal;
-    }
-    dest = address;
-    return true;
-}
-
-void ReserveDestination::KeepDestination()
-{
-    if (nIndex != -1) {
-        m_spk_man->KeepDestination(nIndex, type);
-    }
-    nIndex = -1;
-    address = CNoDestination();
-}
-
-void ReserveDestination::ReturnDestination()
-{
-    if (nIndex != -1) {
-        m_spk_man->ReturnDestination(nIndex, fInternal, address);
-    }
-    nIndex = -1;
-    address = CNoDestination();
-}
-
-void CWallet::LockCoin(const COutPoint& output)
+void CWallet::LockCoin(const OutputIndex& output)
 {
     AssertLockHeld(cs_wallet);
     setLockedCoins.insert(output);
 }
 
-void CWallet::UnlockCoin(const COutPoint& output)
+void CWallet::UnlockCoin(const OutputIndex& output)
 {
     AssertLockHeld(cs_wallet);
     setLockedCoins.erase(output);
@@ -3609,20 +3803,18 @@ void CWallet::UnlockAllCoins()
     setLockedCoins.clear();
 }
 
-bool CWallet::IsLockedCoin(uint256 hash, unsigned int n) const
+bool CWallet::IsLockedCoin(const OutputIndex& output) const
 {
     AssertLockHeld(cs_wallet);
-    COutPoint outpt(hash, n);
-
-    return (setLockedCoins.count(outpt) > 0);
+    return (setLockedCoins.count(output) > 0);
 }
 
-void CWallet::ListLockedCoins(std::vector<COutPoint>& vOutpts) const
+void CWallet::ListLockedCoins(std::vector<OutputIndex>& vOutpts) const
 {
     AssertLockHeld(cs_wallet);
-    for (std::set<COutPoint>::iterator it = setLockedCoins.begin();
+    for (std::set<OutputIndex>::iterator it = setLockedCoins.begin();
          it != setLockedCoins.end(); it++) {
-        COutPoint outpt = (*it);
+        OutputIndex outpt = (*it);
         vOutpts.push_back(outpt);
     }
 }
@@ -3664,9 +3856,14 @@ void CWallet::GetKeyBirthTimes(std::map<CKeyID, int64_t>& mapKeyBirth) const {
         const CWalletTx &wtx = entry.second;
         if (wtx.m_confirm.status == CWalletTx::CONFIRMED) {
             // ... which are already in a block
-            for (const CTxOut &txout : wtx.tx->vout) {
+            for (const CTxOutput& output : wtx.GetOutputs()) {
+                DestinationAddr dest;
+                if (!ExtractDestinationScript(output, dest)) {
+                    continue;
+                }
+
                 // iterate over all their outputs
-                for (const auto &keyid : GetAffectedKeys(txout.scriptPubKey, *spk_man)) {
+                for (const auto& keyid : GetAffectedKeys(dest, *spk_man)) {
                     // ... and all their affected keys
                     auto rit = mapKeyFirstBlock.find(keyid);
                     if (rit != mapKeyFirstBlock.end() && wtx.m_confirm.block_height < rit->second->block_height) {
@@ -3841,6 +4038,9 @@ std::shared_ptr<CWallet> CWallet::Create(interfaces::Chain& chain, const std::st
             warnings.push_back(strprintf(_("Error reading %s! All keys read correctly, but transaction data"
                                            " or address book entries might be missing or incorrect."),
                 walletFile));
+            if (walletInstance->m_hd_chain_unreadable) {
+                warnings.push_back(strprintf(_("%s: the HD chain record could not be read. MWEB coins and new HD addresses are unavailable and a rescan cannot restore them; restore the wallet from a backup."), walletFile));
+            }
         }
         else if (nLoadWalletRet == DBErrors::TOO_NEW) {
             error = strprintf(_("Error loading %s: Wallet requires newer version of %s"), walletFile, PACKAGE_NAME);
@@ -3860,7 +4060,9 @@ std::shared_ptr<CWallet> CWallet::Create(interfaces::Chain& chain, const std::st
     if (fFirstRun)
     {
         // ensure this wallet.dat can only be opened by clients supporting HD with chain split and expects no default key
-        walletInstance->SetMinVersion(FEATURE_LATEST);
+        // Pepecoin: MWEB wallets only where MWEB is enabled; elsewhere new wallets stay readable by
+        // nodes without MWEB.
+        walletInstance->SetMinVersion(Params().IsMWEBNetwork() ? FEATURE_LATEST : FEATURE_PRE_SPLIT_KEYPOOL);
 
         walletInstance->AddWalletFlags(wallet_creation_flags);
 
@@ -3904,8 +4106,12 @@ std::shared_ptr<CWallet> CWallet::Create(interfaces::Chain& chain, const std::st
             error = strprintf(_("Unknown address type '%s'"), gArgs.GetArg("-addresstype", ""));
             return nullptr;
         }
-        if (walletInstance->m_default_address_type != OutputType::LEGACY && !SegwitOutputsAllowed()) {
+        if (IsSegwitOutputType(walletInstance->m_default_address_type) && !SegwitOutputsAllowed()) {
             error = Untranslated(SEGWIT_NOT_ACTIVE_ERROR);
+            return nullptr;
+        }
+        if (walletInstance->m_default_address_type == OutputType::MWEB && !Params().IsMWEBNetwork()) {
+            error = _("MWEB is not enabled on this network");
             return nullptr;
         }
     }
@@ -3916,8 +4122,12 @@ std::shared_ptr<CWallet> CWallet::Create(interfaces::Chain& chain, const std::st
             error = strprintf(_("Unknown change type '%s'"), gArgs.GetArg("-changetype", ""));
             return nullptr;
         }
-        if (out_type != OutputType::LEGACY && !SegwitOutputsAllowed()) {
+        if (IsSegwitOutputType(out_type) && !SegwitOutputsAllowed()) {
             error = Untranslated(SEGWIT_NOT_ACTIVE_ERROR);
+            return nullptr;
+        }
+        if (out_type == OutputType::MWEB && !Params().IsMWEBNetwork()) {
+            error = _("MWEB is not enabled on this network");
             return nullptr;
         }
         walletInstance->m_default_change_type = out_type;
@@ -3989,7 +4199,7 @@ std::shared_ptr<CWallet> CWallet::Create(interfaces::Chain& chain, const std::st
             warnings.push_back(AmountHighWarn("-paytxfee") + Untranslated(" ") +
                                _("This is the transaction fee you will pay if you send a transaction."));
         }
-        walletInstance->m_pay_tx_fee = CFeeRate(nFeePerK, 1000);
+        walletInstance->m_pay_tx_fee = CFeeRate(nFeePerK, 1000, 0);
         if (walletInstance->m_pay_tx_fee < chain.relayMinFee()) {
             error = strprintf(_("Invalid amount for -paytxfee=<amount>: '%s' (must be at least %s)"),
                 gArgs.GetArg("-paytxfee", ""), chain.relayMinFee().ToString());
@@ -4006,7 +4216,7 @@ std::shared_ptr<CWallet> CWallet::Create(interfaces::Chain& chain, const std::st
         if (nMaxFee > HIGH_MAX_TX_FEE) {
             warnings.push_back(_("-maxtxfee is set very high! Fees this large could be paid on a single transaction."));
         }
-        if (CFeeRate(nMaxFee, 1000) < chain.relayMinFee()) {
+        if (CFeeRate(nMaxFee) < chain.relayMinFee()) {
             error = strprintf(_("Invalid amount for -maxtxfee=<amount>: '%s' (must be at least the minrelay fee of %s to prevent stuck transactions)"),
                 gArgs.GetArg("-maxtxfee", ""), chain.relayMinFee().ToString());
             return nullptr;
@@ -4040,16 +4250,35 @@ std::shared_ptr<CWallet> CWallet::Create(interfaces::Chain& chain, const std::st
     // interface.
     walletInstance->m_chain_notifications_handler = walletInstance->chain().handleNotifications(walletInstance);
 
-    int rescan_height = 0;
-    if (!gArgs.GetBoolArg("-rescan", false))
-    {
+    // Height the wallet last synchronised to, from its best block locator.
+    auto locator_height = [&]() {
+        int height = 0;
         WalletBatch batch(*walletInstance->database);
         CBlockLocator locator;
         if (batch.ReadBestBlock(locator)) {
             if (const Optional<int> fork_height = chain.findLocatorFork(locator)) {
-                rescan_height = *fork_height;
+                height = *fork_height;
             }
         }
+        return height;
+    };
+
+    // A full rescan comes from -rescan, or from a bad record in this wallet.
+    // An explicit -rescan=0 wins over the second, with a warning.
+    bool rescan_for_bad_record = false;
+    if (walletInstance->m_rescan_after_bad_record && !gArgs.GetBoolArg("-rescan", false)) {
+        if (gArgs.IsArgSet("-rescan")) { // set and false: -rescan=0 or -norescan
+            walletInstance->WalletLogPrintf("A bad record asked for a rescan, but -rescan=0 was given; run rescanblockchain\n");
+            warnings.push_back(strprintf(_("%s needs a rescan to restore unreadable records, but -rescan=0 was given. Run rescanblockchain."), walletFile));
+        } else {
+            rescan_for_bad_record = true;
+        }
+    }
+
+    int rescan_height = 0;
+    if (!gArgs.GetBoolArg("-rescan", false) && !rescan_for_bad_record)
+    {
+        rescan_height = locator_height();
     }
 
     const Optional<int> tip_height = chain.getHeight();
@@ -4073,6 +4302,19 @@ std::shared_ptr<CWallet> CWallet::Create(interfaces::Chain& chain, const std::st
             int block_height = *tip_height;
             while (block_height > 0 && chain.haveBlockOnDisk(block_height - 1) && rescan_height != block_height) {
                 --block_height;
+            }
+
+            if (rescan_height != block_height && rescan_for_bad_record) {
+                // The full rescan a bad record asked for cannot run on this pruned
+                // node. Open the wallet as before the bad record (with its load
+                // warning) instead of refusing it, and say what is missing.
+                walletInstance->WalletLogPrintf("A bad record asked for a full rescan, but blocks are pruned; rescanning from the last synchronisation only\n");
+                warnings.push_back(strprintf(_("%s could not be rescanned fully after an unreadable record because blocks are pruned. Records may stay missing until a -reindex."), walletFile));
+                rescan_height = locator_height();
+                block_height = *tip_height;
+                while (block_height > 0 && chain.haveBlockOnDisk(block_height - 1) && rescan_height != block_height) {
+                    --block_height;
+                }
             }
 
             if (rescan_height != block_height) {
@@ -4140,9 +4382,14 @@ const CAddressBookData* CWallet::FindAddressBookEntry(const CTxDestination& dest
 bool CWallet::UpgradeWallet(int version, bilingual_str& error)
 {
     int prev_version = GetVersion();
+    // Pepecoin: no upgrade to an MWEB wallet where MWEB is not enabled.
+    const int latest = Params().IsMWEBNetwork() ? FEATURE_LATEST : FEATURE_PRE_SPLIT_KEYPOOL;
     if (version == 0) {
-        WalletLogPrintf("Performing wallet upgrade to %i\n", FEATURE_LATEST);
-        version = FEATURE_LATEST;
+        WalletLogPrintf("Performing wallet upgrade to %i\n", latest);
+        version = latest;
+    } else if (version >= FEATURE_MWEB && !Params().IsMWEBNetwork()) {
+        error = _("MWEB is not enabled on this network");
+        return false;
     } else {
         WalletLogPrintf("Allowing wallet upgrade up to %i\n", version);
     }
@@ -4193,14 +4440,16 @@ CKeyPool::CKeyPool()
     nTime = GetTime();
     fInternal = false;
     m_pre_split = false;
+    fMWEB = false;
 }
 
-CKeyPool::CKeyPool(const CPubKey& vchPubKeyIn, bool internalIn)
+CKeyPool::CKeyPool(const CPubKey& vchPubKeyIn, bool internalIn, bool mweb_in)
 {
     nTime = GetTime();
     vchPubKey = vchPubKeyIn;
     fInternal = internalIn;
     m_pre_split = false;
+    fMWEB = mweb_in;
 }
 
 int CWalletTx::GetDepthInMainChain() const
@@ -4214,32 +4463,40 @@ int CWalletTx::GetDepthInMainChain() const
 
 int CWalletTx::GetBlocksToMaturity() const
 {
-    if (!IsCoinBase())
+    if (!IsCoinBase() && !IsHogEx())
         return 0;
-    int chain_depth = GetDepthInMainChain();
-    assert(chain_depth >= 0); // coinbase tx should not be conflicted
-    return std::max(0, (Consensus::CoinbaseMaturity(Params().GetConsensus(), m_confirm.block_height, Consensus::MaturityUse::LEGACY_POLICY)+1) - chain_depth);
+    int chain_depth = std::max(0, GetDepthInMainChain());
+    if (IsCoinBase()) {
+        return std::max(0, (Consensus::CoinbaseMaturity(Params().GetConsensus(), m_confirm.block_height, Consensus::MaturityUse::LEGACY_POLICY)+1) - chain_depth);
+    } else {
+        return std::max(0, Params().GetConsensus().PEGOUT_MATURITY - chain_depth);
+    }
 }
 
-bool CWalletTx::IsImmatureCoinBase() const
+bool CWalletTx::IsImmature() const
 {
-    // note GetBlocksToMaturity is 0 for non-coinbase tx
+    // note GetBlocksToMaturity is 0 for non-coinbase tx and non-hogex tx
     return GetBlocksToMaturity() > 0;
 }
 
-std::vector<OutputGroup> CWallet::GroupOutputs(const std::vector<COutput>& outputs, bool single_coin, const size_t max_ancestors) const {
+bool CWalletTx::IsFinal() const
+{
+    return pwallet->chain().checkFinalTx(*tx);
+}
+
+std::vector<OutputGroup> CWallet::GroupOutputs(const std::vector<COutputCoin>& outputs, bool single_coin, const size_t max_ancestors) const {
     std::vector<OutputGroup> groups;
     std::map<CTxDestination, OutputGroup> gmap;
     std::set<CTxDestination> full_groups;
 
-    for (const auto& output : outputs) {
-        if (output.fSpendable) {
-            CTxDestination dst;
-            CInputCoin input_coin = output.GetInputCoin();
-
+    for (const COutputCoin& output : outputs) {
+        if (output.IsSpendable()) {
+            const CWalletTx *wtx = output.GetWalletTx();
             size_t ancestors, descendants;
-            chain().getTransactionAncestry(output.tx->GetHash(), ancestors, descendants);
-            if (!single_coin && ExtractDestination(output.tx->tx->vout[output.i].scriptPubKey, dst)) {
+            chain().getTransactionAncestry(wtx->GetHash(), ancestors, descendants);
+
+            CTxDestination dst;
+            if (!single_coin && output.GetDestination(dst)) {
                 auto it = gmap.find(dst);
                 if (it != gmap.end()) {
                     // Limit output groups to no more than OUTPUT_GROUP_MAX_ENTRIES
@@ -4252,12 +4509,12 @@ std::vector<OutputGroup> CWallet::GroupOutputs(const std::vector<COutput>& outpu
                         it->second = OutputGroup{};
                         full_groups.insert(dst);
                     }
-                    it->second.Insert(input_coin, output.nDepth, output.tx->IsFromMe(ISMINE_ALL), ancestors, descendants);
+                    it->second.Insert(output.GetInputCoin(), output.GetDepth(), wtx->IsFromMe(ISMINE_ALL), ancestors, descendants);
                 } else {
-                    gmap[dst].Insert(input_coin, output.nDepth, output.tx->IsFromMe(ISMINE_ALL), ancestors, descendants);
+                    gmap[dst].Insert(output.GetInputCoin(), output.GetDepth(), wtx->IsFromMe(ISMINE_ALL), ancestors, descendants);
                 }
             } else {
-                groups.emplace_back(input_coin, output.nDepth, output.tx->IsFromMe(ISMINE_ALL), ancestors, descendants);
+                groups.emplace_back(output.GetInputCoin(), output.GetDepth(), wtx->IsFromMe(ISMINE_ALL), ancestors, descendants);
             }
         }
     }
@@ -4296,6 +4553,15 @@ bool CWallet::Lock()
     {
         LOCK(cs_wallet);
         vMasterKey.clear();
+    }
+
+    // MWEB: Unload MWEB keychain
+    auto mweb_spk_man = GetScriptPubKeyMan(OutputType::MWEB, false);
+    if (mweb_spk_man) {
+        const mw::Keychain::Ptr& keychain = mweb_spk_man->GetMWEBKeychain();
+		if (keychain) {
+        	keychain->Lock();
+		}
     }
 
     NotifyStatusChanged(this);
@@ -4351,22 +4617,22 @@ ScriptPubKeyMan* CWallet::GetScriptPubKeyMan(const OutputType& type, bool intern
     return it->second;
 }
 
-std::set<ScriptPubKeyMan*> CWallet::GetScriptPubKeyMans(const CScript& script, SignatureData& sigdata) const
+std::set<ScriptPubKeyMan*> CWallet::GetScriptPubKeyMans(const DestinationAddr& dest_addr, SignatureData& sigdata) const
 {
     std::set<ScriptPubKeyMan*> spk_mans;
     for (const auto& spk_man_pair : m_spk_managers) {
-        if (spk_man_pair.second->CanProvide(script, sigdata)) {
+        if (spk_man_pair.second->CanProvide(dest_addr, sigdata)) {
             spk_mans.insert(spk_man_pair.second.get());
         }
     }
     return spk_mans;
 }
 
-ScriptPubKeyMan* CWallet::GetScriptPubKeyMan(const CScript& script) const
+ScriptPubKeyMan* CWallet::GetScriptPubKeyMan(const DestinationAddr& dest_addr) const
 {
     SignatureData sigdata;
     for (const auto& spk_man_pair : m_spk_managers) {
-        if (spk_man_pair.second->CanProvide(script, sigdata)) {
+        if (spk_man_pair.second->CanProvide(dest_addr, sigdata)) {
             return spk_man_pair.second.get();
         }
     }
@@ -4381,13 +4647,13 @@ ScriptPubKeyMan* CWallet::GetScriptPubKeyMan(const uint256& id) const
     return nullptr;
 }
 
-std::unique_ptr<SigningProvider> CWallet::GetSolvingProvider(const CScript& script) const
+std::unique_ptr<SigningProvider> CWallet::GetSolvingProvider(const DestinationAddr& script) const
 {
     SignatureData sigdata;
     return GetSolvingProvider(script, sigdata);
 }
 
-std::unique_ptr<SigningProvider> CWallet::GetSolvingProvider(const CScript& script, SignatureData& sigdata) const
+std::unique_ptr<SigningProvider> CWallet::GetSolvingProvider(const DestinationAddr& script, SignatureData& sigdata) const
 {
     for (const auto& spk_man_pair : m_spk_managers) {
         if (spk_man_pair.second->CanProvide(script, sigdata)) {
@@ -4469,8 +4735,10 @@ void CWallet::SetupDescriptorScriptPubKeyMans()
 
     for (bool internal : {false, true}) {
         for (OutputType t : OUTPUT_TYPES) {
-            // Pepecoin: no segwit descriptors where segwit never activates.
-            if (t != OutputType::LEGACY && !SegwitOutputsAllowed()) continue;
+            // Pepecoin: no segwit descriptors where segwit never activates, and no MWEB descriptors
+            // (descriptor wallets have no MWEB support).
+            if (IsSegwitOutputType(t) && !SegwitOutputsAllowed()) continue;
+            if (t == OutputType::MWEB) continue;
             auto spk_manager = std::unique_ptr<DescriptorScriptPubKeyMan>(new DescriptorScriptPubKeyMan(*this, internal));
             if (IsCrypted()) {
                 if (IsLocked()) {
@@ -4590,7 +4858,7 @@ ScriptPubKeyMan* CWallet::AddWalletDescriptor(WalletDescriptor& desc, const Flat
         }
 
         CTxDestination dest;
-        if (!internal && ExtractDestination(script_pub_keys.at(0), dest)) {
+        if (!internal && script_pub_keys.at(0).ExtractDestination(dest)) {
             SetAddressBook(dest, label, "receive");
         }
     }
@@ -4603,4 +4871,142 @@ ScriptPubKeyMan* CWallet::AddWalletDescriptor(WalletDescriptor& desc, const Flat
     ret->WriteDescriptor();
 
     return ret;
+}
+
+bool CWallet::GetCoin(const mw::Hash& output_id, mw::Coin& coin) const
+{
+    return mweb_wallet->GetCoin(output_id, coin);
+}
+
+CAmount CWallet::GetValue(const CTxOutput& output) const
+{
+    if (output.IsMWEB()) {
+        mw::Coin coin;
+        if (GetCoin(output.ToMWEB(), coin)) {
+            return coin.amount;
+        }
+    } else {
+        return output.GetTxOut().nValue;
+    }
+
+    return 0;
+}
+
+bool CWallet::ExtractOutputDestination(const CTxOutput& output, CTxDestination& dest) const
+{
+    if (output.IsMWEB()) {
+        mw::Coin coin;
+        if (!GetCoin(output.ToMWEB(), coin)) {
+            return false;
+        }
+
+        StealthAddress address;
+        if (!mweb_wallet->GetStealthAddress(coin, address)) {
+            return false;
+        }
+
+        dest = address;
+        return true;
+    } else {
+        return ExtractDestination(output.GetScriptPubKey(), dest);
+    }
+}
+
+bool CWallet::ExtractDestinationScript(const CTxOutput& output, DestinationAddr& dest) const
+{
+    if (output.IsMWEB()) {
+        mw::Coin coin;
+        if (!GetCoin(output.ToMWEB(), coin)) {
+            return false;
+        }
+
+        StealthAddress address;
+        if (!mweb_wallet->GetStealthAddress(coin, address)) {
+            return false;
+        }
+
+        dest = address;
+        return true;
+    } else {
+        dest = DestinationAddr(output.GetScriptPubKey());
+    }
+
+    return true;
+}
+
+const CWalletTx* CWallet::FindWalletTxByKernelId(const mw::Hash& kernel_id) const
+{
+    LOCK(cs_wallet);
+    auto kernel_iter = mapKernelsMWEB.find(kernel_id);
+    if (kernel_iter != mapKernelsMWEB.end()) {
+        auto tx_iter = mapWallet.find(kernel_iter->second);
+        if (tx_iter != mapWallet.end()) {
+            return &tx_iter->second;
+        }
+    }
+
+    return nullptr;
+}
+
+const CWalletTx* CWallet::FindWalletTx(const OutputIndex& output) const
+{
+    LOCK(cs_wallet);
+    if (output.type() == typeid(mw::Hash)) {
+        auto output_iter = mapOutputsMWEB.find(boost::get<mw::Hash>(output));
+        if (output_iter != mapOutputsMWEB.end()) {
+            auto tx_iter = mapWallet.find(output_iter->second);
+            if (tx_iter != mapWallet.end()) {
+                return &tx_iter->second;
+            }
+        }
+    } else {
+        auto tx_iter = mapWallet.find(boost::get<COutPoint>(output).hash);
+        if (tx_iter != mapWallet.end()) {
+            return &tx_iter->second;
+        }
+    }
+
+    return nullptr;
+}
+
+const CWalletTx* CWallet::FindPrevTx(const CTxInput& input) const
+{
+    LOCK(cs_wallet);
+    if (input.IsMWEB()) {
+        auto output_iter = mapOutputsMWEB.find(input.ToMWEB());
+        if (output_iter != mapOutputsMWEB.end()) {
+            auto tx_iter = mapWallet.find(output_iter->second);
+            if (tx_iter != mapWallet.end()) {
+                return &tx_iter->second;
+            }
+        }
+    } else {
+        auto tx_iter = mapWallet.find(input.GetTxIn().prevout.hash);
+        if (tx_iter != mapWallet.end()) {
+            return &tx_iter->second;
+        }
+    }
+
+    return nullptr;
+}
+
+CWalletTx* CWallet::FindPrevTx(const CTxInput& input)
+{
+    LOCK(cs_wallet);
+    if (input.IsMWEB()) {
+        auto output_iter = mapOutputsMWEB.find(input.ToMWEB());
+        if (output_iter != mapOutputsMWEB.end()) {
+            auto tx_iter = mapWallet.find(output_iter->second);
+            if (tx_iter != mapWallet.end()) {
+                return &tx_iter->second;
+            }
+        }
+    } else {
+        auto tx_iter = mapWallet.find(input.GetTxIn().prevout.hash);
+        if (tx_iter != mapWallet.end()) {
+            return &tx_iter->second;
+        }
+    }
+
+    return nullptr;
 }

@@ -26,7 +26,13 @@ enum WalletFeature
 
     FEATURE_PRE_SPLIT_KEYPOOL = 169900, // Upgraded to HD SPLIT and can have a pre-split keypool
 
-    FEATURE_LATEST = FEATURE_PRE_SPLIT_KEYPOOL
+    // Deviation from Litecoin (210000). Pepecoin v1.1.0 and Dogecoin 1.14.x
+    // refuse a wallet only when its minimum version is above their own client
+    // version (1010000 and up to 1140900), so 210000 would let them open an
+    // MWEB wallet and misread it. A number above both makes them refuse it.
+    FEATURE_MWEB = 1210000, // Wallet with MWEB keys and coins
+
+    FEATURE_LATEST = FEATURE_MWEB
 };
 
 bool IsFeatureSupported(int wallet_version, int feature_version);

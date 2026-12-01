@@ -29,6 +29,9 @@ const std::string ACTIVEEXTERNALSPK{"activeexternalspk"};
 const std::string ACTIVEINTERNALSPK{"activeinternalspk"};
 const std::string BESTBLOCK_NOMERKLE{"bestblock_nomerkle"};
 const std::string BESTBLOCK{"bestblock"};
+const std::string COIN{"mweb_coin"};
+const std::string MWEB_CLEAN_PENDING{"mweb_clean_pending"};
+const std::string MWEB_OLD_SCAN{"mweb_oldscan"};
 const std::string CRYPTED_KEY{"ckey"};
 const std::string CSCRIPT{"cscript"};
 const std::string DEFAULTKEY{"defaultkey"};
@@ -54,6 +57,12 @@ const std::string WALLETDESCRIPTORKEY{"walletdescriptorkey"};
 const std::string WATCHMETA{"watchmeta"};
 const std::string WATCHS{"watchs"};
 } // namespace DBKeys
+
+const int CHDChain::VERSION_HD_BASE;
+const int CHDChain::VERSION_HD_CHAIN_SPLIT;
+const int CHDChain::VERSION_HD_MWEB;
+const int CHDChain::VERSION_HD_MWEB_WATCH;
+const int CHDChain::CURRENT_VERSION;
 
 //
 // WalletBatch
@@ -145,6 +154,33 @@ bool WalletBatch::WriteMasterKey(unsigned int nID, const CMasterKey& kMasterKey)
 bool WalletBatch::WriteCScript(const uint160& hash, const CScript& redeemScript)
 {
     return WriteIC(std::make_pair(DBKeys::CSCRIPT, hash), redeemScript, false);
+}
+
+bool WalletBatch::WriteMWEBCoin(const mw::Coin& coin)
+{
+    // MW: TODO - Handle multiple coins with matching output IDs
+    return WriteIC(std::make_pair(DBKeys::COIN, coin.output_id), coin, true);
+}
+
+bool WalletBatch::WriteMWEBOldScanKey(const CKeyID& seed_id, const SecretKey& scan_key)
+{
+    return WriteIC(std::make_pair(DBKeys::MWEB_OLD_SCAN, seed_id), scan_key, true);
+}
+
+bool WalletBatch::WriteMWEBCleanPending()
+{
+    return WriteIC(DBKeys::MWEB_CLEAN_PENDING, '1', true);
+}
+
+bool WalletBatch::EraseMWEBCleanPending()
+{
+    return EraseIC(DBKeys::MWEB_CLEAN_PENDING);
+}
+
+bool WalletBatch::HasMWEBCleanPending()
+{
+    char value;
+    return m_batch->Read(DBKeys::MWEB_CLEAN_PENDING, value);
 }
 
 bool WalletBatch::WriteWatchOnly(const CScript &dest, const CKeyMetadata& keyMeta)
@@ -255,6 +291,7 @@ public:
     bool fIsEncrypted{false};
     bool fAnyUnordered{false};
     std::vector<uint256> vWalletUpgrade;
+    std::vector<uint256> vWalletRemove;
     std::map<OutputType, uint256> m_active_external_spks;
     std::map<OutputType, uint256> m_active_internal_spks;
     std::map<uint256, DescriptorCache> m_descriptor_caches;
@@ -297,8 +334,16 @@ ReadKeyValue(CWallet* pwallet, CDataStream& ssKey, CDataStream& ssValue,
             auto fill_wtx = [&](CWalletTx& wtx, bool new_tx) {
                 assert(new_tx);
                 ssValue >> wtx;
-                if (wtx.GetHash() != hash)
-                    return false;
+                if (wtx.GetHash() != hash) {
+					// We previously calculated hash for mweb_wtx_info in an impractical way.
+					// We changed to just using the output ID as hash, so need to upgrade any existing txs.
+                    if (wtx.mweb_wtx_info) {
+                        wss.vWalletRemove.push_back(hash);
+                        wss.vWalletUpgrade.push_back(wtx.GetHash());
+                    } else {
+                        return false;
+                    }
+                }
 
                 // Undo serialize changes in 31600
                 if (31404 <= wtx.fTimeReceivedIsTxTime && wtx.fTimeReceivedIsTxTime <= 31703)
@@ -329,6 +374,28 @@ ReadKeyValue(CWallet* pwallet, CDataStream& ssKey, CDataStream& ssValue,
             if (!pwallet->LoadToWallet(hash, fill_wtx)) {
                 return false;
             }
+        } else if (strType == DBKeys::COIN) {
+            mw::Hash output_id;
+            ssKey >> output_id;
+            mw::Coin coin;
+            ssValue >> coin;
+            if (!ssValue.empty() || !ssKey.empty()) {
+                strErr = strprintf("Error reading wallet database: trailing data in an MWEB coin record (key %s)", output_id.ToHex());
+                return false;
+            }
+            if (!(output_id == coin.output_id)) {
+                strErr = strprintf("Error reading wallet database: MWEB coin record key does not match its output (key %s, record %s)", output_id.ToHex(), coin.output_id.ToHex());
+                return false;
+            }
+            pwallet->GetMWWallet()->LoadToWallet(coin);
+            return true;
+        } else if (strType == DBKeys::MWEB_OLD_SCAN) {
+            // The MWEB scan key of an earlier HD seed of this wallet (after sethdseed).
+            CKeyID seed_id;
+            ssKey >> seed_id;
+            SecretKey scan_key;
+            ssValue >> scan_key;
+            pwallet->GetOrCreateLegacyScriptPubKeyMan()->LoadOldMWEBScanKey(seed_id, scan_key);
         } else if (strType == DBKeys::WATCHS) {
             wss.nWatchKeys++;
             CScript script;
@@ -452,7 +519,7 @@ ReadKeyValue(CWallet* pwallet, CDataStream& ssKey, CDataStream& ssValue,
                 // See https://github.com/bitcoin/bitcoin/pull/12924
                 bool internal = false;
                 uint32_t index = 0;
-                if (keyMeta.hdKeypath != "s" && keyMeta.hdKeypath != "m") {
+                if (keyMeta.hdKeypath != "s" && keyMeta.hdKeypath != "m" && !keyMeta.mweb_index) {
                     std::vector<uint32_t> path;
                     if (keyMeta.has_key_origin) {
                         // We have a key origin, so pull it from its path vector
@@ -477,8 +544,8 @@ ReadKeyValue(CWallet* pwallet, CDataStream& ssKey, CDataStream& ssValue,
                         strErr = strprintf("Unexpected path index of 0x%08x (expected 0x80000000) for the element at index 0", path[0]);
                         return false;
                     }
-                    if (path[1] != 0x80000000 && path[1] != 0x80000003 && path[1] != (1 | 0x80000000)) {
-                        strErr = strprintf("Unexpected path index of 0x%08x (expected 0x80000000, 0x80000003 or 0x80000001) for the element at index 1", path[1]);
+                    if (path[1] != 0x80000000 && path[1] != 0x80000003 && path[1] != (1 | 0x80000000) && path[1] != (100 | 0x80000000)) {
+                        strErr = strprintf("Unexpected path index of 0x%08x (expected 0x80000000, 0x80000003, 0x80000001 or 0x80000064) for the element at index 1", path[1]);
                         return false;
                     }
                     if ((path[2] & 0x80000000) == 0) {
@@ -497,8 +564,12 @@ ReadKeyValue(CWallet* pwallet, CDataStream& ssKey, CDataStream& ssValue,
                     chain.nVersion = CHDChain::VERSION_HD_BASE;
                     chain.seed_id = keyMeta.hd_seed_id;
                 }
-                if (internal) {
-                    chain.nVersion = CHDChain::VERSION_HD_CHAIN_SPLIT;
+
+                if (!!keyMeta.mweb_index) {
+                    chain.nVersion = std::max(chain.nVersion, CHDChain::VERSION_HD_MWEB_WATCH);
+                    chain.nMWEBIndexCounter = std::max(chain.nMWEBIndexCounter, *keyMeta.mweb_index);
+                } else if (internal) {
+                    chain.nVersion = std::max(chain.nVersion, CHDChain::VERSION_HD_CHAIN_SPLIT);
                     chain.nInternalChainCounter = std::max(chain.nInternalChainCounter, index);
                 } else {
                     chain.nExternalChainCounter = std::max(chain.nExternalChainCounter, index);
@@ -660,7 +731,8 @@ ReadKeyValue(CWallet* pwallet, CDataStream& ssKey, CDataStream& ssValue,
             wss.fIsEncrypted = true;
         } else if (strType != DBKeys::BESTBLOCK && strType != DBKeys::BESTBLOCK_NOMERKLE &&
                    strType != DBKeys::MINVERSION && strType != DBKeys::ACENTRY &&
-                   strType != DBKeys::VERSION && strType != DBKeys::SETTINGS) {
+                   strType != DBKeys::VERSION && strType != DBKeys::SETTINGS &&
+                   strType != DBKeys::MWEB_CLEAN_PENDING) {
             wss.m_unknown_records++;
         }
     } catch (const std::exception& e) {
@@ -741,11 +813,19 @@ DBErrors WalletBatch::LoadWallet(CWallet* pwallet)
                     // reading the wallet flags can only fail if unknown flags are present
                     result = DBErrors::TOO_NEW;
                 } else {
+                    // Deviation from Litecoin: without the HD chain there is no
+                    // seed and no MWEB scan key, so no rescan can find an MWEB
+                    // coin. Say so instead of the general warning only.
+                    if (strType == DBKeys::HDCHAIN) pwallet->m_hd_chain_unreadable = true;
                     // Leave other errors alone, if we try to fix them we might make things worse.
                     fNoncriticalErrors = true; // ... but do warn the user there is something wrong.
-                    if (strType == DBKeys::TX)
-                        // Rescan if there is a bad transaction record:
-                        gArgs.SoftSetBoolArg("-rescan", true);
+                    if (strType == DBKeys::TX || strType == DBKeys::COIN)
+                        // Rescan if there is a bad transaction record, or a bad MWEB
+                        // coin record: the rescan writes the coin again from the chain.
+                        // Deviation from Litecoin and Bitcoin: the request belongs to
+                        // this wallet, not to the process (-rescan reached every
+                        // wallet loaded later).
+                        pwallet->m_rescan_after_bad_record = true;
                 }
             }
             if (!strErr.empty())
@@ -784,6 +864,24 @@ DBErrors WalletBatch::LoadWallet(CWallet* pwallet)
     if (fNoncriticalErrors && result == DBErrors::LOAD_OK)
         result = DBErrors::NONCRITICAL_ERROR;
 
+    // Deviation from Litecoin: a bad record that is not a key (a transaction or
+    // an MWEB coin record) must not leave the wallet without its MWEB keychain.
+    // Without it the wallet sees no MWEB coin, and the rescan requested above
+    // could not write the coin again. All keys were read correctly in this case.
+    if (result == DBErrors::NONCRITICAL_ERROR) {
+        auto mweb_spk_man = pwallet->GetScriptPubKeyMan(OutputType::MWEB, false);
+        if (mweb_spk_man) {
+            // Read-only: nothing is written to a file that just failed to read.
+            // A failure there must still not stop a wallet from opening that
+            // would otherwise open with a warning.
+            try {
+                mweb_spk_man->LoadMWEBKeychain(/*read_only=*/true);
+            } catch (const std::exception& e) {
+                pwallet->WalletLogPrintf("MWEB: the keychain could not be loaded after a bad record: %s\n", e.what());
+            }
+        }
+    }
+
     // Any wallet corruption at all: skip any rewriting or
     // upgrading, we don't want to make it worse.
     if (result != DBErrors::LOAD_OK)
@@ -808,8 +906,18 @@ DBErrors WalletBatch::LoadWallet(CWallet* pwallet)
         }
     }
 
+    // MWEB: Load MWEB keychain
+    auto mweb_spk_man = pwallet->GetScriptPubKeyMan(OutputType::MWEB, false);
+    if (mweb_spk_man) {
+        mweb_spk_man->LoadMWEBKeychain();
+    }
+
     for (const uint256& hash : wss.vWalletUpgrade)
         WriteTx(pwallet->mapWallet.at(hash));
+
+    for (const uint256& hash : wss.vWalletRemove) {
+        EraseTx(hash);
+    }
 
     // Rewrite encrypted wallets of versions 0.4.0 and 0.5.0rc:
     if (wss.fIsEncrypted && (last_client == 40000 || last_client == 50000))
@@ -841,6 +949,9 @@ DBErrors WalletBatch::LoadWallet(CWallet* pwallet)
                 pwallet->GetLegacyScriptPubKeyMan()->AddInactiveHDChain(chain_pair.second);
             }
         }
+        // A seed replaced before the scan keys of earlier seeds were kept (Litecoin,
+        // or an earlier build): take them from the old seeds now, if their keys can be read.
+        legacy_spkm->AddOldMWEBScanKeys();
     }
 
     return result;

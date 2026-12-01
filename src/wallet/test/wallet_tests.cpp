@@ -20,6 +20,11 @@
 #include <validation.h>
 #include <wallet/coincontrol.h>
 #include <wallet/test/wallet_test_fixture.h>
+#include <mw/models/tx/Output.h>
+#include <mw/models/tx/Transaction.h>
+#include <mweb/mweb_models.h>
+#include <mweb/mweb_wallet.h>
+#include <wallet/scriptpubkeyman.h>
 
 #include <boost/test/unit_test.hpp>
 #include <univalue.h>
@@ -364,7 +369,7 @@ static int64_t AddTx(ChainstateManager& chainman, CWallet& wallet, uint32_t lock
 
     // If transaction is already in map, to avoid inconsistencies, unconfirmation
     // is needed before confirm again with different block.
-    return wallet.AddToWallet(MakeTransactionRef(tx), confirm, [&](CWalletTx& wtx, bool /* new_tx */) {
+    return wallet.AddToWallet(MakeTransactionRef(tx), boost::none, confirm, [&](CWalletTx& wtx, bool /* new_tx */) {
         wtx.setUnconfirmed();
         return true;
     })->nTimeSmart;
@@ -529,7 +534,10 @@ public:
         CCoinControl dummy;
         FeeCalculation fee_calc_out;
         {
-            BOOST_CHECK(wallet->CreateTransaction({recipient}, tx, fee, changePos, error, dummy, fee_calc_out));
+            bool result = wallet->CreateTransaction({recipient}, tx, fee, changePos, error, dummy, fee_calc_out);
+            BOOST_CHECK(error.translated == "");
+            BOOST_CHECK(result);
+            //BOOST_CHECK(wallet->CreateTransaction({recipient}, tx, fee, changePos, error, dummy, fee_calc_out));
         }
         wallet->CommitTransaction(tx, {}, {});
         CMutableTransaction blocktx;
@@ -558,7 +566,7 @@ BOOST_FIXTURE_TEST_CASE(ListCoins, ListCoinsTestingSetup)
 
     // Confirm ListCoins initially returns 1 coin grouped under coinbaseKey
     // address.
-    std::map<CTxDestination, std::vector<COutput>> list;
+    std::map<CTxDestination, std::vector<COutputCoin>> list;
     {
         LOCK(wallet->cs_wallet);
         list = wallet->ListCoins();
@@ -587,19 +595,19 @@ BOOST_FIXTURE_TEST_CASE(ListCoins, ListCoinsTestingSetup)
     // Lock both coins. Confirm number of available coins drops to 0.
     {
         LOCK(wallet->cs_wallet);
-        std::vector<COutput> available;
+        std::vector<COutputCoin> available;
         wallet->AvailableCoins(available);
         BOOST_CHECK_EQUAL(available.size(), 2U);
     }
     for (const auto& group : list) {
         for (const auto& coin : group.second) {
             LOCK(wallet->cs_wallet);
-            wallet->LockCoin(COutPoint(coin.tx->GetHash(), coin.i));
+            wallet->LockCoin(coin.GetIndex());
         }
     }
     {
         LOCK(wallet->cs_wallet);
-        std::vector<COutput> available;
+        std::vector<COutputCoin> available;
         wallet->AvailableCoins(available);
         BOOST_CHECK_EQUAL(available.size(), 0U);
     }
@@ -835,6 +843,165 @@ BOOST_FIXTURE_TEST_CASE(ZapSelectTx, TestChain240Setup)
     }
 
     TestUnloadWallet(std::move(wallet));
+}
+
+// Wallet transaction records on disk. Pepecoin writes MWEB data only on request
+// (SERIALIZE_MWEB_FORMAT), and CWalletTx asks for it. These checks pin what that
+// means for the bytes of a record, so that a wallet without MWEB activity stays
+// readable by a pre-MWEB reader and an MWEB record is never read as something else.
+static std::vector<unsigned char> RecordBytes(const CWalletTx& wtx)
+{
+    CDataStream ss(SER_DISK, CLIENT_VERSION);
+    ss << wtx;
+    return std::vector<unsigned char>(ss.begin(), ss.end());
+}
+
+BOOST_AUTO_TEST_CASE(wallet_tx_record_bytes)
+{
+    CMutableTransaction mtx;
+    mtx.nVersion = 1;
+    mtx.vin.emplace_back(COutPoint(uint256S("11"), 3), CScript() << OP_1);
+    mtx.vout.emplace_back(5 * COIN, CScript() << OP_DUP << OP_HASH160 << std::vector<unsigned char>(20, 7) << OP_EQUALVERIFY << OP_CHECKSIG);
+
+    // 1. A transaction without MWEB data: the record starts with exactly the
+    //    pre-MWEB serialization of the transaction, and nothing in it changed.
+    CWalletTx plain(&m_wallet, MakeTransactionRef(mtx));
+    const std::vector<unsigned char> plain_bytes = RecordBytes(plain);
+    CDataStream canonical(SER_DISK, CLIENT_VERSION);
+    canonical << *plain.tx;
+    BOOST_REQUIRE(plain_bytes.size() > canonical.size());
+    BOOST_CHECK(std::equal(canonical.begin(), canonical.end(), plain_bytes.begin(), [](char a, unsigned char b) { return static_cast<unsigned char>(a) == b; }));
+    BOOST_CHECK_EQUAL(HexStr(plain_bytes),
+        // the transaction, as any pre-MWEB reader expects it
+        "01000000" "01" "1100000000000000000000000000000000000000000000000000000000000000" "03000000" "0151" "ffffffff"
+        "01" "0065cd1d00000000" "1976a914070707070707070707070707070707070707070788ac" "00000000"
+        // block hash, unused vector, index, unused vector
+        "0000000000000000000000000000000000000000000000000000000000000000" "00" "00000000" "00"
+        // map with the one legacy entry "fromaccount" = "", order form, time flags, from-me, unused flag
+        "01" "0b66726f6d6163636f756e74" "00" "00" "00000000" "00000000" "00" "00");
+    {
+        CDataStream in(plain_bytes, SER_DISK, CLIENT_VERSION);
+        CWalletTx back(&m_wallet, nullptr);
+        in >> back;
+        BOOST_CHECK(in.empty());
+        BOOST_CHECK(back.GetHash() == plain.GetHash());
+        BOOST_CHECK(!back.tx->IsHogEx() && !back.tx->HasMWEBTx());
+        BOOST_CHECK(RecordBytes(back) == plain_bytes);
+    }
+
+    // 2. A transaction with the MWEB marker (the integrating transaction of a
+    //    block, which is what a wallet stores for a peg-out it receives).
+    mtx.m_hogEx = true;
+    NodeContext node;
+    std::unique_ptr<interfaces::Chain> chain = interfaces::MakeChain(node);
+
+    // 2a. In a wallet that was not upgraded to MWEB the record keeps the
+    //     pre-MWEB transaction bytes, so Pepecoin v1.1.0 can still read it; the
+    //     marker travels in the value map and comes back on load.
+    {
+        CWallet old_wallet(chain.get(), "", CreateMockWalletDatabase());
+        old_wallet.SetMinVersion(FEATURE_HD_SPLIT);
+        CWalletTx hogex(&old_wallet, MakeTransactionRef(mtx));
+        BOOST_REQUIRE(hogex.tx->IsHogEx());
+        const std::vector<unsigned char> bytes = RecordBytes(hogex);
+        BOOST_CHECK(std::equal(canonical.begin(), canonical.end(), bytes.begin(), [](char a, unsigned char b) { return static_cast<unsigned char>(a) == b; }));
+        {
+            CDataStream in(bytes, SER_DISK, CLIENT_VERSION);
+            CTransactionRef tx;
+            in >> tx; // a reader that knows nothing about MWEB
+            BOOST_CHECK(tx->GetHash() == plain.GetHash());
+        }
+        CDataStream in(bytes, SER_DISK, CLIENT_VERSION);
+        CWalletTx back(&old_wallet, nullptr);
+        in >> back;
+        BOOST_CHECK(in.empty());
+        BOOST_CHECK(back.tx->IsHogEx());
+        BOOST_CHECK(back.mapValue.count("hogex") == 0);
+        BOOST_CHECK(RecordBytes(back) == bytes);
+    }
+
+    // 2b. In an MWEB wallet the record is in MWEB format.
+    {
+        CWallet mweb_wallet(chain.get(), "", CreateMockWalletDatabase());
+        mweb_wallet.SetMinVersion(FEATURE_MWEB);
+        CWalletTx hogex(&mweb_wallet, MakeTransactionRef(mtx));
+        const std::vector<unsigned char> bytes = RecordBytes(hogex);
+        BOOST_CHECK(bytes != plain_bytes);
+        BOOST_CHECK(hogex.GetHash() == plain.GetHash()); // the marker is not part of the txid
+        {
+            CDataStream in(bytes, SER_DISK, CLIENT_VERSION);
+            CWalletTx back(&mweb_wallet, nullptr);
+            in >> back;
+            BOOST_CHECK(in.empty());
+            BOOST_CHECK(back.tx->IsHogEx());
+            BOOST_CHECK(RecordBytes(back) == bytes);
+        }
+        // A reader that does not ask for MWEB data must fail on that record,
+        // not return a different transaction.
+        CDataStream in(bytes, SER_DISK, CLIENT_VERSION);
+        CTransactionRef tx;
+        BOOST_CHECK_THROW(in >> tx, std::ios_base::failure);
+    }
+}
+
+// A coin known from the chain whose transaction arrives later, unconfirmed: the
+// transaction gets no confirmation from the coin's entry and does not count the
+// coin; once confirmed itself, it takes the place of the output-only entry.
+BOOST_FIXTURE_TEST_CASE(mweb_late_transaction, TestChain240Setup)
+{
+    auto chain = interfaces::MakeChain(m_node);
+    CWallet wallet(chain.get(), "", CreateMockWalletDatabase());
+    wallet.SetMinVersion(FEATURE_MWEB);
+    LegacyScriptPubKeyMan& keyman = *wallet.GetOrCreateLegacyScriptPubKeyMan();
+    CKey seed_key;
+    seed_key.MakeNewKey(true);
+    keyman.SetHDSeed(keyman.DeriveNewSeed(seed_key));
+    keyman.TopUp();
+    mw::Keychain::Ptr keychain = keyman.GetMWEBKeychain();
+    BOOST_REQUIRE(keychain != nullptr);
+    const std::shared_ptr<MWEB::Wallet>& mweb = wallet.GetMWWallet();
+
+    int tip;
+    uint256 tip_hash;
+    {
+        LOCK(cs_main);
+        tip = ::ChainActive().Height();
+        tip_hash = ::ChainActive().Tip()->GetBlockHash();
+    }
+
+    LOCK(wallet.cs_wallet);
+    wallet.SetLastBlockProcessed(tip, tip_hash);
+    const CAmount v = 5 * COIN;
+    const CWalletTx::Confirmation confirmed(CWalletTx::Status::CONFIRMED, tip, tip_hash, 0);
+    const Output x = Output::Create(nullptr, SecretKey::Random(), keychain->GetStealthAddress(2), v);
+    const Output y = Output::Create(nullptr, SecretKey::Random(), keychain->GetStealthAddress(3), v);
+    const uint256 x_entry(x.GetOutputID().vec());
+
+    mw::Coin coin;
+    BOOST_REQUIRE(mweb->RewindOutput(x, coin));
+    BOOST_REQUIRE(wallet.AddToWallet(MakeTransactionRef(), boost::make_optional<MWEB::WalletTxInfo>(coin), confirmed) != nullptr);
+
+    Kernel kernel = Kernel::Create(BlindingFactor::Random(), boost::none, 0, boost::none, std::vector<PegOutCoin>{}, boost::none);
+    CMutableTransaction mtx;
+    mtx.mweb_tx = MWEB::Tx{mw::Transaction::Create(
+        BlindingFactor::Random(), BlindingFactor::Random(),
+        std::vector<Input>{}, std::vector<Output>{x, y}, std::vector<Kernel>{std::move(kernel)})};
+    const CTransactionRef tx = MakeTransactionRef(std::move(mtx));
+    mweb->RewindOutputs(*tx);
+    CWalletTx* t = wallet.AddToWallet(tx, boost::none, {});
+    BOOST_REQUIRE(t != nullptr);
+    BOOST_CHECK(!t->isConfirmed());
+    BOOST_CHECK_EQUAL(t->GetDepthInMainChain(), 0);
+    BOOST_CHECK_EQUAL(wallet.mapWallet.count(x_entry), 1U);
+    BOOST_CHECK(!wallet.OwnsOutput(*t, CTxOutput{x.GetOutputID()}));
+    BOOST_CHECK(wallet.OwnsOutput(*t, CTxOutput{y.GetOutputID()}));
+    BOOST_CHECK_EQUAL(t->GetAvailableCredit(false), v);
+    BOOST_CHECK_EQUAL(wallet.mapWallet.at(x_entry).GetAvailableCredit(false), v);
+    BOOST_CHECK(wallet.AddToWallet(t->tx, boost::none, confirmed) == t);
+    BOOST_CHECK(t->isConfirmed());
+    BOOST_CHECK_EQUAL(wallet.mapWallet.count(x_entry), 0U);
+    BOOST_CHECK(wallet.OwnsOutput(*t, CTxOutput{x.GetOutputID()}));
+    BOOST_CHECK_EQUAL(t->GetAvailableCredit(false), 2 * v);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

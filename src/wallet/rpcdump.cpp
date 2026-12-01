@@ -58,10 +58,15 @@ static std::string DecodeDumpString(const std::string &str) {
 
 // Pepecoin: where segwit never activates, a key's addresses are its legacy address only; the segwit
 // forms of the key could be spent by a miner and are not labelled or watched.
-static std::vector<CTxDestination> WalletDestinationsForKey(const CPubKey& key)
+static std::vector<CTxDestination> WalletDestinationsForKey(const CPubKey& key, const SecretKey& scan_secret)
 {
-    if (!SegwitOutputsAllowed()) return {PKHash(key)};
-    return GetAllDestinationsForKey(key);
+    std::vector<CTxDestination> dests = GetAllDestinationsForKey(key, scan_secret);
+    if (!SegwitOutputsAllowed()) {
+        dests.erase(std::remove_if(dests.begin(), dests.end(), [](const CTxDestination& dest) {
+            return boost::get<WitnessV0KeyHash>(&dest) || boost::get<ScriptHash>(&dest);
+        }), dests.end());
+    }
+    return dests;
 }
 
 static bool GetWalletAddressesForKey(LegacyScriptPubKeyMan* spk_man, const CWallet* const pwallet, const CKeyID& keyid, std::string& strAddr, std::string& strLabel) EXCLUSIVE_LOCKS_REQUIRED(pwallet->cs_wallet)
@@ -69,7 +74,7 @@ static bool GetWalletAddressesForKey(LegacyScriptPubKeyMan* spk_man, const CWall
     bool fLabelFound = false;
     CKey key;
     spk_man->GetKey(keyid, key);
-    for (const auto& dest : WalletDestinationsForKey(key.GetPubKey())) {
+    for (const auto& dest : WalletDestinationsForKey(key.GetPubKey(), spk_man->GetScanSecret())) {
         const auto* address_book_entry = pwallet->FindAddressBookEntry(dest);
         if (address_book_entry) {
             if (!strAddr.empty()) {
@@ -81,7 +86,11 @@ static bool GetWalletAddressesForKey(LegacyScriptPubKeyMan* spk_man, const CWall
         }
     }
     if (!fLabelFound) {
-        strAddr = EncodeDestination(GetDestinationForKey(key.GetPubKey(), pwallet->m_default_address_type));
+        if (spk_man->mapKeyMetadata[keyid].hdKeypath.find('x') == 0) {
+            strAddr = EncodeDestination(GetDestinationForKey(key.GetPubKey(), OutputType::MWEB, spk_man->GetScanSecret()));
+        } else {
+            strAddr = EncodeDestination(GetDestinationForKey(key.GetPubKey(), pwallet->m_default_address_type, spk_man->GetScanSecret()));
+        }
     }
     return fLabelFound;
 }
@@ -134,7 +143,7 @@ RPCHelpMan importprivkey()
         throw JSONRPCError(RPC_WALLET_ERROR, "Cannot import private keys to a wallet with private keys disabled");
     }
 
-    EnsureLegacyScriptPubKeyMan(*wallet, true);
+    LegacyScriptPubKeyMan& spk_man = EnsureLegacyScriptPubKeyMan(*wallet, true);
 
     WalletRescanReserver reserver(*pwallet);
     bool fRescan = true;
@@ -175,7 +184,7 @@ RPCHelpMan importprivkey()
             // We don't know which corresponding address will be used;
             // label all new addresses, and label existing addresses if a
             // label was passed.
-            for (const auto& dest : WalletDestinationsForKey(pubkey)) {
+            for (const auto& dest : WalletDestinationsForKey(pubkey, spk_man.GetScanSecret())) {
                 if (!request.params[1].isNull() || !pwallet->FindAddressBookEntry(dest)) {
                     pwallet->SetAddressBook(dest, strLabel, "receive");
                 }
@@ -300,16 +309,16 @@ RPCHelpMan importaddress()
 
             pwallet->MarkDirty();
 
-            pwallet->ImportScriptPubKeys(strLabel, {GetScriptForDestination(dest)}, false /* have_solving_data */, true /* apply_label */, 1 /* timestamp */);
+            pwallet->ImportScriptPubKeys(strLabel, {DestinationAddr(dest)}, false /* have_solving_data */, true /* apply_label */, 1 /* timestamp */);
         } else if (IsHex(request.params[0].get_str())) {
             std::vector<unsigned char> data(ParseHex(request.params[0].get_str()));
             CScript redeem_script(data.begin(), data.end());
 
-            std::set<CScript> scripts = {redeem_script};
-            pwallet->ImportScripts(scripts, 0 /* timestamp */);
+            pwallet->ImportScripts({redeem_script}, 0 /* timestamp */);
 
+            std::set<DestinationAddr> scripts = {redeem_script};
             if (fP2SH) {
-                scripts.insert(GetScriptForDestination(ScriptHash(redeem_script)));
+                scripts.insert(DestinationAddr(ScriptHash(redeem_script)));
             }
 
             pwallet->ImportScriptPubKeys(strLabel, scripts, false /* have_solving_data */, true /* apply_label */, 1 /* timestamp */);
@@ -380,8 +389,8 @@ RPCHelpMan importprunedfunds()
     CWalletTx::Confirmation confirm(CWalletTx::Status::CONFIRMED, height, merkleBlock.header.GetHash(), txnIndex);
 
     CTransactionRef tx_ref = MakeTransactionRef(tx);
-    if (pwallet->IsMine(*tx_ref)) {
-        pwallet->AddToWallet(std::move(tx_ref), confirm);
+    if (pwallet->IsMine(*tx_ref, boost::none)) {
+        pwallet->AddToWallet(std::move(tx_ref), boost::none, confirm);
         return NullUniValue;
     }
 
@@ -399,9 +408,9 @@ RPCHelpMan removeprunedfunds()
                 },
                 RPCResult{RPCResult::Type::NONE, "", ""},
                 RPCExamples{
-                    HelpExampleCli("removeprunedfunds", "\"a8d0c0184dde994a09ec054286f1ce581bebf46446a512166eae7628734ea0a5\"") +
+                    HelpExampleCli("removeprunedfunds", "\"c54357a1ff9f4e792198e75c01fc633acc6d093abd67ec1849596637c3457bf2\"") +
             "\nAs a JSON-RPC call\n"
-            + HelpExampleRpc("removeprunedfunds", "\"a8d0c0184dde994a09ec054286f1ce581bebf46446a512166eae7628734ea0a5\"")
+            + HelpExampleRpc("removeprunedfunds", "\"c54357a1ff9f4e792198e75c01fc633acc6d093abd67ec1849596637c3457bf2\"")
                 },
         [&](const RPCHelpMan& self, const JSONRPCRequest& request) -> UniValue
 {
@@ -457,7 +466,7 @@ RPCHelpMan importpubkey()
     if (!wallet) return NullUniValue;
     CWallet* const pwallet = wallet.get();
 
-    EnsureLegacyScriptPubKeyMan(*wallet, true);
+    LegacyScriptPubKeyMan& spk_man = EnsureLegacyScriptPubKeyMan(*wallet, true);
 
     std::string strLabel;
     if (!request.params[1].isNull())
@@ -490,9 +499,9 @@ RPCHelpMan importpubkey()
     {
         LOCK(pwallet->cs_wallet);
 
-        std::set<CScript> script_pub_keys;
-        for (const auto& dest : WalletDestinationsForKey(pubKey)) {
-            script_pub_keys.insert(GetScriptForDestination(dest));
+        std::set<DestinationAddr> script_pub_keys;
+        for (const auto& dest : WalletDestinationsForKey(pubKey, spk_man.GetScanSecret())) {
+            script_pub_keys.insert(DestinationAddr(dest));
         }
 
         pwallet->MarkDirty();
@@ -809,6 +818,14 @@ RPCHelpMan dumpwallet()
             file << "# extended private masterkey: " << EncodeExtKey(masterKey) << "\n\n";
         }
     }
+
+    SecretKey scan_secret = spk_man.GetScanSecret();
+    SecretKey spend_secret = spk_man.GetSpendSecret();
+    if (!scan_secret.IsNull() && !spend_secret.IsNull())
+    {
+        file << "# mweb view keys: " << scan_secret.ToHex() << " " << PublicKey::From(spend_secret).ToHex() << "\n\n";
+    }
+
     for (std::vector<std::pair<int64_t, CKeyID> >::const_iterator it = vKeyBirth.begin(); it != vKeyBirth.end(); it++) {
         const CKeyID &keyid = it->second;
         std::string strTime = FormatISO8601DateTime(it->first);
@@ -828,7 +845,16 @@ RPCHelpMan dumpwallet()
             } else {
                 file << "change=1";
             }
-            file << strprintf(" # addr=%s%s\n", strAddr, (spk_man.mapKeyMetadata[keyid].has_key_origin ? " hdkeypath="+WriteHDKeypath(spk_man.mapKeyMetadata[keyid].key_origin.path) : ""));
+
+            file << strprintf(" # addr=%s", strAddr);
+
+            if (spk_man.mapKeyMetadata[keyid].hdKeypath.find('x') == 0) {
+                file << " hdkeypath=" << spk_man.mapKeyMetadata[keyid].hdKeypath;
+            } else if (spk_man.mapKeyMetadata[keyid].has_key_origin) {
+                file << " hdkeypath=" << WriteHDKeypath(spk_man.mapKeyMetadata[keyid].key_origin.path);
+            }
+
+            file << "\n";
         }
     }
     file << "\n";
@@ -947,7 +973,7 @@ static std::string RecurseImportData(const CScript& script, ImportData& import_d
     }
 }
 
-static UniValue ProcessImportLegacy(ImportData& import_data, std::map<CKeyID, CPubKey>& pubkey_map, std::map<CKeyID, CKey>& privkey_map, std::set<CScript>& script_pub_keys, bool& have_solving_data, const UniValue& data, std::vector<CKeyID>& ordered_pubkeys)
+static UniValue ProcessImportLegacy(ImportData& import_data, std::map<CKeyID, CPubKey>& pubkey_map, std::map<CKeyID, CKey>& privkey_map, std::set<DestinationAddr>& script_pub_keys, bool& have_solving_data, const UniValue& data, std::vector<CKeyID>& ordered_pubkeys)
 {
     UniValue warnings(UniValue::VARR);
 
@@ -1091,7 +1117,7 @@ static UniValue ProcessImportLegacy(ImportData& import_data, std::map<CKeyID, CP
     return warnings;
 }
 
-static UniValue ProcessImportDescriptor(ImportData& import_data, std::map<CKeyID, CPubKey>& pubkey_map, std::map<CKeyID, CKey>& privkey_map, std::set<CScript>& script_pub_keys, bool& have_solving_data, const UniValue& data, std::vector<CKeyID>& ordered_pubkeys)
+static UniValue ProcessImportDescriptor(ImportData& import_data, std::map<CKeyID, CPubKey>& pubkey_map, std::map<CKeyID, CKey>& privkey_map, std::set<DestinationAddr>& script_pub_keys, bool& have_solving_data, const UniValue& data, std::vector<CKeyID>& ordered_pubkeys)
 {
     UniValue warnings(UniValue::VARR);
 
@@ -1121,7 +1147,7 @@ static UniValue ProcessImportDescriptor(ImportData& import_data, std::map<CKeyID
     // Expand all descriptors to get public keys and scripts, and private keys if available.
     for (int i = range_start; i <= range_end; ++i) {
         FlatSigningProvider out_keys;
-        std::vector<CScript> scripts_temp;
+        std::vector<DestinationAddr> scripts_temp;
         parsed_desc->Expand(i, keys, scripts_temp, out_keys);
         std::copy(scripts_temp.begin(), scripts_temp.end(), std::inserter(script_pub_keys, script_pub_keys.end()));
         for (const auto& key_pair : out_keys.pubkeys) {
@@ -1199,7 +1225,7 @@ static UniValue ProcessImport(CWallet * const pwallet, const UniValue& data, con
         ImportData import_data;
         std::map<CKeyID, CPubKey> pubkey_map;
         std::map<CKeyID, CKey> privkey_map;
-        std::set<CScript> script_pub_keys;
+        std::set<DestinationAddr> script_pub_keys;
         std::vector<CKeyID> ordered_pubkeys;
         bool have_solving_data;
 
@@ -1219,9 +1245,9 @@ static UniValue ProcessImport(CWallet * const pwallet, const UniValue& data, con
         }
 
         // Check whether we have any work to do
-        for (const CScript& script : script_pub_keys) {
+        for (const DestinationAddr& script : script_pub_keys) {
             if (pwallet->IsMine(script) & ISMINE_SPENDABLE) {
-                throw JSONRPCError(RPC_WALLET_ERROR, "The wallet already contains the private key for this address or script (\"" + HexStr(script) + "\")");
+                throw JSONRPCError(RPC_WALLET_ERROR, "The wallet already contains the private key for this address or script (\"" + (script.IsMWEB() ? script.Encode() : HexStr(script.GetScript())) + "\")");
             }
         }
 
@@ -1530,7 +1556,7 @@ static UniValue ProcessDescriptorImport(CWallet * const pwallet, const UniValue&
 
         // Need to ExpandPrivate to check if private keys are available for all pubkeys
         FlatSigningProvider expand_keys;
-        std::vector<CScript> scripts;
+        std::vector<DestinationAddr> scripts;
         if (!parsed_desc->Expand(0, keys, scripts, expand_keys)) {
             throw JSONRPCError(RPC_WALLET_ERROR, "Cannot expand descriptor. Probably because of hardened derivations without private keys provided");
         }

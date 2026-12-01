@@ -24,7 +24,9 @@
 #include <wallet/fees.h>
 #include <wallet/ismine.h>
 #include <wallet/load.h>
+#include <wallet/reserve.h>
 #include <wallet/rpcwallet.h>
+#include <wallet/txlist.h>
 #include <wallet/wallet.h>
 
 #include <memory>
@@ -35,32 +37,111 @@
 namespace interfaces {
 namespace {
 
+//! Construct wallet TxOut struct.
+WalletTxOut MakeWalletTxOut(CWallet& wallet,
+    const CWalletTx& wtx,
+    const CTxOutput& output) EXCLUSIVE_LOCKS_REQUIRED(wallet.cs_wallet)
+{
+    WalletTxOut result;
+    result.txout = output;
+    result.output_index = output.GetIndex();
+    result.time = wtx.GetTxTime();
+    result.depth_in_main_chain = wtx.GetDepthInMainChain();
+    result.is_spent = wallet.IsSpent(output.GetIndex());
+
+    if (output.IsMWEB()) {
+        mw::Coin coin;
+        if (wallet.GetCoin(output.ToMWEB(), coin)) {
+            StealthAddress addr;
+            if (wallet.GetMWWallet()->GetStealthAddress(coin, addr)) {
+                result.address = addr;
+            }
+
+            result.nValue = coin.amount;
+        }
+    } else {
+        result.address = output.GetTxOut().scriptPubKey;
+        result.nValue = output.GetTxOut().nValue;
+    }
+
+    return result;
+}
+
+WalletTxOut MakeWalletTxOut(CWallet& wallet, const COutputCoin& coin)
+{
+    WalletTxOut result;
+    if (coin.IsMWEB()) {
+        result.txout = CTxOutput(boost::get<mw::Hash>(coin.GetIndex()));
+    } else {
+        assert(!coin.GetAddress().IsMWEB());
+        result.txout = CTxOutput(coin.GetIndex(), CTxOut(coin.GetValue(), coin.GetAddress().GetScript()));
+    }
+    result.address = coin.GetAddress();
+    result.output_index = coin.GetIndex();
+    result.nValue = coin.GetValue();
+    result.time = coin.GetWalletTx()->GetTxTime();
+    result.depth_in_main_chain = coin.GetDepth();
+    result.is_spent = wallet.IsSpent(coin.GetIndex());
+    return result;
+}
+
 //! Construct wallet tx struct.
 WalletTx MakeWalletTx(CWallet& wallet, const CWalletTx& wtx)
 {
     LOCK(wallet.cs_wallet);
+
     WalletTx result;
     result.tx = wtx.tx;
-    result.txin_is_mine.reserve(wtx.tx->vin.size());
-    for (const auto& txin : wtx.tx->vin) {
-        result.txin_is_mine.emplace_back(wallet.IsMine(txin));
-    }
-    result.txout_is_mine.reserve(wtx.tx->vout.size());
-    result.txout_address.reserve(wtx.tx->vout.size());
-    result.txout_address_is_mine.reserve(wtx.tx->vout.size());
-    for (const auto& txout : wtx.tx->vout) {
-        result.txout_is_mine.emplace_back(wallet.IsMine(txout));
-        result.txout_address.emplace_back();
-        result.txout_address_is_mine.emplace_back(ExtractDestination(txout.scriptPubKey, result.txout_address.back()) ?
-                                                      wallet.IsMine(result.txout_address.back()) :
-                                                      ISMINE_NO);
-    }
     result.credit = wtx.GetCredit(ISMINE_ALL);
     result.debit = wtx.GetDebit(ISMINE_ALL);
     result.change = wtx.GetChange();
+    result.fee = wtx.GetFee(ISMINE_ALL);
     result.time = wtx.GetTxTime();
     result.value_map = wtx.mapValue;
     result.is_coinbase = wtx.IsCoinBase();
+    result.is_hogex = wtx.IsHogEx();
+    result.wtx_hash = wtx.GetHash();
+
+    //
+    // Inputs
+    //
+    result.inputs = wtx.GetInputs();
+    result.txin_is_mine.reserve(result.inputs.size());
+
+    for (const auto& txin : result.inputs) {
+        result.txin_is_mine.emplace_back(wallet.IsMine(txin));
+    }
+
+    //
+    // Outputs
+    //
+    auto is_address_mine = [&wallet](const CTxOutput& txout) -> isminetype {
+        CTxDestination dest;
+        return wallet.ExtractOutputDestination(txout, dest) ? wallet.IsMine(dest) : ISMINE_NO;
+    };
+
+    std::vector<CTxOutput> outputs = wtx.GetOutputs();
+    result.txout_is_mine.reserve(outputs.size());
+    result.txout_address_is_mine.reserve(outputs.size());
+    result.outputs.reserve(outputs.size());
+
+    for (const auto& txout : outputs) {
+        // MWEB Peg-in output pubkey scripts are anyone-can-spend, so don't really have an owner.
+        // In order for peg-ins to your own address to show up as SendToSelf txs, we need to filter these out.
+        if (!txout.IsMWEB() && txout.GetScriptPubKey().IsMWEBPegin()) {
+            continue;
+        }
+
+        result.txout_is_mine.emplace_back(wallet.IsMine(txout));
+        result.txout_address_is_mine.emplace_back(is_address_mine(txout));
+        result.outputs.push_back(MakeWalletTxOut(wallet, wtx, txout));
+    }
+
+    result.pegouts = wtx.tx->mweb_tx.GetPegOuts();
+    for (const PegOutCoin& pegout : result.pegouts) {
+        result.pegout_is_mine.emplace_back(wallet.IsMine(DestinationAddr(pegout.GetScriptPubKey())));
+    }
+
     return result;
 }
 
@@ -77,21 +158,8 @@ WalletTxStatus MakeWalletTxStatus(CWallet& wallet, const CWalletTx& wtx)
     result.is_trusted = wtx.IsTrusted();
     result.is_abandoned = wtx.isAbandoned();
     result.is_coinbase = wtx.IsCoinBase();
+    result.is_hogex = wtx.IsHogEx();
     result.is_in_main_chain = wtx.IsInMainChain();
-    return result;
-}
-
-//! Construct wallet TxOut struct.
-WalletTxOut MakeWalletTxOut(CWallet& wallet,
-    const CWalletTx& wtx,
-    int n,
-    int depth) EXCLUSIVE_LOCKS_REQUIRED(wallet.cs_wallet)
-{
-    WalletTxOut result;
-    result.txout = wtx.tx->vout[n];
-    result.time = wtx.GetTxTime();
-    result.depth_in_main_chain = depth;
-    result.is_spent = wallet.IsSpent(wtx.GetHash(), n);
     return result;
 }
 
@@ -121,8 +189,20 @@ public:
         LOCK(m_wallet->cs_wallet);
         std::string error;
         // Pepecoin: the GUI also makes legacy addresses only where segwit is not active.
-        if (type != OutputType::LEGACY && !SegwitOutputsAllowed()) return false;
+        if (IsSegwitOutputType(type) && !SegwitOutputsAllowed()) return false;
         return m_wallet->GetNewDestination(type, label, dest, error);
+    }
+    std::shared_ptr<ReserveDestination> reserveNewDestination(CTxDestination& dest) override
+    {
+        LOCK(m_wallet->cs_wallet);
+
+        auto output_type = OutputType::BECH32;
+        auto reserve_dest = std::make_shared<ReserveDestination>(m_wallet.get(), output_type);
+        if (reserve_dest->GetReservedDestination(dest, false)) {
+            return reserve_dest;
+        }
+
+        return nullptr;
     }
     bool getPubKey(const CScript& script, const CKeyID& address, CPubKey& pub_key) override
     {
@@ -188,6 +268,11 @@ public:
         }
         return result;
     }
+    bool extractOutputDestination(const CTxOutput& output, CTxDestination& dest) override
+    {
+        LOCK(m_wallet->cs_wallet);
+        return m_wallet->ExtractOutputDestination(output, dest);
+    }
     bool addDestData(const CTxDestination& dest, const std::string& key, const std::string& value) override
     {
         LOCK(m_wallet->cs_wallet);
@@ -205,22 +290,27 @@ public:
         LOCK(m_wallet->cs_wallet);
         return m_wallet->GetDestValues(prefix);
     }
-    void lockCoin(const COutPoint& output) override
+    bool findCoin(const mw::Hash& output_id, mw::Coin& coin) override
+    {
+        LOCK(m_wallet->cs_wallet);
+        return m_wallet->GetCoin(output_id, coin);
+    }
+    void lockCoin(const OutputIndex& output) override
     {
         LOCK(m_wallet->cs_wallet);
         return m_wallet->LockCoin(output);
     }
-    void unlockCoin(const COutPoint& output) override
+    void unlockCoin(const OutputIndex& output) override
     {
         LOCK(m_wallet->cs_wallet);
         return m_wallet->UnlockCoin(output);
     }
-    bool isLockedCoin(const COutPoint& output) override
+    bool isLockedCoin(const OutputIndex& output) override
     {
         LOCK(m_wallet->cs_wallet);
-        return m_wallet->IsLockedCoin(output.hash, output.n);
+        return m_wallet->IsLockedCoin(output);
     }
-    void listLockedCoins(std::vector<COutPoint>& outputs) override
+    void listLockedCoins(std::vector<OutputIndex>& outputs) override
     {
         LOCK(m_wallet->cs_wallet);
         return m_wallet->ListLockedCoins(outputs);
@@ -243,9 +333,14 @@ public:
     }
     void commitTransaction(CTransactionRef tx,
         WalletValueMap value_map,
-        WalletOrderForm order_form) override
+        WalletOrderForm order_form,
+        const std::vector<ReserveDestination*>& reserved_keys) override
     {
         LOCK(m_wallet->cs_wallet);
+        for (ReserveDestination* reserved : reserved_keys) {
+            reserved->KeepDestination();
+        }
+
         m_wallet->CommitTransaction(std::move(tx), std::move(value_map), std::move(order_form));
     }
     bool transactionCanBeAbandoned(const uint256& txid) override { return m_wallet->TransactionCanBeAbandoned(txid); }
@@ -276,6 +371,12 @@ public:
         return feebumper::CommitTransaction(*m_wallet.get(), txid, std::move(mtx), errors, bumped_txid) ==
                feebumper::Result::OK;
     }
+    bool transactionCanBeRebroadcast(const uint256& txid) override { return m_wallet->TransactionCanBeRebroadcast(txid); }
+    bool rebroadcastTransaction(const uint256& txid) override
+    {
+        LOCK(m_wallet->cs_wallet);
+        return m_wallet->RebroadcastTransaction(txid);
+    }
     CTransactionRef getTx(const uint256& txid) override
     {
         LOCK(m_wallet->cs_wallet);
@@ -285,43 +386,19 @@ public:
         }
         return {};
     }
-    WalletTx getWalletTx(const uint256& txid) override
+    std::vector<WalletTxRecord> getWalletTx(const uint256& txid) override
     {
         LOCK(m_wallet->cs_wallet);
         auto mi = m_wallet->mapWallet.find(txid);
         if (mi != m_wallet->mapWallet.end()) {
-            return MakeWalletTx(*m_wallet, mi->second);
+            return TxList(*m_wallet).List(mi->second, ISMINE_ALL, boost::none, boost::none);
         }
         return {};
     }
-    std::vector<WalletTx> getWalletTxs() override
+    std::vector<WalletTxRecord> getWalletTxs() override
     {
         LOCK(m_wallet->cs_wallet);
-        std::vector<WalletTx> result;
-        result.reserve(m_wallet->mapWallet.size());
-        for (const auto& entry : m_wallet->mapWallet) {
-            result.emplace_back(MakeWalletTx(*m_wallet, entry.second));
-        }
-        return result;
-    }
-    bool tryGetTxStatus(const uint256& txid,
-        interfaces::WalletTxStatus& tx_status,
-        int& num_blocks,
-        int64_t& block_time) override
-    {
-        TRY_LOCK(m_wallet->cs_wallet, locked_wallet);
-        if (!locked_wallet) {
-            return false;
-        }
-        auto mi = m_wallet->mapWallet.find(txid);
-        if (mi == m_wallet->mapWallet.end()) {
-            return false;
-        }
-        num_blocks = m_wallet->GetLastBlockHeight();
-        block_time = -1;
-        CHECK_NONFATAL(m_wallet->chain().findBlock(m_wallet->GetLastBlockHash(), FoundBlock().time(block_time)));
-        tx_status = MakeWalletTxStatus(*m_wallet, mi->second);
-        return true;
+        return TxList(*m_wallet).ListAll(ISMINE_ALL);
     }
     WalletTx getWalletTxDetails(const uint256& txid,
         WalletTxStatus& tx_status,
@@ -379,25 +456,35 @@ public:
     {
         return m_wallet->GetAvailableBalance(&coin_control);
     }
-    isminetype txinIsMine(const CTxIn& txin) override
+    isminetype txinIsMine(const CTxInput& txin) override
     {
         LOCK(m_wallet->cs_wallet);
         return m_wallet->IsMine(txin);
     }
-    isminetype txoutIsMine(const CTxOut& txout) override
+    isminetype txoutIsMine(const CTxOutput& txout) override
     {
         LOCK(m_wallet->cs_wallet);
         return m_wallet->IsMine(txout);
     }
-    CAmount getDebit(const CTxIn& txin, isminefilter filter) override
+    CAmount getValue(const CTxOutput& txout) override
+    {
+        LOCK(m_wallet->cs_wallet);
+        return m_wallet->GetValue(txout);
+    }
+    CAmount getDebit(const CTxInput& txin, isminefilter filter) override
     {
         LOCK(m_wallet->cs_wallet);
         return m_wallet->GetDebit(txin, filter);
     }
-    CAmount getCredit(const CTxOut& txout, isminefilter filter) override
+    CAmount getCredit(const CTxOutput& txout, isminefilter filter) override
     {
         LOCK(m_wallet->cs_wallet);
         return m_wallet->GetCredit(txout, filter);
+    }
+    bool isChange(const CTxOutput& txout) override
+    {
+        LOCK(m_wallet->cs_wallet);
+        return m_wallet->IsChange(txout);
     }
     CoinsList listCoins() override
     {
@@ -406,38 +493,38 @@ public:
         for (const auto& entry : m_wallet->ListCoins()) {
             auto& group = result[entry.first];
             for (const auto& coin : entry.second) {
-                group.emplace_back(COutPoint(coin.tx->GetHash(), coin.i),
-                    MakeWalletTxOut(*m_wallet, *coin.tx, coin.i, coin.nDepth));
+                group.emplace_back(coin.GetIndex(), MakeWalletTxOut(*m_wallet, coin));
             }
         }
         return result;
     }
-    std::vector<WalletTxOut> getCoins(const std::vector<COutPoint>& outputs) override
+    std::vector<WalletTxOut> getCoins(const std::vector<OutputIndex>& outputs) override
     {
         LOCK(m_wallet->cs_wallet);
         std::vector<WalletTxOut> result;
         result.reserve(outputs.size());
-        for (const auto& output : outputs) {
+        for (const OutputIndex& output_idx : outputs) {
             result.emplace_back();
-            auto it = m_wallet->mapWallet.find(output.hash);
-            if (it != m_wallet->mapWallet.end()) {
-                int depth = it->second.GetDepthInMainChain();
+            auto wtx = m_wallet->FindWalletTx(output_idx);
+            if (wtx != nullptr) {
+                int depth = wtx->GetDepthInMainChain();
                 if (depth >= 0) {
-                    result.back() = MakeWalletTxOut(*m_wallet, it->second, output.n, depth);
+                    result.back() = MakeWalletTxOut(*m_wallet, *wtx, wtx->tx->GetOutput(output_idx));
                 }
             }
         }
         return result;
     }
-    CAmount getRequiredFee(unsigned int tx_bytes) override { return GetRequiredFee(*m_wallet, tx_bytes); }
+    CAmount getRequiredFee(unsigned int tx_bytes, uint64_t mweb_weight) override { return GetRequiredFee(*m_wallet, tx_bytes, mweb_weight); }
     CAmount getMinimumFee(unsigned int tx_bytes,
+        uint64_t mweb_weight,
         const CCoinControl& coin_control,
         int* returned_target,
         FeeReason* reason) override
     {
         FeeCalculation fee_calc;
         CAmount result;
-        result = GetMinimumFee(*m_wallet, tx_bytes, coin_control, &fee_calc);
+        result = GetMinimumFee(*m_wallet, tx_bytes, mweb_weight, coin_control, &fee_calc);
         if (returned_target) *returned_target = fee_calc.returnedTarget;
         if (reason) *reason = fee_calc.reason;
         return result;
@@ -453,6 +540,10 @@ public:
         RemoveWallet(m_wallet, false /* load_on_start */);
     }
     bool isLegacy() override { return m_wallet->IsLegacy(); }
+    bool getPeginAddress(StealthAddress& pegin_address) override
+    {
+        return m_wallet->GetMWWallet()->GetStealthAddress(mw::PEGIN_INDEX, pegin_address);
+    }
     std::unique_ptr<Handler> handleUnload(UnloadFn fn) override
     {
         return MakeHandler(m_wallet->NotifyUnload.connect(fn));
