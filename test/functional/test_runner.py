@@ -108,6 +108,18 @@ BASE_SCRIPTS = [
     'feature_pepecoin_policy.py',
     'rpc_getauxblock.py',
     'rpc_createauxblock.py',
+    # MWEB
+    'mweb_dbcrash.py',
+    'mweb_duplicate_pegin.py',
+    'mweb_mempool.py',
+    'mweb_mining.py',
+    'mweb_newpowvalidblock.py',
+    'mweb_p2p_mutated_block_submitblock.py',
+    'mweb_p2p_mutated_compactblock.py',
+    'mweb_pre_activation_hogex_marker.py',
+    'mweb_relay_nonmweb_peer.py',
+    'mweb_wallet_basic.py',
+    'mweb_wtxid_recentrejects.py',
     # Scripts that are run by default.
     # Longest test should go first, to favor running tests in parallel
     'wallet_hd.py',
@@ -706,7 +718,7 @@ class TestResult():
 def check_script_prefixes():
     """Check that test scripts start with one of the allowed name prefixes."""
 
-    good_prefixes_re = re.compile("^(example|feature|interface|mempool|mining|p2p|rpc|wallet|tool|auxpow)_")
+    good_prefixes_re = re.compile("^(example|feature|interface|mempool|mining|p2p|rpc|wallet|tool|auxpow|mweb)_")
     bad_script_names = [script for script in ALL_SCRIPTS if good_prefixes_re.match(script) is None]
 
     if bad_script_names:

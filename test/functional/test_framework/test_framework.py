@@ -98,6 +98,7 @@ class BitcoinTestFramework(metaclass=BitcoinTestMetaClass):
         """Sets test framework defaults. Do not override this method. Instead, override the set_test_params() method"""
         self.chain = 'regtest'
         self.setup_clean_chain = False
+        self.mweb = False  # Pepecoin: True for MWEB tests (see _initialize_chain_clean)
         self.nodes = []
         self.network_thread = None
         self.rpc_timeout = 60  # Wait for up to 60 seconds for the RPC server to respond
@@ -348,6 +349,8 @@ class BitcoinTestFramework(metaclass=BitcoinTestMetaClass):
     def setup_chain(self):
         """Override this method to customize blockchain setup"""
         self.log.info("Initializing test directory " + self.options.tmpdir)
+        # Pepecoin: the MWEB settings are written for clean chains only (_initialize_chain_clean).
+        assert self.setup_clean_chain or not self.mweb, "MWEB tests need setup_clean_chain"
         if self.setup_clean_chain:
             self._initialize_chain_clean()
         else:
@@ -748,8 +751,14 @@ class BitcoinTestFramework(metaclass=BitcoinTestMetaClass):
 
             os.rmdir(cache_path('wallets'))  # Remove empty wallets dir
             for entry in os.listdir(cache_path()):
-                if entry not in ['chainstate', 'blocks']:  # Only keep chainstate and blocks folder
-                    os.remove(cache_path(entry))
+                # Keep the persistent chain data directories. Remove everything
+                # else, regardless of whether it is a file or directory.
+                if entry not in ['chainstate', 'blocks', 'indexes']:
+                    path = cache_path(entry)
+                    if os.path.isdir(path):
+                        shutil.rmtree(path)
+                    else:
+                        os.remove(path)
 
         for i in range(self.num_nodes):
             self.log.debug("Copy cache directory {} to node {}".format(cache_node_dir, i))
@@ -764,6 +773,14 @@ class BitcoinTestFramework(metaclass=BitcoinTestMetaClass):
         Useful if a test case wants complete control over initialization."""
         for i in range(self.num_nodes):
             initialize_datadir(self.options.tmpdir, i, self.chain)
+            if self.mweb:
+                # Pepecoin: MWEB tests run on regtest with MWEB on and Pepecoin mainnet's rules where
+                # they matter: no segwit, and non-standard transactions accepted as the tests build them.
+                from test_framework.ltc_util import FIRST_MWEB_HEIGHT
+                with open(os.path.join(get_datadir_path(self.options.tmpdir, i), "pepecoin.conf"), 'a', encoding='utf8') as f:
+                    f.write("mwebheight={}\n".format(FIRST_MWEB_HEIGHT))
+                    f.write("segwitheight=-1\n")
+                    f.write("acceptnonstdtxn=1\n")
 
     def skip_if_no_py3_zmq(self):
         """Attempt to import the zmq package and skip the test if the import fails."""
@@ -782,6 +799,9 @@ class BitcoinTestFramework(metaclass=BitcoinTestMetaClass):
         if not self.is_wallet_compiled():
             raise SkipTest("wallet has not been compiled.")
         if self.options.descriptors:
+            if self.mweb:
+                # As Litecoin Core: descriptor wallets have no MWEB support.
+                raise SkipTest("descriptor wallets not supported with MWEB.")
             self.skip_if_no_sqlite()
 
     def skip_if_no_sqlite(self):
