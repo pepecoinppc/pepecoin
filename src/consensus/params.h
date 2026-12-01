@@ -104,11 +104,11 @@ struct Params {
     bool signet_blocks{false};
     std::vector<uint8_t> signet_challenge;
 
-    // Pepecoin laboratory era metadata; all other networks keep original behavior.
+    // Pepecoin's rules; false on Dogecoin's networks, which keep their original behaviour.
     bool fPepecoin{false};
-    /** P requires the parent coinbase index to be zero; disabled for Dogecoin. */
+    /** Pepecoin requires the parent coinbase index to be zero; disabled for Dogecoin. */
     bool fAuxpowRequireZeroParentIndex{false};
-    /** Validate the complete AuxPoW header using P rules. */
+    /** Validate the complete AuxPoW header using Pepecoin's rules. */
     bool fValidateAuxpow{false};
     bool fDigishieldDifficultyCalculation{false};
     int nHeightEffective{0};

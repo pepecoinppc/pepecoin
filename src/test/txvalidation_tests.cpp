@@ -62,7 +62,7 @@ BOOST_FIXTURE_TEST_CASE(tx_mempool_reject_coinbase, TestChain240Setup)
 }
 
 
-/** Laboratory seam: Pepecoin's historical 1000 switch, without network activation. */
+/** Pepecoin's coinbase maturity switch at height 1000, tested on its own parameters. */
 BOOST_FIXTURE_TEST_CASE(pepecoin_creation_height_maturity, BasicTestingSetup)
 {
     Consensus::Params pepe{};
@@ -208,75 +208,6 @@ BOOST_FIXTURE_TEST_CASE(coinbase_maturity_helper_scope, BasicTestingSetup)
         }
     }
     BOOST_CHECK_EQUAL(checked, 462U);
-}
-
-BOOST_AUTO_TEST_CASE(review29_runtime_params)
-{
-    const char* output = std::getenv("PEPEREG_PARAMETERS_OUT");
-    if (!output) return;
-    const auto owned = CreateChainParams(gArgs, CBaseChainParams::REGTEST);
-    const auto& network = *owned;
-    UniValue root(UniValue::VOBJ), eras(UniValue::VARR);
-    root.pushKV("genesis", network.GenesisBlock().GetHash().GetHex());
-    root.pushKV("merkle", network.GenesisBlock().hashMerkleRoot.GetHex());
-    root.pushKV("port", network.GetDefaultPort());
-    root.pushKV("require_standard", network.RequireStandard());
-    root.pushKV("magic", HexStr(network.MessageStart()));
-    root.pushKV("PUBKEY_ADDRESS", HexStr(network.Base58Prefix(CChainParams::PUBKEY_ADDRESS)));
-    root.pushKV("SCRIPT_ADDRESS", HexStr(network.Base58Prefix(CChainParams::SCRIPT_ADDRESS)));
-    root.pushKV("SECRET_KEY", HexStr(network.Base58Prefix(CChainParams::SECRET_KEY)));
-    root.pushKV("EXT_PUBLIC_KEY", HexStr(network.Base58Prefix(CChainParams::EXT_PUBLIC_KEY)));
-    root.pushKV("EXT_SECRET_KEY", HexStr(network.Base58Prefix(CChainParams::EXT_SECRET_KEY)));
-    for (int height : {0,9,10,19,20,1501}) {
-        const auto& p=network.GetConsensus(height);
-        UniValue row(UniValue::VOBJ); row.pushKV("height", height);
-        row.pushKV("hashGenesisBlock", p.hashGenesisBlock.GetHex());
-        row.pushKV("nSubsidyHalvingInterval", int64_t(p.nSubsidyHalvingInterval));
-        row.pushKV("nMajorityEnforceBlockUpgrade", UniValue());
-        row.pushKV("nMajorityRejectBlockOutdated", UniValue());
-        row.pushKV("nMajorityWindow", UniValue());
-        row.pushKV("BIP34Height", int64_t(p.BIP34Height));
-        row.pushKV("BIP34Hash", p.BIP34Hash.GetHex());
-        row.pushKV("BIP65Height", int64_t(p.BIP65Height));
-        row.pushKV("BIP66Height", int64_t(p.BIP66Height));
-        row.pushKV("nRuleChangeActivationThreshold", int64_t(p.nRuleChangeActivationThreshold));
-        row.pushKV("nMinerConfirmationWindow", int64_t(p.nMinerConfirmationWindow));
-        row.pushKV("vDeployments.TESTDUMMY.bit", int64_t(p.vDeployments[Consensus::DEPLOYMENT_TESTDUMMY].bit));
-        row.pushKV("vDeployments.TESTDUMMY.nStartTime", int64_t(p.vDeployments[Consensus::DEPLOYMENT_TESTDUMMY].nStartTime));
-        row.pushKV("vDeployments.TESTDUMMY.nTimeout", int64_t(p.vDeployments[Consensus::DEPLOYMENT_TESTDUMMY].nTimeout));
-        row.pushKV("vDeployments.CSV.bit", UniValue());
-        row.pushKV("vDeployments.CSV.nStartTime", UniValue());
-        row.pushKV("vDeployments.CSV.nTimeout", UniValue());
-        row.pushKV("vDeployments.SEGWIT.bit", UniValue());
-        row.pushKV("vDeployments.SEGWIT.nStartTime", UniValue());
-        row.pushKV("vDeployments.SEGWIT.nTimeout", UniValue());
-        row.pushKV("nCoinbaseMaturity", int64_t(p.nCoinbaseMaturity));
-        row.pushKV("powLimit", p.powLimit.GetHex());
-        row.pushKV("fPowAllowMinDifficultyBlocks", p.fPowAllowMinDifficultyBlocks);
-        row.pushKV("fPowNoRetargeting", p.fPowNoRetargeting);
-        row.pushKV("nPowTargetSpacing", int64_t(p.nPowTargetSpacing));
-        row.pushKV("nPowTargetTimespan", int64_t(p.nPowTargetTimespan));
-        row.pushKV("fDigishieldDifficultyCalculation", p.fDigishieldDifficultyCalculation);
-        row.pushKV("fPowAllowDigishieldMinDifficultyBlocks", UniValue());
-        row.pushKV("fSimplifiedRewards", p.fSimplifiedRewards);
-        row.pushKV("nMinimumChainWork", p.nMinimumChainWork.GetHex());
-        row.pushKV("defaultAssumeValid", p.defaultAssumeValid.GetHex());
-        row.pushKV("nAuxpowChainId", int64_t(p.nAuxpowChainId));
-        row.pushKV("fStrictChainId", p.fStrictChainId);
-        row.pushKV("fAllowLegacyBlocks", p.fAllowLegacyBlocks);
-        row.pushKV("nHeightEffective", int64_t(p.nHeightEffective));
-        row.pushKV("pLeft", UniValue());
-        row.pushKV("pRight", UniValue());
-        row.pushKV("fUseDeclaredCoinbaseMaturity", int64_t(p.fUseDeclaredCoinbaseMaturity));
-        row.pushKV("fValidateAuxpow", int64_t(p.fValidateAuxpow));
-        row.pushKV("fPepecoin", int64_t(p.fPepecoin));
-        row.pushKV("CSVHeight", int64_t(p.CSVHeight));
-        row.pushKV("SegwitHeight", int64_t(p.SegwitHeight));
-        row.pushKV("nAuxPowHeight", int64_t(p.nAuxPowHeight));
-        eras.push_back(row);
-    }
-    root.pushKV("eras",eras);
-    std::ofstream stream(output); BOOST_REQUIRE(stream.good()); stream << root.write(2) << "\n";
 }
 
 BOOST_AUTO_TEST_CASE(pepecoin_flags_fail_closed)

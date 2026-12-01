@@ -217,11 +217,11 @@ BOOST_AUTO_TEST_CASE(pepecoin_difficulty_differential)
     BOOST_CHECK_EQUAL(count, oracle_path ? 24192U : 1399U);
 }
 
-#define REVIEW3_SETUP const auto network=CreateChainParams(*m_node.args,CBaseChainParams::MAIN); const auto& params=network->GetConsensus(42034);
-#define REVIEW3_HEADER_CHECKS
-#include "data/pepelab_auxpow/review3.inc"
-#undef REVIEW3_SETUP
-#undef REVIEW3_HEADER_CHECKS
+#define AUXPOW_DIFFERENTIAL_SETUP const auto network=CreateChainParams(*m_node.args,CBaseChainParams::MAIN); const auto& params=network->GetConsensus(42034);
+#define AUXPOW_DIFFERENTIAL_HEADER_CHECKS
+#include "data/auxpow_differential/auxpow_differential.inc"
+#undef AUXPOW_DIFFERENTIAL_SETUP
+#undef AUXPOW_DIFFERENTIAL_HEADER_CHECKS
 
 BOOST_AUTO_TEST_CASE(pepecoin_auxpow_property_scope)
 {
@@ -240,7 +240,7 @@ BOOST_AUTO_TEST_CASE(pepecoin_auxpow_property_scope)
         BOOST_CHECK(p->GetConsensus(height).fAuxpowRequireZeroParentIndex);
         BOOST_CHECK(p->GetConsensus(height).fValidateAuxpow);
     }
-    const char* directory=std::getenv("PEPELAB_AUXPOW_INPUTS"); if (!directory) directory="test/data/pepelab_auxpow"; // run from src/
+    const char* directory=std::getenv("AUXPOW_DIFFERENTIAL_INPUTS"); if (!directory) directory="test/data/auxpow_differential"; // run from src/
     std::ifstream input(std::string(directory)+"/index-one.hex"); std::string hex; input >> hex;
     CDataStream stream(ParseHex(hex),SER_NETWORK,PROTOCOL_VERSION); CBlock b; stream >> b;
     auto params=p->GetConsensus(42034);

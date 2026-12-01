@@ -42,7 +42,7 @@ bool
 CAuxPow::check(const uint256& hashAuxBlock, int nChainId,
                 const Consensus::Params& params) const
 {
-    // P src/auxpow.cpp: CAuxPow::check, restored without changing wire layout.
+    // Pepecoin v1.1.0 src/auxpow.cpp: CAuxPow::check, restored without changing the wire layout.
     if (params.fAuxpowRequireZeroParentIndex && nIndex != 0)
         return error("AuxPow is not a generate");
 

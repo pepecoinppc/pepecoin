@@ -1,10 +1,10 @@
-// Copyright (c) 2026 The Pepecoin laboratory contributors
-// Distributed under the MIT software license, see COPYING.
+// Copyright (c) 2026 The Pepecoin Core developers
+// Distributed under the MIT software license, see the accompanying
+// file COPYING or http://www.opensource.org/licenses/mit-license.php.
 #ifndef BITCOIN_CONSENSUS_COINBASE_MATURITY_H
 #define BITCOIN_CONSENSUS_COINBASE_MATURITY_H
 #include <consensus/params.h>
 namespace Consensus {
-// Existing policy consumers intentionally retain their old fixed maturity.
 // Policy consumers keep the fixed maturity, as in Pepecoin v1.1.0.
 enum class MaturityUse { CONSENSUS, LEGACY_POLICY };
 inline int CoinbaseMaturity(const Params& params, int coinHeight, MaturityUse use = MaturityUse::CONSENSUS)

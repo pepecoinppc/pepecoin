@@ -1,9 +1,9 @@
-// Differential fixtures derived from mainnet 42034; oracle is pinned R.
-BOOST_AUTO_TEST_CASE(pepelab_auxpow_differential)
+// Differential fixtures derived from mainnet block 42034; the expected results are Pepecoin v1.1.0's.
+BOOST_AUTO_TEST_CASE(auxpow_differential)
 {
-    REVIEW3_SETUP
-    const char* directory=std::getenv("PEPELAB_AUXPOW_INPUTS");
-    if (!directory) directory="test/data/pepelab_auxpow"; // run from src/
+    AUXPOW_DIFFERENTIAL_SETUP
+    const char* directory=std::getenv("AUXPOW_DIFFERENTIAL_INPUTS");
+    if (!directory) directory="test/data/auxpow_differential"; // run from src/
     std::ifstream cases(std::string(directory)+"/cases.tsv"); BOOST_REQUIRE(cases.good());
     std::string name; int expected; unsigned count=0;
     while (cases >> name >> expected) {
@@ -24,7 +24,7 @@ BOOST_AUTO_TEST_CASE(pepelab_auxpow_differential)
                 auto relaxed=params; relaxed.fStrictChainId=false;
                 BOOST_CHECK(block.auxpow->check(block.GetHash(),block.GetChainId(),relaxed));
             }
-#ifdef REVIEW3_HEADER_CHECKS
+#ifdef AUXPOW_DIFFERENTIAL_HEADER_CHECKS
             if (name=="parent-pow-bad") {
                 BOOST_REQUIRE(!CheckProofOfWork(block.auxpow->getParentBlockPoWHash(),block.nBits,params));
                 BOOST_CHECK(!CheckAuxPowProofOfWork(block,params));

@@ -191,7 +191,7 @@ public:
         consensus.fAuxpowRequireZeroParentIndex = true;
         consensus.fValidateAuxpow = true;
         consensus.BIP34Height = consensus.BIP65Height = consensus.BIP66Height = 1000;
-        consensus.BIP34Hash.SetNull(); // P's historical placeholder is preserved.
+        consensus.BIP34Hash.SetNull(); // as Pepecoin v1.1.0
         consensus.nPowTargetTimespan = consensus.nPowTargetSpacing = 60;
         consensus.fDigishieldDifficultyCalculation = true;
         consensus.nCoinbaseMaturity = 30;

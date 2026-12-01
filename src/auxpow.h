@@ -44,7 +44,7 @@ private:
   /** The parent block's coinbase transaction.  */
   CTransactionRef coinbaseTx;
 
-  /** Serialized parent transaction index, preserved for P validation. */
+  /** Serialized parent transaction index, preserved for Pepecoin's validation. */
   int nIndex{0};
 
   /** Legacy serialized hash, retained verbatim but never used for consensus. */

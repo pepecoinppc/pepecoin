@@ -128,7 +128,7 @@ unsigned int CalculateDogecoinNextWorkRequired(const CBlockIndex* pindexLast, in
     return bnNew.GetCompact();
 }
 
-// Ported verbatim from P 075e8772 src/pepecoin.cpp:89-125 (scrypt parent PoW).
+// Ported verbatim from Pepecoin v1.1.0 src/pepecoin.cpp (scrypt parent PoW).
 // N29 SHA256d and its parent AuxPoW-version ban are intentionally not imported.
 bool CheckAuxPowProofOfWork(const CBlockHeader& block, const Consensus::Params& params)
 {
