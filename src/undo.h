@@ -9,6 +9,7 @@
 #include <coins.h>
 #include <compressor.h>
 #include <consensus/consensus.h>
+#include <mw/models/block/BlockUndo.h>
 #include <primitives/transaction.h>
 #include <serialize.h>
 #include <version.h>
@@ -16,15 +17,19 @@
 /** Formatter for undo information for a CTxIn
  *
  *  Contains the prevout's CTxOut being spent, and its metadata as well
- *  (coinbase or not, height). The serialization contains a dummy value of
- *  zero. This is compatible with older versions which expect to see
- *  the transaction version there.
+ *  (coinbase or not, height, pegout status). The serialization contains a
+ *  dummy value of zero. This is compatible with older versions which expect
+ *  to see the transaction version there.
  */
 struct TxInUndoFormatter
 {
     template<typename Stream>
     void Ser(Stream &s, const Coin& txout) {
-        ::Serialize(s, VARINT(txout.nHeight * uint32_t{2} + txout.fCoinBase ));
+        if (txout.nHeight >= (uint32_t{1} << 30))
+            throw std::ios_base::failure("Undo height overlaps pegout flag");
+        const uint32_t code = txout.nHeight * uint32_t{2} + txout.fCoinBase +
+            (txout.fPegout ? (uint32_t{1} << 31) : uint32_t{0});
+        ::Serialize(s, VARINT(code));
         if (txout.nHeight > 0) {
             // Required to maintain compatibility with older undo format.
             ::Serialize(s, (unsigned char)0);
@@ -36,13 +41,14 @@ struct TxInUndoFormatter
     void Unser(Stream &s, Coin& txout) {
         uint32_t nCode = 0;
         ::Unserialize(s, VARINT(nCode));
-        txout.nHeight = nCode >> 1;
+        txout.fPegout = nCode >> 31;
+        txout.nHeight = (nCode & ~(uint32_t{1} << 31)) >> 1;
         txout.fCoinBase = nCode & 1;
         if (txout.nHeight > 0) {
             // Old versions stored the version number for the last spend of
             // a transaction's outputs. Non-final spends were indicated with
             // height = 0.
-            unsigned int nVersionDummy;
+            unsigned int nVersionDummy = 0;
             ::Unserialize(s, VARINT(nVersionDummy));
         }
         ::Unserialize(s, Using<TxOutCompression>(txout.out));
@@ -64,8 +70,38 @@ class CBlockUndo
 {
 public:
     std::vector<CTxUndo> vtxundo; // for all but the coinbase
+    mw::BlockUndo::CPtr mwundo;
 
-    SERIALIZE_METHODS(CBlockUndo, obj) { READWRITE(obj.vtxundo); }
+    SERIALIZE_METHODS(CBlockUndo, obj)
+	{
+		READWRITE(obj.vtxundo);
+
+		if (obj.mwundo !=  nullptr) {
+			READWRITE(obj.mwundo);
+		}
+	}
 };
+
+template <typename Stream>
+inline void UnserializeBlockUndo(CBlockUndo& blockundo, Stream& s, const unsigned int num_bytes, const bool mweb_network)
+{
+    blockundo.vtxundo.clear();
+    blockundo.mwundo.reset();
+    const uint64_t num_txs = ::ReadCompactSize(s);
+    blockundo.vtxundo.reserve(num_txs);
+    for (uint64_t i = 0; i < num_txs; i++) {
+        CTxUndo txundo;
+        s >> txundo;
+        blockundo.vtxundo.emplace_back(std::move(txundo));
+    }
+
+    // Pepecoin: only where MWEB can be active. Undo records written by Pepecoin v1.1.0 can re-serialize
+    // shorter than they were read (transaction versions of 128 or more were a VARINT there), which must
+    // not be taken for MWEB rewind data.
+    if (mweb_network && ::GetSerializeSize(blockundo) < num_bytes) {
+        // There's more data to read. MWEB rewind data must be available.
+        s >> blockundo.mwundo;
+    }
+}
 
 #endif // BITCOIN_UNDO_H

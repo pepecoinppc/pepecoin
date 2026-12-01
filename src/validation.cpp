@@ -4,6 +4,9 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include <validation.h>
+#include <mweb/mweb_node.h>
+#include <mweb/mweb_policy.h>
+#include <mweb/mweb_db.h>
 
 #include <arith_uint256.h>
 #include <chain.h>
@@ -103,6 +106,10 @@ bool CBlockIndexWorkComparator::operator()(const CBlockIndex *pa, const CBlockIn
 }
 
 ChainstateManager g_chainman;
+
+// Serialize block storage and activation so concurrent same-hash bodies
+// cannot connect one representation while retaining another on disk.
+static Mutex g_process_new_block_mutex;
 
 CChainState& ChainstateActive()
 {
@@ -450,7 +457,7 @@ namespace {
 class MemPoolAccept
 {
 public:
-    MemPoolAccept(CTxMemPool& mempool) : m_pool(mempool), m_view(&m_dummy), m_viewmempool(&::ChainstateActive().CoinsTip(), m_pool),
+    MemPoolAccept(CTxMemPool& mempool) : m_pool(mempool), m_dummy{}, m_view(&m_dummy), m_viewmempool(&::ChainstateActive().CoinsTip(), m_pool),
         m_limit_ancestors(gArgs.GetArg("-limitancestorcount", DEFAULT_ANCESTOR_LIMIT)),
         m_limit_ancestor_size(gArgs.GetArg("-limitancestorsize", DEFAULT_ANCESTOR_SIZE_LIMIT)*1000),
         m_limit_descendants(gArgs.GetArg("-limitdescendantcount", DEFAULT_DESCENDANT_LIMIT)),
@@ -471,7 +478,7 @@ public:
          * additions if the associated transaction ends up being rejected by
          * the mempool.
          */
-        std::vector<COutPoint>& m_coins_to_uncache;
+        std::vector<OutputIndex>& m_coins_to_uncache;
         const bool m_test_accept;
         CAmount* m_fee_out;
     };
@@ -520,25 +527,25 @@ private:
     bool Finalize(ATMPArgs& args, Workspace& ws) EXCLUSIVE_LOCKS_REQUIRED(cs_main, m_pool.cs);
 
     // Compare a package's feerate against minimum allowed.
-    bool CheckFeeRate(size_t package_size, CAmount package_fee, TxValidationState& state, CAmount dust_fee = 0)
+    bool CheckFeeRate(size_t package_size, uint64_t mweb_weight, CAmount package_fee, TxValidationState& state, CAmount dust_fee = 0)
     {
-        CAmount mempoolRejectFee = m_pool.GetMinFee(gArgs.GetArg("-maxmempool", DEFAULT_MAX_MEMPOOL_SIZE) * 1000000).GetFee(package_size);
+        CAmount mempoolRejectFee = m_pool.GetMinFee(gArgs.GetArg("-maxmempool", DEFAULT_MAX_MEMPOOL_SIZE) * 1000000).GetTotalFee(package_size, mweb_weight);
         if (mempoolRejectFee > 0 && package_fee < mempoolRejectFee) {
             return state.Invalid(TxValidationResult::TX_MEMPOOL_POLICY, "mempool min fee not met", strprintf("%d < %d", package_fee, mempoolRejectFee));
         }
 
         // Pepecoin: outputs below the soft dust limit add the limit to the minimum relay fee (v1.1.0).
-        if (package_fee < ::minRelayTxFee.GetFee(package_size) + dust_fee) {
-            return state.Invalid(TxValidationResult::TX_MEMPOOL_POLICY, "min relay fee not met", strprintf("%d < %d", package_fee, ::minRelayTxFee.GetFee(package_size) + dust_fee));
+        if (package_fee < ::minRelayTxFee.GetTotalFee(package_size, mweb_weight) + dust_fee) {
+            return state.Invalid(TxValidationResult::TX_MEMPOOL_POLICY, "min relay fee not met", strprintf("%d < %d", package_fee, ::minRelayTxFee.GetTotalFee(package_size, mweb_weight) + dust_fee));
         }
         return true;
     }
 
 private:
     CTxMemPool& m_pool;
+    CCoinsView m_dummy;
     CCoinsViewCache m_view;
     CCoinsViewMemPool m_viewmempool;
-    CCoinsView m_dummy;
 
     // The package limits in effect at the time of invocation.
     const size_t m_limit_ancestors;
@@ -559,7 +566,7 @@ bool MemPoolAccept::PreChecks(ATMPArgs& args, Workspace& ws)
     TxValidationState &state = args.m_state;
     const int64_t nAcceptTime = args.m_accept_time;
     const bool bypass_limits = args.m_bypass_limits;
-    std::vector<COutPoint>& coins_to_uncache = args.m_coins_to_uncache;
+    std::vector<OutputIndex>& coins_to_uncache = args.m_coins_to_uncache;
 
     // Alias what we need out of ws
     std::set<uint256>& setConflicts = ws.m_conflicts;
@@ -571,7 +578,32 @@ bool MemPoolAccept::PreChecks(ATMPArgs& args, Workspace& ws)
     CAmount& nConflictingFees = ws.m_conflicting_fees;
     size_t& nConflictingSize = ws.m_conflicting_size;
 
-    if (!CheckTransaction(tx, state)) {
+    // Canonical validation stays unchanged. Pure MWEB transactions exist only
+    // in the extension/mempool; the miner never emits them as canonical vtx.
+    if (tx.HasMWEBTx() && !IsMWEBEnabled(::ChainActive().Tip(), args.m_chainparams.GetConsensus())) {
+        return state.Invalid(TxValidationResult::TX_NOT_STANDARD, "mweb-before-activation");
+    }
+    if (tx.IsHogEx()) return state.Invalid(TxValidationResult::TX_CONSENSUS, "hogex");
+    if (!tx.IsMWEBOnly()) {
+        CMutableTransaction canonical(tx);
+        canonical.mweb_tx.SetNull();
+        if (!CheckTransaction(CTransaction(canonical), state)) return false;
+    }
+
+    // MWEB: Reject oversized MWEB transactions under relay policy *before* the
+    // expensive signature/rangeproof verification in MWEB::Node::CheckTransaction.
+    // The consensus limits allow a single tx to carry a whole block's worth of
+    // inputs/outputs; verifying that for an unpaid, invalid tx would be a
+    // cheap-to-relay, expensive-to-verify DoS.
+    if (fRequireStandard && tx.HasMWEBTx()) {
+        std::string mweb_reason;
+        if (!MWEB::Policy::CheckWeight(tx, mweb_reason)) {
+            return state.Invalid(TxValidationResult::TX_NOT_STANDARD, mweb_reason);
+        }
+    }
+
+    // MWEB: Check MWEB tx (Pepecoin: only where MWEB is enabled; elsewhere mempool acceptance is unchanged)
+    if (Params().IsMWEBNetwork() && !MWEB::Node::CheckTransaction(tx, state)) {
         return false; // state filled in by CheckTransaction
     }
 
@@ -579,18 +611,24 @@ bool MemPoolAccept::PreChecks(ATMPArgs& args, Workspace& ws)
     if (tx.IsCoinBase())
         return state.Invalid(TxValidationResult::TX_CONSENSUS, "coinbase");
 
+    // HogEx is only valid in a block, not as a loose transaction
+    if (tx.IsHogEx())
+        return state.Invalid(TxValidationResult::TX_CONSENSUS, "hogex");
+
     // Pepecoin: where segwit never activates (Pepecoin mainnet and testnet), refuse witness data and
     // witness outputs as v1.1.0 does: v1.1.0 peers reject them, and outputs to witness programs could
-    // be taken by a miner.
+    // be taken by a miner. MWEB peg-ins are the exception where MWEB is active.
     if (Params().GetConsensus().SegwitHeight == std::numeric_limits<int>::max()) {
         if (tx.HasWitness()) {
             return state.Invalid(TxValidationResult::TX_NOT_STANDARD, "no-witness-yet");
         }
         if (fRequireStandard) {
+            const bool mweb_active = IsMWEBEnabled(::ChainActive().Tip(), Params().GetConsensus());
             for (const CTxOut& txout : tx.vout) {
                 int witness_version;
                 std::vector<unsigned char> witness_program;
-                if (txout.scriptPubKey.IsWitnessProgram(witness_version, witness_program)) {
+                if (txout.scriptPubKey.IsWitnessProgram(witness_version, witness_program) &&
+                    !(mweb_active && txout.scriptPubKey.IsMWEBPegin())) {
                     return state.Invalid(TxValidationResult::TX_NOT_STANDARD, "scriptpubkey");
                 }
             }
@@ -606,8 +644,10 @@ bool MemPoolAccept::PreChecks(ATMPArgs& args, Workspace& ws)
     // A transaction with 1 segwit input and 1 P2WPHK output has non-witness size of 82 bytes.
     // Transactions smaller than this are not relayed to mitigate CVE-2017-12842 by not relaying
     // 64-byte transactions.
-    if (::GetSerializeSize(tx, PROTOCOL_VERSION | SERIALIZE_TRANSACTION_NO_WITNESS) < MIN_STANDARD_TX_NONWITNESS_SIZE)
-        return state.Invalid(TxValidationResult::TX_NOT_STANDARD, "tx-size-small");
+    if (!tx.IsMWEBOnly()) {
+        if (::GetSerializeSize(tx, PROTOCOL_VERSION | SERIALIZE_TRANSACTION_NO_WITNESS | SERIALIZE_NO_MWEB) < MIN_STANDARD_TX_NONWITNESS_SIZE)
+            return state.Invalid(TxValidationResult::TX_NOT_STANDARD, "tx-size-small");
+    }
 
     // Only accept nLockTime-using transactions that can be mined in the next
     // block; we don't want our mempool filled up with transactions that can't
@@ -621,9 +661,9 @@ bool MemPoolAccept::PreChecks(ATMPArgs& args, Workspace& ws)
     }
 
     // Check for conflicts with in-memory transactions
-    for (const CTxIn &txin : tx.vin)
+    for (const CTxInput& txin : tx.GetInputs())
     {
-        const CTransaction* ptxConflicting = m_pool.GetConflictTx(txin.prevout);
+        const CTransaction* ptxConflicting = m_pool.GetConflictTx(txin.GetIndex());
         if (ptxConflicting) {
             if (!setConflicts.count(ptxConflicting->GetHash()))
             {
@@ -662,19 +702,19 @@ bool MemPoolAccept::PreChecks(ATMPArgs& args, Workspace& ws)
 
     CCoinsViewCache& coins_cache = ::ChainstateActive().CoinsTip();
     // do all inputs exist?
-    for (const CTxIn& txin : tx.vin) {
-        if (!coins_cache.HaveCoinInCache(txin.prevout)) {
-            coins_to_uncache.push_back(txin.prevout);
+    for (const CTxInput& txin : tx.GetInputs()) {
+        if (!coins_cache.HaveCoinInCache(txin.GetIndex())) {
+            coins_to_uncache.push_back(txin.GetIndex());
         }
 
         // Note: this call may add txin.prevout to the coins cache
         // (coins_cache.cacheCoins) by way of FetchCoin(). It should be removed
         // later (via coins_to_uncache) if this tx turns out to be invalid.
-        if (!m_view.HaveCoin(txin.prevout)) {
+        if (!m_view.HaveCoin(txin.GetIndex())) {
             // Are inputs missing because we already have the tx?
-            for (size_t out = 0; out < tx.vout.size(); out++) {
+            for (const CTxOutput& txout : tx.GetOutputs()) {
                 // Optimistically just do efficient check of cache for outputs
-                if (coins_cache.HaveCoinInCache(COutPoint(hash, out))) {
+                if (coins_cache.HaveCoinInCache(txout.GetIndex())) {
                     return state.Invalid(TxValidationResult::TX_CONFLICT, "txn-already-known");
                 }
             }
@@ -689,7 +729,7 @@ bool MemPoolAccept::PreChecks(ATMPArgs& args, Workspace& ws)
     // we have all inputs cached now, so switch back to dummy (to protect
     // against bugs where we pull more inputs from disk that miss being added
     // to coins_to_uncache)
-    m_view.SetBackend(m_dummy);
+    // MW: TODO - m_view.SetBackend(m_dummy);
 
     // Only accept BIP68 sequence locked transactions that can be mined in the next
     // block; we don't want our mempool filled up with transactions that can't
@@ -731,7 +771,7 @@ bool MemPoolAccept::PreChecks(ATMPArgs& args, Workspace& ws)
     bool fSpendsCoinbase = false;
     for (const CTxIn &txin : tx.vin) {
         const Coin &coin = m_view.AccessCoin(txin.prevout);
-        if (coin.IsCoinBase()) {
+        if (coin.IsCoinBase() || coin.IsPegout()) {
             fSpendsCoinbase = true;
             break;
         }
@@ -740,6 +780,7 @@ bool MemPoolAccept::PreChecks(ATMPArgs& args, Workspace& ws)
     entry.reset(new CTxMemPoolEntry(ptx, nFees, nAcceptTime, ::ChainActive().Height(),
             fSpendsCoinbase, nSigOpsCost, lp));
     unsigned int nSize = entry->GetTxSize();
+    uint64_t mweb_weight = entry->GetMWEBWeight();
 
     if (nSigOpsCost > MAX_STANDARD_TX_SIGOPS_COST)
         return state.Invalid(TxValidationResult::TX_NOT_STANDARD, "bad-txns-too-many-sigops",
@@ -747,7 +788,7 @@ bool MemPoolAccept::PreChecks(ATMPArgs& args, Workspace& ws)
 
     // No transactions are allowed below minRelayTxFee except from disconnected
     // blocks
-    if (!bypass_limits && !CheckFeeRate(nSize, nModifiedFees, state, GetPepecoinDustFee(tx.vout, nDustLimit))) return false;
+    if (!bypass_limits && !CheckFeeRate(nSize, mweb_weight, nModifiedFees, state, GetPepecoinDustFee(tx.vout, nDustLimit))) return false;
 
     const CTxMemPool::setEntries setIterConflicting = m_pool.GetIterSet(setConflicts);
     // Calculate in-mempool ancestors, up to a limit.
@@ -836,7 +877,7 @@ bool MemPoolAccept::PreChecks(ATMPArgs& args, Workspace& ws)
     fReplacementTransaction = setConflicts.size();
     if (fReplacementTransaction)
     {
-        CFeeRate newFeeRate(nModifiedFees, nSize);
+        CFeeRate newFeeRate(nModifiedFees, nSize, mweb_weight);
         std::set<uint256> setConflictsParents;
         const int maxDescendantsToVisit = 100;
         for (const auto& mi : setIterConflicting) {
@@ -854,7 +895,7 @@ bool MemPoolAccept::PreChecks(ATMPArgs& args, Workspace& ws)
             // mean high feerate children are ignored when deciding whether
             // or not to replace, we do require the replacement to pay more
             // overall fees too, mitigating most cases.
-            CFeeRate oldFeeRate(mi->GetModifiedFee(), mi->GetTxSize());
+            CFeeRate oldFeeRate(mi->GetModifiedFee(), mi->GetTxSize(), mi->GetMWEBWeight());
             if (newFeeRate <= oldFeeRate)
             {
                 return state.Invalid(TxValidationResult::TX_MEMPOOL_POLICY, "insufficient fee",
@@ -864,9 +905,15 @@ bool MemPoolAccept::PreChecks(ATMPArgs& args, Workspace& ws)
                             oldFeeRate.ToString()));
             }
 
-            for (const CTxIn &txin : mi->GetTx().vin)
-            {
-                setConflictsParents.insert(txin.prevout.hash);
+            for (const CTxInput& txin : mi->GetTx().GetInputs()) {
+                if (txin.IsMWEB()) {
+                    auto parent_iter = m_pool.mapTxOutputs_MWEB.find(txin.ToMWEB());
+                    if (parent_iter != m_pool.mapTxOutputs_MWEB.end()) {
+                        setConflictsParents.insert(parent_iter->second->GetHash());
+                    }
+                } else {
+                    setConflictsParents.insert(txin.GetTxIn().prevout.hash);
+                }
             }
 
             nConflictingCount += mi->GetCountWithDescendants();
@@ -929,13 +976,13 @@ bool MemPoolAccept::PreChecks(ATMPArgs& args, Workspace& ws)
         // Finally in addition to paying more fees than the conflicts the
         // new transaction must pay for its own bandwidth.
         CAmount nDeltaFees = nModifiedFees - nConflictingFees;
-        if (nDeltaFees < ::incrementalRelayFee.GetFee(nSize))
+        if (nDeltaFees < ::incrementalRelayFee.GetTotalFee(nSize, mweb_weight))
         {
             return state.Invalid(TxValidationResult::TX_MEMPOOL_POLICY, "insufficient fee",
                     strprintf("rejecting replacement %s, not enough additional fees to relay; %s < %s",
                         hash.ToString(),
                         FormatMoney(nDeltaFees),
-                        FormatMoney(::incrementalRelayFee.GetFee(nSize))));
+                        FormatMoney(::incrementalRelayFee.GetTotalFee(nSize, mweb_weight))));
         }
     }
     return true;
@@ -1083,7 +1130,7 @@ static bool AcceptToMemoryPoolWithTime(const CChainParams& chainparams, CTxMemPo
                         int64_t nAcceptTime, std::list<CTransactionRef>* plTxnReplaced,
                         bool bypass_limits, bool test_accept, CAmount* fee_out=nullptr) EXCLUSIVE_LOCKS_REQUIRED(cs_main)
 {
-    std::vector<COutPoint> coins_to_uncache;
+    std::vector<OutputIndex> coins_to_uncache;
     MemPoolAccept::ATMPArgs args { chainparams, state, nAcceptTime, plTxnReplaced, bypass_limits, coins_to_uncache, test_accept, fee_out };
     bool res = MemPoolAccept(pool).AcceptSingleTransaction(tx, args);
     if (!res) {
@@ -1092,7 +1139,7 @@ static bool AcceptToMemoryPoolWithTime(const CChainParams& chainparams, CTxMemPo
         // invalid transactions that attempt to overrun the in-memory coins cache
         // (`CCoinsViewCache::cacheCoins`).
 
-        for (const COutPoint& hashTx : coins_to_uncache)
+        for (const OutputIndex& hashTx : coins_to_uncache)
             ::ChainstateActive().CoinsTip().Uncache(hashTx);
     }
     // After we've (potentially) uncached entries, ensure our coins cache is still within its size limits
@@ -1144,7 +1191,7 @@ CTransactionRef GetTransaction(const CBlockIndex* const block_index, const CTxMe
 static bool WriteBlockToDisk(const CBlock& block, FlatFilePos& pos, const CMessageHeader::MessageStartChars& messageStart)
 {
     // Open history file to append
-    CAutoFile fileout(OpenBlockFile(pos), SER_DISK, CLIENT_VERSION);
+    CAutoFile fileout(OpenBlockFile(pos), SER_DISK, CLIENT_VERSION | (Params().GetConsensus().mweb_activation_height != 2147483647 ? SERIALIZE_MWEB_FORMAT : 0));
     if (fileout.IsNull())
         return error("WriteBlockToDisk: OpenBlockFile failed");
 
@@ -1172,7 +1219,7 @@ static bool ReadBlockOrHeader(T& block, const FlatFilePos& pos, const Consensus:
     block.SetNull();
 
     // Open history file to read
-    CAutoFile filein(OpenBlockFile(pos, true), SER_DISK, CLIENT_VERSION);
+    CAutoFile filein(OpenBlockFile(pos, true), SER_DISK, CLIENT_VERSION | (Params().GetConsensus().mweb_activation_height != 2147483647 ? SERIALIZE_MWEB_FORMAT : 0));
     if (filein.IsNull())
         return error("ReadBlockOrHeader: OpenBlockFile failed for %s", pos.ToString());
 
@@ -1236,7 +1283,7 @@ bool ReadRawBlockFromDisk(std::vector<uint8_t>& block, const FlatFilePos& pos, c
 {
     FlatFilePos hpos = pos;
     hpos.nPos -= 8; // Seek back 8 bytes for meta header
-    CAutoFile filein(OpenBlockFile(hpos, true), SER_DISK, CLIENT_VERSION);
+    CAutoFile filein(OpenBlockFile(hpos, true), SER_DISK, CLIENT_VERSION | (Params().GetConsensus().mweb_activation_height != 2147483647 ? SERIALIZE_MWEB_FORMAT : 0));
     if (filein.IsNull()) {
         return error("%s: OpenBlockFile failed for %s", __func__, pos.ToString());
     }
@@ -1321,6 +1368,10 @@ void CChainState::InitCoinsDB(
 
     m_coins_views = MakeUnique<CoinsViews>(
         leveldb_name, cache_size_bytes, in_memory, should_wipe);
+    if (Params().GetConsensus().mweb_activation_height != 2147483647) {
+        CBlockIndex* tip = LookupBlockIndex(CoinsDB().GetBestBlock());
+        CoinsDB().SetMWEBView(mw::CoinsViewDB::Open(FilePath{GetDataDir()}, tip ? tip->mweb_header : nullptr, std::make_shared<MWEB::DBWrapper>(CoinsDB().GetDB())));
+    }
 }
 
 void CChainState::InitCoinsCache(size_t cache_size_bytes)
@@ -1498,6 +1549,9 @@ void UpdateCoins(const CTransaction& tx, CCoinsViewCache& inputs, CTxUndo &txund
     }
     // add outputs
     AddCoins(inputs, tx, nHeight);
+    if (!tx.mweb_tx.IsNull()) {
+        inputs.GetMWEBCacheView()->AddTx(tx.mweb_tx.m_transaction);
+    }
 }
 
 void UpdateCoins(const CTransaction& tx, CCoinsViewCache& inputs, int nHeight)
@@ -1646,7 +1700,7 @@ bool CheckInputScripts(const CTransaction& tx, TxValidationState &state, const C
 static bool UndoWriteToDisk(const CBlockUndo& blockundo, FlatFilePos& pos, const uint256& hashBlock, const CMessageHeader::MessageStartChars& messageStart)
 {
     // Open history file to append
-    CAutoFile fileout(OpenUndoFile(pos), SER_DISK, CLIENT_VERSION);
+    CAutoFile fileout(OpenUndoFile(pos), SER_DISK, CLIENT_VERSION | (Params().GetConsensus().mweb_activation_height != 2147483647 ? SERIALIZE_MWEB_FORMAT : 0));
     if (fileout.IsNull())
         return error("%s: OpenUndoFile failed", __func__);
 
@@ -1677,8 +1731,11 @@ bool UndoReadFromDisk(CBlockUndo& blockundo, const CBlockIndex* pindex)
         return error("%s: no undo data available", __func__);
     }
 
+    if (pos.nPos < 4) return error("%s: invalid undo position", __func__);
+    pos.nPos -= 4; // Read the framing size; old payload/checksum bytes stay unchanged.
+
     // Open history file to read
-    CAutoFile filein(OpenUndoFile(pos, true), SER_DISK, CLIENT_VERSION);
+    CAutoFile filein(OpenUndoFile(pos, true), SER_DISK, CLIENT_VERSION | (Params().GetConsensus().mweb_activation_height != 2147483647 ? SERIALIZE_MWEB_FORMAT : 0));
     if (filein.IsNull())
         return error("%s: OpenUndoFile failed", __func__);
 
@@ -1686,8 +1743,10 @@ bool UndoReadFromDisk(CBlockUndo& blockundo, const CBlockIndex* pindex)
     uint256 hashChecksum;
     CHashVerifier<CAutoFile> verifier(&filein); // We need a CHashVerifier as reserializing may lose data
     try {
+        unsigned int undo_size = 0;
+        filein >> undo_size;
         verifier << pindex->pprev->GetBlockHash();
-        verifier >> blockundo;
+        UnserializeBlockUndo(blockundo, verifier, undo_size, Params().IsMWEBNetwork());
         filein >> hashChecksum;
     }
     catch (const std::exception& e) {
@@ -1805,6 +1864,16 @@ DisconnectResult CChainState::DisconnectBlock(const CBlock& block, const CBlockI
                 fClean = fClean && res != DISCONNECT_UNCLEAN;
             }
             // At this point, all of txundo.vprevout should have been moved out.
+        }
+    }
+
+    if (blockUndo.mwundo) {
+        if (!view.GetMWEBCacheView()) return DISCONNECT_FAILED;
+        try {
+            view.GetMWEBCacheView()->UndoBlock(blockUndo.mwundo);
+        } catch (const std::exception& e) {
+            error("DisconnectBlock(): Failed to disconnect MWEB block: %s", e.what());
+            return DISCONNECT_FAILED;
         }
     }
 
@@ -2274,8 +2343,18 @@ bool CChainState::ConnectBlock(const CBlock& block, BlockValidationState& state,
     int64_t nTime4 = GetTimeMicros(); nTimeVerify += nTime4 - nTime2;
     LogPrint(BCLog::BENCH, "    - Verify %u txins: %.2fms (%.3fms/txin) [%.2fs (%.2fms/blk)]\n", nInputs - 1, MILLI * (nTime4 - nTime2), nInputs <= 1 ? 0 : MILLI * (nTime4 - nTime2) / (nInputs-1), nTimeVerify * MICRO, nTimeVerify * MILLI / nBlocksTotal);
 
-    if (fJustCheck)
-        return true;
+    if (IsMWEBEnabled(pindex->pprev, chainparams.GetConsensus())) {
+        if (!view.GetMWEBCacheView()) return state.Error("MWEB view missing");
+        if (!MWEB::Node::ConnectBlock(block, chainparams.GetConsensus(), pindex->pprev, blockundo, *view.GetMWEBCacheView(), state)) return false;
+    }
+    if (fJustCheck) return true;
+    if (!block.mweb_block.IsNull()) {
+        pindex->nStatus |= BLOCK_HAVE_MWEB;
+        pindex->mweb_header = block.mweb_block.GetMWEBHeader();
+        pindex->hogex_hash = block.vtx.back()->GetHash();
+        pindex->mweb_amount = block.vtx.back()->vout.front().nValue;
+        setDirtyBlockIndex.insert(pindex);
+    }
 
     if (!WriteUndoDataForBlock(blockundo, state, pindex, chainparams))
         return false;
@@ -2499,6 +2578,7 @@ static void AppendWarning(bilingual_str& res, const bilingual_str& warn)
 static void UpdateTip(CTxMemPool& mempool, const CBlockIndex* pindexNew, const CChainParams& chainParams)
     EXCLUSIVE_LOCKS_REQUIRED(::cs_main)
 {
+    SetServiceFlagsMWEBActive(chainParams.IsMWEBNetwork() && IsMWEBEnabled(pindexNew, chainParams.GetConsensus()));
     // New best block
     mempool.AddTransactionsUpdated(1);
 
@@ -2584,6 +2664,14 @@ bool CChainState::DisconnectTip(BlockValidationState& state, const CChainParams&
         return false;
 
     if (disconnectpool) {
+        // MWEB: For each kernel, lookup kernel's txs in FIFO cache and add them back to the mempool.
+        for (const mw::Hash& kernel_id : block.mweb_block.GetKernelIDs()) {
+            if (m_mempool.recentTxsByKernel.Cached(kernel_id)) {
+                CTransactionRef ptx = m_mempool.recentTxsByKernel.Get(kernel_id);
+                disconnectpool->addTransaction(ptx);
+            }
+        }
+
         // Save transactions to re-add to mempool at end of reorg
         for (auto it = block.vtx.rbegin(); it != block.vtx.rend(); ++it) {
             disconnectpool->addTransaction(*it);
@@ -2684,8 +2772,14 @@ bool CChainState::ConnectTip(BlockValidationState& state, const CChainParams& ch
         bool rv = ConnectBlock(blockConnecting, state, pindexNew, view, chainparams);
         GetMainSignals().BlockChecked(blockConnecting, state);
         if (!rv) {
-            if (state.IsInvalid())
+            if (state.IsInvalid()) {
                 InvalidBlockFound(pindexNew, state);
+                if (state.GetResult() == BlockValidationResult::BLOCK_MUTATED) {
+                    // The same block hash may be valid with different
+                    // non-committed data, so do not retain these bytes.
+                    EraseBlockData(pindexNew, /*preserve_tx_metadata=*/true);
+                }
+            }
             return error("%s: ConnectBlock %s failed, %s", __func__, pindexNew->GetBlockHash().ToString(), state.ToString());
         }
         nTime3 = GetTimeMicros(); nTimeConnectTotal += nTime3 - nTime2;
@@ -2702,7 +2796,7 @@ bool CChainState::ConnectTip(BlockValidationState& state, const CChainParams& ch
     int64_t nTime5 = GetTimeMicros(); nTimeChainState += nTime5 - nTime4;
     LogPrint(BCLog::BENCH, "  - Writing chainstate: %.2fms [%.2fs (%.2fms/blk)]\n", (nTime5 - nTime4) * MILLI, nTimeChainState * MICRO, nTimeChainState * MILLI / nBlocksTotal);
     // Remove conflicting transactions from the mempool.;
-    m_mempool.removeForBlock(blockConnecting.vtx, pindexNew->nHeight);
+    m_mempool.removeForBlock(blockConnecting, pindexNew->nHeight, &disconnectpool);
     disconnectpool.removeForBlock(blockConnecting.vtx);
     // Update m_chain & related variables.
     m_chain.SetTip(pindexNew);
@@ -2711,6 +2805,12 @@ bool CChainState::ConnectTip(BlockValidationState& state, const CChainParams& ch
     int64_t nTime6 = GetTimeMicros(); nTimePostConnect += nTime6 - nTime5; nTimeTotal += nTime6 - nTime1;
     LogPrint(BCLog::BENCH, "  - Connect postprocess: %.2fms [%.2fs (%.2fms/blk)]\n", (nTime6 - nTime5) * MILLI, nTimePostConnect * MICRO, nTimePostConnect * MILLI / nBlocksTotal);
     LogPrint(BCLog::BENCH, "- Connect block: %.2fms [%.2fs (%.2fms/blk)]\n", (nTime6 - nTime1) * MILLI, nTimeTotal * MICRO, nTimeTotal * MILLI / nBlocksTotal);
+
+    // Deviation from Litecoin: the uncommitted MWEB body needs UTXO-dependent validation before relay.
+    // Keep legacy fast relay unchanged and signal this exact body only after connection.
+    if (!IsInitialBlockDownload() && !blockConnecting.mweb_block.IsNull()) {
+        GetMainSignals().NewPoWValidBlock(pindexNew, pthisBlock);
+    }
 
     connectTrace.BlockConnected(pindexNew, std::move(pthisBlock));
     return true;
@@ -3275,6 +3375,7 @@ void CChainState::ReceivedBlockTransactions(const CBlock& block, CBlockIndex* pi
     pindexNew->nFile = pos.nFile;
     pindexNew->nDataPos = pos.nPos;
     pindexNew->nUndoPos = 0;
+    pindexNew->nStatus &= ~BLOCK_DISCARDED_MUTATED_DATA;
     pindexNew->nStatus |= BLOCK_HAVE_DATA;
     if (IsWitnessEnabled(pindexNew->pprev, consensusParams)) {
         pindexNew->nStatus |= BLOCK_OPT_WITNESS;
@@ -3405,6 +3506,38 @@ bool CheckBlock(const CBlock& block, BlockValidationState& state, const Consensu
 {
     // These are checks that are independent of context.
 
+    // Deviation from Litecoin: where MWEB can activate, authenticate the canonical commitment before
+    // using HogEx fields for permanent contextual verdicts, even on a cached object.
+    const bool mweb_capable = consensusParams.mweb_activation_height != 2147483647;
+    if (mweb_capable && fCheckMerkleRoot) {
+        bool mutated;
+        if (block.hashMerkleRoot != BlockMerkleRoot(block, &mutated))
+            return state.Invalid(BlockValidationResult::BLOCK_MUTATED, "bad-txnmrklroot", "hashMerkleRoot mismatch");
+        if (mutated)
+            return state.Invalid(BlockValidationResult::BLOCK_MUTATED, "bad-txns-duplicate", "duplicate transaction");
+    }
+    const CBlockIndex* mweb_prev = nullptr;
+    if (mweb_capable) {
+        LOCK(cs_main);
+        mweb_prev = LookupBlockIndex(block.hashPrevBlock);
+    }
+    if (!mweb_capable || mweb_prev) {
+        const bool active = IsMWEBEnabled(mweb_prev, consensusParams);
+        if (!active) {
+            if (!block.mweb_block.IsNull())
+                return state.Invalid(BlockValidationResult::BLOCK_MUTATED, "unexpected-mweb", "MWEB is inactive");
+            for (const auto& tx : block.vtx) {
+                if (tx->IsHogEx() || tx->HasMWEBTx())
+                    return state.Invalid(BlockValidationResult::BLOCK_MUTATED, "unexpected-mweb", "MWEB is inactive");
+            }
+        } else if (!MWEB::Node::ContextualCheckBlock(block, consensusParams, mweb_prev, state)) {
+            return false;
+        }
+    }
+    // An unknown parent is not proof of inactivity. Contextual rules run again
+    // before fChecked can return once that parent is available.
+    if (mweb_capable && !MWEB::Node::CheckBlock(block, state)) return false;
+
     if (block.fChecked)
         return true;
 
@@ -3419,7 +3552,7 @@ bool CheckBlock(const CBlock& block, BlockValidationState& state, const Consensu
     }
 
     // Check the merkle root.
-    if (fCheckMerkleRoot) {
+    if (fCheckMerkleRoot && !mweb_capable) {
         bool mutated;
         uint256 hashMerkleRoot2 = BlockMerkleRoot(block, &mutated);
         if (block.hashMerkleRoot != hashMerkleRoot2)
@@ -3439,7 +3572,7 @@ bool CheckBlock(const CBlock& block, BlockValidationState& state, const Consensu
     // checks that use witness data may be performed here.
 
     // Size limits
-    if (block.vtx.empty() || block.vtx.size() * WITNESS_SCALE_FACTOR > MAX_BLOCK_WEIGHT || ::GetSerializeSize(block, PROTOCOL_VERSION | SERIALIZE_TRANSACTION_NO_WITNESS) * WITNESS_SCALE_FACTOR > MAX_BLOCK_WEIGHT)
+    if (block.vtx.empty() || block.vtx.size() * WITNESS_SCALE_FACTOR > MAX_BLOCK_WEIGHT || ::GetSerializeSize(block, PROTOCOL_VERSION | SERIALIZE_TRANSACTION_NO_WITNESS | SERIALIZE_NO_MWEB) * WITNESS_SCALE_FACTOR > MAX_BLOCK_WEIGHT)
         return state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, "bad-blk-length", "size limits failed");
 
     // First transaction must be coinbase, the rest must not be
@@ -3453,7 +3586,18 @@ bool CheckBlock(const CBlock& block, BlockValidationState& state, const Consensu
     // Must check for duplicate inputs (see CVE-2018-17144)
     for (const auto& tx : block.vtx) {
         TxValidationState tx_state;
-        if (!CheckTransaction(*tx, tx_state)) {
+        // CheckTransaction remains byte-for-byte unchanged, including empty-vin rejection.
+        // Project the uncommitted marker for canonical checks. Known-parent
+        // contextual validation above authenticates it; unknown parents defer that check.
+        CTransactionRef canonical;
+        const CTransaction* checked = tx.get();
+        if (mweb_capable && tx->IsHogEx()) {
+            CMutableTransaction projection(*tx);
+            projection.m_hogEx = false;
+            canonical = MakeTransactionRef(std::move(projection));
+            checked = canonical.get();
+        }
+        if (!CheckTransaction(*checked, tx_state)) {
             // CheckBlock() does context-free validation checks. The only
             // possible failures are consensus failures.
             assert(tx_state.GetResult() == TxValidationResult::TX_CONSENSUS);
@@ -3473,6 +3617,11 @@ bool CheckBlock(const CBlock& block, BlockValidationState& state, const Consensu
         block.fChecked = true;
 
     return true;
+}
+
+bool IsMWEBEnabled(const CBlockIndex* prev, const Consensus::Params& params)
+{
+    return prev && params.mweb_activation_height != 2147483647 && prev->nHeight + 1 >= params.mweb_activation_height;
 }
 
 bool IsWitnessEnabled(const CBlockIndex* pindexPrev, const Consensus::Params& params)
@@ -3688,6 +3837,7 @@ static bool ContextualCheckBlock(const CBlock& block, BlockValidationState& stat
         return state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, "bad-blk-weight", strprintf("%s : weight limit failed", __func__));
     }
 
+    if (!MWEB::Node::ContextualCheckBlock(block, consensusParams, pindexPrev, state)) return false;
     return true;
 }
 
@@ -3811,7 +3961,7 @@ bool ChainstateManager::ProcessNewBlockHeaders(const std::vector<CBlockHeader>& 
 
 /** Store block on disk. If dbp is non-nullptr, the file is known to already reside on disk */
 static FlatFilePos SaveBlockToDisk(const CBlock& block, int nHeight, const CChainParams& chainparams, const FlatFilePos* dbp) {
-    unsigned int nBlockSize = ::GetSerializeSize(block, CLIENT_VERSION);
+    unsigned int nBlockSize = ::GetSerializeSize(block, CLIENT_VERSION | (chainparams.GetConsensus().mweb_activation_height != 2147483647 ? SERIALIZE_MWEB_FORMAT : 0));
     FlatFilePos blockPos;
     if (dbp != nullptr)
         blockPos = *dbp;
@@ -3866,7 +4016,9 @@ bool CChainState::AcceptBlock(const std::shared_ptr<const CBlock>& pblock, Block
     // and unrequested blocks.
     if (fAlreadyHave) return true;
     if (!fRequested) {  // If we didn't ask for it:
-        if (pindex->nTx != 0) return true;    // This is a previously-processed block that was pruned
+        if (pindex->nTx != 0 && !(pindex->nStatus & BLOCK_DISCARDED_MUTATED_DATA)) {
+            return true; // This is a previously-processed block that was pruned
+        }
         if (!fHasMoreOrSameWork) return true; // Don't process less-work chains
         if (fTooFarAhead) return true;        // Block height is too high
 
@@ -3888,7 +4040,7 @@ bool CChainState::AcceptBlock(const std::shared_ptr<const CBlock>& pblock, Block
 
     // Header is valid/has work, merkle tree and segwit merkle tree are good...RELAY NOW
     // (but if it does not build on our best tip, let the SendMessages loop relay it)
-    if (!IsInitialBlockDownload() && m_chain.Tip() == pindex->pprev)
+    if (!IsInitialBlockDownload() && m_chain.Tip() == pindex->pprev && block.mweb_block.IsNull())
         GetMainSignals().NewPoWValidBlock(pindex, pblock);
 
     // Write block to history file
@@ -3914,6 +4066,7 @@ bool CChainState::AcceptBlock(const std::shared_ptr<const CBlock>& pblock, Block
 bool ChainstateManager::ProcessNewBlock(const CChainParams& chainparams, const std::shared_ptr<const CBlock> pblock, bool fForceProcessing, bool* fNewBlock)
 {
     AssertLockNotHeld(cs_main);
+    LOCK(g_process_new_block_mutex);
 
     {
         CBlockIndex *pindex = nullptr;
@@ -4272,7 +4425,7 @@ bool static LoadBlockIndexDB(ChainstateManager& chainman, const CChainParams& ch
     for (std::set<int>::iterator it = setBlkDataFiles.begin(); it != setBlkDataFiles.end(); it++)
     {
         FlatFilePos pos(*it, 0);
-        if (CAutoFile(OpenBlockFile(pos, true), SER_DISK, CLIENT_VERSION).IsNull()) {
+        if (CAutoFile(OpenBlockFile(pos, true), SER_DISK, CLIENT_VERSION | (Params().GetConsensus().mweb_activation_height != 2147483647 ? SERIALIZE_MWEB_FORMAT : 0)).IsNull()) {
             return false;
         }
     }
@@ -4318,6 +4471,7 @@ bool CChainState::LoadChainTip(const CChainParams& chainparams)
     PruneBlockIndexCandidates();
 
     tip = m_chain.Tip();
+    SetServiceFlagsMWEBActive(chainparams.IsMWEBNetwork() && IsMWEBEnabled(tip, chainparams.GetConsensus()));
     LogPrintf("Loaded best chain: hashBestChain=%s height=%d date=%s progress=%f\n",
         tip->GetBlockHash().ToString(),
         m_chain.Height(),
@@ -4452,6 +4606,15 @@ bool CChainState::RollforwardBlock(const CBlockIndex* pindex, CCoinsViewCache& i
         // Pass check = true as every addition may be an overwrite.
         AddCoins(inputs, *tx, pindex->nHeight, true);
     }
+    if (!block.mweb_block.IsNull()) {
+        if (!inputs.GetMWEBCacheView()) return error("ReplayBlock(): MWEB view unavailable");
+        // Undo is already on disk; the replay result here is transient.
+        CBlockUndo blockundo;
+        BlockValidationState state;
+        if (!MWEB::Node::ConnectBlock(block, params.GetConsensus(), pindex->pprev, blockundo, *inputs.GetMWEBCacheView(), state)) {
+            return error("ReplayBlock(): MWEB ConnectBlock failed at %d, hash=%s (%s)", pindex->nHeight, pindex->GetBlockHash().ToString(), state.ToString());
+        }
+    }
     return true;
 }
 
@@ -4485,6 +4648,12 @@ bool CChainState::ReplayBlocks(const CChainParams& params)
         pindexOld = m_blockman.m_block_index[hashHeads[1]];
         pindexFork = LastCommonAncestor(pindexOld, pindexNew);
         assert(pindexFork != nullptr);
+    }
+
+    // DB_BEST_BLOCK is absent during an interrupted flush. The MWEB files
+    // still correspond to the old DB_HEAD_BLOCKS head until replay commits.
+    if (cache.GetMWEBCacheView()) {
+        cache.GetMWEBCacheView()->SetBestHeader(pindexOld ? pindexOld->mweb_header : nullptr);
     }
 
     // Rollback along the old branch.
@@ -4523,23 +4692,30 @@ bool CChainState::ReplayBlocks(const CChainParams& params)
 }
 
 //! Helper for CChainState::RewindBlockIndex
-void CChainState::EraseBlockData(CBlockIndex* index)
+void CChainState::EraseBlockData(CBlockIndex* index, bool preserve_tx_metadata)
 {
     AssertLockHeld(cs_main);
     assert(!m_chain.Contains(index)); // Make sure this block isn't active
 
-    // Reduce validity
-    index->nStatus = std::min<unsigned int>(index->nStatus & BLOCK_VALID_MASK, BLOCK_VALID_TREE) | (index->nStatus & ~BLOCK_VALID_MASK);
+    if (preserve_tx_metadata) {
+        // Keep descendants linked without walking the entire block index. The
+        // block passed transaction validation; only its mutable serialization
+        // needs to be replaced.
+        index->nStatus |= BLOCK_DISCARDED_MUTATED_DATA;
+    } else {
+        // Reduce validity.
+        index->nStatus = std::min<unsigned int>(index->nStatus & BLOCK_VALID_MASK, BLOCK_VALID_TREE) | (index->nStatus & ~BLOCK_VALID_MASK);
+        index->nStatus &= ~BLOCK_DISCARDED_MUTATED_DATA;
+        index->nTx = 0;
+        index->nChainTx = 0;
+        index->nSequenceId = 0;
+    }
     // Remove have-data flags.
     index->nStatus &= ~(BLOCK_HAVE_DATA | BLOCK_HAVE_UNDO);
     // Remove storage location.
     index->nFile = 0;
     index->nDataPos = 0;
     index->nUndoPos = 0;
-    // Remove various other things
-    index->nTx = 0;
-    index->nChainTx = 0;
-    index->nSequenceId = 0;
     // Make sure it gets written.
     setDirtyBlockIndex.insert(index);
     // Update indexes
@@ -4749,7 +4925,8 @@ void LoadExternalBlockFile(const CChainParams& chainparams, FILE* fileIn, FlatFi
     int nLoaded = 0;
     try {
         // This takes over fileIn and calls fclose() on it in the CBufferedFile destructor
-        CBufferedFile blkdat(fileIn, 2*MAX_BLOCK_SERIALIZED_SIZE, MAX_BLOCK_SERIALIZED_SIZE+8, SER_DISK, CLIENT_VERSION);
+        const auto max_serialized_size = Params().IsMWEBNetwork() ? MAX_BLOCK_SERIALIZED_SIZE_WITH_MWEB : MAX_BLOCK_SERIALIZED_SIZE;
+        CBufferedFile blkdat(fileIn, 2*max_serialized_size, max_serialized_size+8, SER_DISK, CLIENT_VERSION | (Params().GetConsensus().mweb_activation_height != 2147483647 ? SERIALIZE_MWEB_FORMAT : 0));
         uint64_t nRewind = blkdat.GetPos();
         while (!blkdat.eof()) {
             if (ShutdownRequested()) return;
@@ -4768,7 +4945,7 @@ void LoadExternalBlockFile(const CChainParams& chainparams, FILE* fileIn, FlatFi
                     continue;
                 // read size
                 blkdat >> nSize;
-                if (nSize < 80 || nSize > MAX_BLOCK_SERIALIZED_SIZE)
+                if (nSize < 80 || nSize > max_serialized_size)
                     continue;
             } catch (const std::exception&) {
                 // no valid block header found; don't complain
@@ -4920,12 +5097,19 @@ void CChainState::CheckBlockIndex(const Consensus::Params& consensusParams)
         // VALID_TRANSACTIONS is equivalent to nTx > 0 for all nodes (whether or not pruning has occurred).
         // HAVE_DATA is only equivalent to nTx > 0 (or VALID_TRANSACTIONS) if no pruning has occurred.
         if (!fHavePruned) {
-            // If we've never pruned, then HAVE_DATA should be equivalent to nTx > 0
-            assert(!(pindex->nStatus & BLOCK_HAVE_DATA) == (pindex->nTx == 0));
-            assert(pindexFirstMissing == pindexFirstNeverProcessed);
+            // If we've never pruned, transaction metadata implies either
+            // available data or an explicitly discarded mutated serialization.
+            assert(((pindex->nStatus & BLOCK_HAVE_DATA) != 0 ||
+                    (pindex->nStatus & BLOCK_DISCARDED_MUTATED_DATA) != 0) == (pindex->nTx > 0));
+            assert(pindexFirstMissing == pindexFirstNeverProcessed ||
+                   (pindexFirstMissing && (pindexFirstMissing->nStatus & BLOCK_DISCARDED_MUTATED_DATA)));
         } else {
             // If we have pruned, then we can only say that HAVE_DATA implies nTx > 0
             if (pindex->nStatus & BLOCK_HAVE_DATA) assert(pindex->nTx > 0);
+        }
+        if (pindex->nStatus & BLOCK_DISCARDED_MUTATED_DATA) {
+            assert(!(pindex->nStatus & BLOCK_HAVE_DATA));
+            assert(pindex->nTx > 0);
         }
         if (pindex->nStatus & BLOCK_HAVE_UNDO) assert(pindex->nStatus & BLOCK_HAVE_DATA);
         assert(((pindex->nStatus & BLOCK_VALID_MASK) >= BLOCK_VALID_TRANSACTIONS) == (pindex->nTx > 0)); // This is pruning-independent.
@@ -4978,7 +5162,7 @@ void CChainState::CheckBlockIndex(const Consensus::Params& consensusParams)
         if (pindexFirstMissing == nullptr) assert(!foundInUnlinked); // We aren't missing data for any parent -- cannot be in m_blocks_unlinked.
         if (pindex->pprev && (pindex->nStatus & BLOCK_HAVE_DATA) && pindexFirstNeverProcessed == nullptr && pindexFirstMissing != nullptr) {
             // We HAVE_DATA for this block, have received data for all parents at some point, but we're currently missing data for some parent.
-            assert(fHavePruned); // We must have pruned.
+            assert(fHavePruned || (pindexFirstMissing->nStatus & BLOCK_DISCARDED_MUTATED_DATA));
             // This block may have entered m_blocks_unlinked if:
             //  - it has a descendant that at some point had more work than the
             //    tip, and
@@ -5121,7 +5305,7 @@ bool LoadMempool(CTxMemPool& pool)
     const CChainParams& chainparams = Params();
     int64_t nExpiryTimeout = gArgs.GetArg("-mempoolexpiry", DEFAULT_MEMPOOL_EXPIRY) * 60 * 60;
     FILE* filestr = fsbridge::fopen(GetDataDir() / "mempool.dat", "rb");
-    CAutoFile file(filestr, SER_DISK, CLIENT_VERSION);
+    CAutoFile file(filestr, SER_DISK, CLIENT_VERSION | (Params().GetConsensus().mweb_activation_height != 2147483647 ? SERIALIZE_MWEB_FORMAT : 0));
     if (file.IsNull()) {
         LogPrintf("Failed to open mempool file from disk. Continuing anyway.\n");
         return false;
@@ -5237,7 +5421,7 @@ bool DumpMempool(const CTxMemPool& pool)
             return false;
         }
 
-        CAutoFile file(filestr, SER_DISK, CLIENT_VERSION);
+        CAutoFile file(filestr, SER_DISK, CLIENT_VERSION | (Params().GetConsensus().mweb_activation_height != 2147483647 ? SERIALIZE_MWEB_FORMAT : 0));
 
         uint64_t version = MEMPOOL_DUMP_VERSION;
         file << version;

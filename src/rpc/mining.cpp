@@ -41,6 +41,7 @@
 #include <versionbitsinfo.h>
 #include <warnings.h>
 #ifdef ENABLE_WALLET
+#include <wallet/reserve.h>
 #include <wallet/rpcwallet.h>
 #include <wallet/wallet.h>
 #include <wallet/scriptpubkeyman.h>
@@ -189,7 +190,7 @@ static bool getScriptFromDescriptor(const std::string& descriptor, CScript& scri
         }
 
         FlatSigningProvider provider;
-        std::vector<CScript> scripts;
+        std::vector<DestinationAddr> scripts;
         if (!desc->Expand(0, key_provider, scripts, provider)) {
             throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, strprintf("Cannot derive script without private keys"));
         }
@@ -197,14 +198,18 @@ static bool getScriptFromDescriptor(const std::string& descriptor, CScript& scri
         // Combo descriptors can have 2 or 4 scripts, so we can't just check scripts.size() == 1
         CHECK_NONFATAL(scripts.size() > 0 && scripts.size() <= 4);
 
+        for (const DestinationAddr& script : scripts) {
+            CHECK_NONFATAL(!script.IsMWEB());
+        }
+
         if (scripts.size() == 1) {
-            script = scripts.at(0);
+            script = scripts.at(0).GetScript();
         } else if (scripts.size() == 4) {
             // For uncompressed keys, take the 3rd script, since it is p2wpkh
-            script = scripts.at(2);
+            script = scripts.at(2).GetScript();
         } else {
             // Else take the 2nd script, since it is p2pkh
-            script = scripts.at(1);
+            script = scripts.at(1).GetScript();
         }
 
         return true;
@@ -291,6 +296,10 @@ static RPCHelpMan generatetoaddress()
     if (!IsValidDestination(destination)) {
         throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Error: Invalid address");
     }
+    // An MWEB address has no script: the reward would sit in an empty script.
+    if (boost::get<StealthAddress>(&destination)) {
+        throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Error: an MWEB address cannot receive a block reward");
+    }
 
     const CTxMemPool& mempool = EnsureMemPool(request.context);
     ChainstateManager& chainman = EnsureChainman(request.context);
@@ -336,6 +345,9 @@ static RPCHelpMan generateblock()
         const auto destination = DecodeDestination(address_or_descriptor);
         if (!IsValidDestination(destination)) {
             throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Error: Invalid address or descriptor");
+        }
+        if (boost::get<StealthAddress>(&destination)) {
+            throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Error: an MWEB address cannot receive a block reward");
         }
 
         coinbase_script = GetScriptForDestination(destination);
@@ -440,6 +452,7 @@ static RPCHelpMan getmininginfo()
     UniValue obj(UniValue::VOBJ);
     obj.pushKV("blocks",           (int)::ChainActive().Height());
     if (BlockAssembler::m_last_block_weight) obj.pushKV("currentblockweight", *BlockAssembler::m_last_block_weight);
+    if (Params().IsMWEBNetwork() && BlockAssembler::m_last_block_mweb_weight) obj.pushKV("currentblockmwebweight", *BlockAssembler::m_last_block_mweb_weight);
     if (BlockAssembler::m_last_block_num_txs) obj.pushKV("currentblocktx", *BlockAssembler::m_last_block_num_txs);
     obj.pushKV("difficulty",       (double)GetDifficulty(::ChainActive().Tip()));
     obj.pushKV("networkhashps",    getnetworkhashps().HandleRequest(request));
@@ -630,7 +643,19 @@ static RPCHelpMan getblocktemplate()
                 throw JSONRPCError(RPC_TYPE_ERROR, "Missing data String key for proposal");
 
             CBlock block;
-            if (!DecodeHexBlk(block, dataval.get_str()))
+            // A proposal for an MWEB-active parent carries the extension block, as in
+            // submitblock; before activation the pre-MWEB parser contract is kept.
+            bool mweb_parser = false;
+            if (Params().IsMWEBNetwork()) {
+                mweb_parser = true;
+                CBlockHeader header;
+                if (DecodeHexBlockHeader(header, dataval.get_str())) {
+                    LOCK(cs_main);
+                    const CBlockIndex* prev = LookupBlockIndex(header.hashPrevBlock);
+                    if (prev) mweb_parser = IsMWEBEnabled(prev, Params().GetConsensus());
+                }
+            }
+            if (!DecodeHexBlk(block, dataval.get_str(), mweb_parser ? SERIALIZE_MWEB_FORMAT : 0))
                 throw JSONRPCError(RPC_DESERIALIZATION_ERROR, "Block decode failed");
 
             uint256 hash = block.GetHash();
@@ -730,6 +755,13 @@ static RPCHelpMan getblocktemplate()
         // TODO: Maybe recheck connections/IBD and (if something wrong) send an expires-immediately template to stop miners?
     }
 
+    const bool mweb_active = IsMWEBEnabled(::ChainActive().Tip(), Params().GetConsensus());
+    // Deviation from Litecoin: the "mweb" rule is not required from the client. Pool software
+    // (YIIMP, NOMP, Miningcore, ckpool) asks for the template with the segwit rule only, and YIIMP
+    // asks every coin for a template before it asks a merge-mined coin for aux work: an error here
+    // stops the pool at activation. A client that builds its own block must still append the "mweb"
+    // field of the result, or submitblock refuses the block.
+
     // GBT must be called with 'segwit' set in the rules, where segwit is active.
     // Pepecoin: deviation from Dogecoin 1.21 and Bitcoin, which ask for it always. Segwit is not active
     // on Pepecoin, v1.1.0 never asked for the rule, and pool software such as YIIMP sends none unless its
@@ -788,7 +820,7 @@ static RPCHelpMan getblocktemplate()
 
         UniValue entry(UniValue::VOBJ);
 
-        entry.pushKV("data", EncodeHexTx(tx));
+        entry.pushKV("data", EncodeHexTx(tx, mweb_active ? SERIALIZE_MWEB_FORMAT : 0));
         entry.pushKV("txid", txHash.GetHex());
         entry.pushKV("hash", tx.GetWitnessHash().GetHex());
 
@@ -830,6 +862,8 @@ static RPCHelpMan getblocktemplate()
     UniValue aRules(UniValue::VARR);
     // Pepecoin: list "csv" only where CSV is active (it is not on Pepecoin mainnet and testnet).
     if (pindexPrev->nHeight + 1 >= consensusParams.CSVHeight) aRules.push_back("csv");
+    // Without "!": ckpool refuses a template with a required rule it does not know.
+    if (mweb_active) aRules.push_back("mweb");
     if (!fPreSegWit) aRules.push_back("!segwit");
     UniValue vbavailable(UniValue::VOBJ);
     for (int j = 0; j < (int)Consensus::MAX_VERSION_BITS_DEPLOYMENTS; ++j) {
@@ -910,6 +944,9 @@ static RPCHelpMan getblocktemplate()
     result.pushKV("curtime", pblock->GetBlockTime());
     result.pushKV("bits", strprintf("%08x", pblock->nBits));
     result.pushKV("height", (int64_t)(pindexPrev->nHeight+1));
+
+    if (!pblock->mweb_block.IsNull())
+        result.pushKV("mweb", HexStr(pblock->mweb_block.m_block->Serialized()));
 
     if (!pblocktemplate->vchCoinbaseCommitment.empty()) {
         result.pushKV("default_witness_commitment", HexStr(pblocktemplate->vchCoinbaseCommitment));
@@ -1104,12 +1141,31 @@ static RPCHelpMan submitblock()
 {
     std::shared_ptr<CBlock> blockptr = std::make_shared<CBlock>();
     CBlock& block = *blockptr;
-    if (!DecodeHexBlk(block, request.params[0].get_str())) {
+    const bool mweb_transport = Params().IsMWEBNetwork();
+    bool mweb_parser = mweb_transport;
+    if (mweb_transport) {
+        // Preserve the pre-activation RPC parser contract for a known parent.
+        // Unknown parents must not be treated as inactive: contextual validation
+        // will run again once the parent becomes available.
+        CBlockHeader header;
+        if (DecodeHexBlockHeader(header, request.params[0].get_str())) {
+            LOCK(cs_main);
+            const CBlockIndex* prev = LookupBlockIndex(header.hashPrevBlock);
+            if (prev) mweb_parser = IsMWEBEnabled(prev, Params().GetConsensus());
+        }
+    }
+    if (!DecodeHexBlk(block, request.params[0].get_str(), mweb_parser ? SERIALIZE_MWEB_FORMAT : 0)) {
         throw JSONRPCError(RPC_DESERIALIZATION_ERROR, "Block decode failed");
     }
 
     if (block.vtx.empty() || !block.vtx[0]->IsCoinBase()) {
         throw JSONRPCError(RPC_DESERIALIZATION_ERROR, "Block does not start with a coinbase");
+    }
+
+    if (mweb_transport) {
+        LOCK(cs_main);
+        BlockValidationState state;
+        if (!CheckBlock(block, state, Params().GetConsensus())) return BIP22ValidationResult(state);
     }
 
     uint256 hash = block.GetHash();

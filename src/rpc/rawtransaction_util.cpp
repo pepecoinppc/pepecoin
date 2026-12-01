@@ -118,6 +118,11 @@ CMutableTransaction ConstructTransaction(const UniValue& inputs_in, const UniVal
                 throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, std::string("Invalid Pepecoin address: ") + name_);
             }
 
+            if (boost::get<StealthAddress>(&destination) != nullptr) {
+                // A raw transaction has no MWEB part; an MWEB address here would become an empty script.
+                throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, std::string("MWEB addresses are not supported in raw transactions: ") + name_);
+            }
+
             if (!destinations.insert(destination).second) {
                 throw JSONRPCError(RPC_INVALID_PARAMETER, std::string("Invalid parameter, duplicated address: ") + name_);
             }

@@ -247,14 +247,14 @@ static RPCHelpMan deriveaddresses()
 
     for (int i = range_begin; i <= range_end; ++i) {
         FlatSigningProvider provider;
-        std::vector<CScript> scripts;
+        std::vector<DestinationAddr> scripts;
         if (!desc->Expand(i, key_provider, scripts, provider)) {
             throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, strprintf("Cannot derive script without private keys"));
         }
 
-        for (const CScript &script : scripts) {
+        for (const DestinationAddr& script : scripts) {
             CTxDestination dest;
-            if (!ExtractDestination(script, dest)) {
+            if (!script.ExtractDestination(dest)) {
                 throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, strprintf("Descriptor does not have a corresponding address"));
             }
 
@@ -391,8 +391,7 @@ static RPCHelpMan setmocktime()
     }
     SetMockTime(time);
     if (request.context.Has<NodeContext>()) {
-        const auto& chain_clients = request.context.Get<NodeContext>().chain_clients;
-        for (const auto& chain_client : chain_clients) {
+        for (const auto& chain_client : request.context.Get<NodeContext>().chain_clients) {
             chain_client->setMockTime(time);
         }
     }

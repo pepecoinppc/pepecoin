@@ -291,6 +291,8 @@ enum ServiceFlags : uint64_t {
     // serving the last 288 (2 day) blocks
     // See BIP159 for details on how this is implemented.
     NODE_NETWORK_LIMITED = (1 << 10),
+    // Full-node MWEB transport capability; light-client services are not advertised.
+    NODE_MWEB = (1 << 24),
 
     // Bits 24-31 are reserved for temporary experiments. Just pick a bit that
     // isn't getting used, or one not being used much, and notify the
@@ -336,6 +338,8 @@ ServiceFlags GetDesirableServiceFlags(ServiceFlags services);
 
 /** Set the current IBD status in order to figure out the desirable service flags */
 void SetServiceFlagsIBDCache(bool status);
+/** Whether peers must offer NODE_MWEB: set from the chain tip where MWEB is active. */
+void SetServiceFlagsMWEBActive(bool status);
 
 /** Pepecoin: whether peers must offer NODE_WITNESS (only where segwit can activate) */
 void SetServiceFlagsWitnessDesirable(bool desirable);
@@ -405,7 +409,8 @@ public:
 
 /** getdata message type flags */
 const uint32_t MSG_WITNESS_FLAG = 1 << 30;
-const uint32_t MSG_TYPE_MASK = 0xffffffff >> 2;
+const uint32_t MSG_TYPE_MASK = 0xffffffff >> 3;
+const uint32_t MSG_MWEB_FLAG = 1 << 29;
 
 /** getdata / inv message types.
  * These numbers are defined by the protocol. When adding a new value, be sure
@@ -420,11 +425,17 @@ enum GetDataMsg : uint32_t {
     MSG_FILTERED_BLOCK = 3,                           //!< Defined in BIP37
     MSG_CMPCT_BLOCK = 4,                              //!< Defined in BIP152
     MSG_WITNESS_BLOCK = MSG_BLOCK | MSG_WITNESS_FLAG, //!< Defined in BIP144
+    MSG_MWEB_BLOCK = MSG_BLOCK | MSG_WITNESS_FLAG | MSG_MWEB_FLAG,
+    MSG_MWEB_TX = MSG_TX | MSG_WITNESS_FLAG | MSG_MWEB_FLAG,
     MSG_WITNESS_TX = MSG_TX | MSG_WITNESS_FLAG,       //!< Defined in BIP144
     // MSG_FILTERED_WITNESS_BLOCK is defined in BIP144 as reserved for future
     // use and remains unused.
     // MSG_FILTERED_WITNESS_BLOCK = MSG_FILTERED_BLOCK | MSG_WITNESS_FLAG,
 };
+
+/** Pepecoin: whether the MWEB inventory types are known (set at startup where MWEB is enabled). */
+bool MWEBInvTypesEnabled();
+void SetMWEBInvTypesEnabled(bool enabled);
 
 /** inv message data */
 class CInv
@@ -447,15 +458,17 @@ public:
     bool IsMsgFilteredBlk() const { return type == MSG_FILTERED_BLOCK; }
     bool IsMsgCmpctBlk() const { return type == MSG_CMPCT_BLOCK; }
     bool IsMsgWitnessBlk() const { return type == MSG_WITNESS_BLOCK; }
+    bool IsMsgMWEBBlk() const { return type == MSG_MWEB_BLOCK; }
 
     // Combined-message helper methods
+    // Pepecoin: the MWEB inventory types are known only where MWEB is enabled (SetMWEBInvTypesEnabled).
     bool IsGenTxMsg() const
     {
-        return type == MSG_TX || type == MSG_WTX || type == MSG_WITNESS_TX;
+        return type == MSG_TX || type == MSG_WTX || type == MSG_WITNESS_TX || (type == MSG_MWEB_TX && MWEBInvTypesEnabled());
     }
     bool IsGenBlkMsg() const
     {
-        return type == MSG_BLOCK || type == MSG_FILTERED_BLOCK || type == MSG_CMPCT_BLOCK || type == MSG_WITNESS_BLOCK;
+        return type == MSG_BLOCK || type == MSG_FILTERED_BLOCK || type == MSG_CMPCT_BLOCK || type == MSG_WITNESS_BLOCK || (type == MSG_MWEB_BLOCK && MWEBInvTypesEnabled());
     }
 
     uint32_t type;

@@ -67,6 +67,7 @@ class CBlock : public CBlockHeader
 public:
     // network and disk
     std::vector<CTransactionRef> vtx;
+    MWEB::Block mweb_block;
 
     // memory only
     mutable bool fChecked;
@@ -86,12 +87,17 @@ public:
     {
         READWRITEAS(CBlockHeader, obj);
         READWRITE(obj.vtx);
+        SER_READ(obj, obj.mweb_block.SetNull());
+        if (AllowMWEBFormat(s.GetVersion()) && !obj.vtx.empty() && obj.vtx.back()->IsHogEx()) {
+            READWRITE(obj.mweb_block);
+        }
     }
 
     void SetNull()
     {
         CBlockHeader::SetNull();
         vtx.clear();
+        mweb_block.SetNull();
         fChecked = false;
     }
 

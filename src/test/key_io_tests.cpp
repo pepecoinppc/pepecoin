@@ -5,6 +5,7 @@
 #include <test/data/key_io_invalid.json.h>
 #include <test/data/key_io_valid.json.h>
 
+#include <bech32.h>
 #include <key.h>
 #include <key_io.h>
 #include <script/script.h>
@@ -144,6 +145,47 @@ BOOST_AUTO_TEST_CASE(key_io_invalid)
             BOOST_CHECK_MESSAGE(!privkey.IsValid(), "IsValid privkey in mainnet:" + strTest);
         }
     }
+}
+
+BOOST_AUTO_TEST_CASE(key_io_mweb_short_payload)
+{
+    // Valid checksum, MWEB prefix, no or too little data: not an address, and no exception.
+    const std::string hrp = Params().MWEB_HRP();
+    for (size_t len : {0, 1, 2, 106, 108}) {
+        const std::string addr = bech32::Encode(bech32::Encoding::BECH32, hrp, std::vector<uint8_t>(len, 0));
+        BOOST_CHECK_NO_THROW(BOOST_CHECK(!IsValidDestinationString(addr)));
+    }
+}
+
+static std::string ExampleMWEBAddress()
+{
+    CKey key;
+    key.MakeNewKey(true);
+    const CPubKey pub = key.GetPubKey();
+    std::vector<uint8_t> raw(pub.begin(), pub.end());
+    raw.insert(raw.end(), pub.begin(), pub.end());
+    std::vector<uint8_t> data = {0};
+    ConvertBits<8, 5, true>([&](unsigned char c) { data.push_back(c); }, raw.begin(), raw.end());
+    return bech32::Encode(bech32::Encoding::BECH32, Params().MWEB_HRP(), data);
+}
+
+struct MWEBRegTestingSetup : public BasicTestingSetup {
+    MWEBRegTestingSetup() : BasicTestingSetup(CBaseChainParams::REGTEST, {"-mwebheight=100"}) {}
+};
+
+// As in Litecoin, the version and the two points of an MWEB address are not
+// checked when it is decoded. A valid address survives a round trip.
+BOOST_FIXTURE_TEST_CASE(key_io_mweb_round_trip, MWEBRegTestingSetup)
+{
+    const std::string good = ExampleMWEBAddress();
+    BOOST_CHECK(IsValidDestinationString(good));
+    BOOST_CHECK_EQUAL(EncodeDestination(DecodeDestination(good)), good);
+}
+
+// Pepecoin: where MWEB is not enabled (Pepecoin mainnet), MWEB addresses are not valid destinations.
+BOOST_AUTO_TEST_CASE(key_io_mweb_off_on_mainnet)
+{
+    BOOST_CHECK(!IsValidDestinationString(ExampleMWEBAddress()));
 }
 
 BOOST_AUTO_TEST_SUITE_END()

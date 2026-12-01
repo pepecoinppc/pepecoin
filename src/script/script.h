@@ -6,6 +6,11 @@
 #ifndef BITCOIN_SCRIPT_SCRIPT_H
 #define BITCOIN_SCRIPT_SCRIPT_H
 
+#include <mw/models/crypto/Hash.h>
+static constexpr int MWEB_PEGIN_WITNESS_VERSION = 9;
+static constexpr int MWEB_HOG_ADDR_WITNESS_VERSION = 8;
+static constexpr size_t WITNESS_MWEB_PEGIN_SIZE = 32;
+static constexpr size_t WITNESS_MWEB_HEADERHASH_SIZE = 32;
 #include <crypto/common.h>
 #include <prevector.h>
 #include <serialize.h>
@@ -526,6 +531,8 @@ public:
 
     bool IsPayToScriptHash() const;
     bool IsPayToWitnessScriptHash() const;
+    bool IsMWEBPegin(mw::Hash* kernel_id = nullptr) const;
+    bool IsMWEBHogAddr(mw::Hash* header_hash) const;
     bool IsWitnessProgram(int& version, std::vector<unsigned char>& program) const;
 
     /** Called by IsStandardTx and P2SH/BIP62 VerifyScript (which makes it consensus-critical). */

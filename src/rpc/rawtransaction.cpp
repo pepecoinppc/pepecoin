@@ -4,6 +4,7 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include <chain.h>
+#include <chainparams.h>
 #include <coins.h>
 #include <consensus/validation.h>
 #include <core_io.h>
@@ -40,6 +41,13 @@
 #include <stdint.h>
 
 #include <univalue.h>
+
+// MWEB serialization in raw transaction RPCs only where MWEB is active; elsewhere they are unchanged.
+static int MWEBTransactionRPCFlags()
+{
+    LOCK(cs_main);
+    return IsMWEBEnabled(::ChainActive().Tip(), Params().GetConsensus()) ? SERIALIZE_MWEB_FORMAT : 0;
+}
 
 static void TxToJSON(const CTransaction& tx, const uint256 hashBlock, UniValue& entry)
 {
@@ -312,7 +320,7 @@ static RPCHelpMan gettxoutproof()
         throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, "Not all transactions found in specified or retrieved block");
     }
 
-    CDataStream ssMB(SER_NETWORK, PROTOCOL_VERSION | SERIALIZE_TRANSACTION_NO_WITNESS);
+    CDataStream ssMB(SER_NETWORK, PROTOCOL_VERSION | SERIALIZE_TRANSACTION_NO_WITNESS | SERIALIZE_NO_MWEB);
     CMerkleBlock mb(block, setTxids);
     ssMB << mb;
     std::string strHex = HexStr(ssMB);
@@ -338,7 +346,7 @@ static RPCHelpMan verifytxoutproof()
                 RPCExamples{""},
         [&](const RPCHelpMan& self, const JSONRPCRequest& request) -> UniValue
 {
-    CDataStream ssMB(ParseHexV(request.params[0], "proof"), SER_NETWORK, PROTOCOL_VERSION | SERIALIZE_TRANSACTION_NO_WITNESS);
+    CDataStream ssMB(ParseHexV(request.params[0], "proof"), SER_NETWORK, PROTOCOL_VERSION | SERIALIZE_TRANSACTION_NO_WITNESS | SERIALIZE_NO_MWEB);
     CMerkleBlock merkleBlock;
     ssMB >> merkleBlock;
 
@@ -848,7 +856,7 @@ static RPCHelpMan sendrawtransaction()
     });
 
     CMutableTransaction mtx;
-    if (!DecodeHexTx(mtx, request.params[0].get_str())) {
+    if (!DecodeHexTx(mtx, request.params[0].get_str(), false, true, MWEBTransactionRPCFlags())) {
         throw JSONRPCError(RPC_DESERIALIZATION_ERROR, "TX decode failed. Make sure the tx has at least one input.");
     }
     CTransactionRef tx(MakeTransactionRef(std::move(mtx)));
@@ -858,7 +866,7 @@ static RPCHelpMan sendrawtransaction()
                                              CFeeRate(AmountFromValue(request.params[1]));
 
     int64_t virtual_size = GetVirtualTransactionSize(*tx);
-    CAmount max_raw_tx_fee = max_raw_tx_fee_rate.GetFee(virtual_size);
+    CAmount max_raw_tx_fee = max_raw_tx_fee_rate.GetFeePerK() == 0 ? 0 : max_raw_tx_fee_rate.GetTotalFee(virtual_size, tx->mweb_tx.GetMWEBWeight());
 
     std::string err_string;
     AssertLockNotHeld(cs_main);
@@ -927,7 +935,7 @@ static RPCHelpMan testmempoolaccept()
     }
 
     CMutableTransaction mtx;
-    if (!DecodeHexTx(mtx, request.params[0].get_array()[0].get_str())) {
+    if (!DecodeHexTx(mtx, request.params[0].get_array()[0].get_str(), false, true, MWEBTransactionRPCFlags())) {
         throw JSONRPCError(RPC_DESERIALIZATION_ERROR, "TX decode failed. Make sure the tx has at least one input.");
     }
     CTransactionRef tx(MakeTransactionRef(std::move(mtx)));
@@ -939,7 +947,7 @@ static RPCHelpMan testmempoolaccept()
 
     CTxMemPool& mempool = EnsureMemPool(request.context);
     int64_t virtual_size = GetVirtualTransactionSize(*tx);
-    CAmount max_raw_tx_fee = max_raw_tx_fee_rate.GetFee(virtual_size);
+    CAmount max_raw_tx_fee = max_raw_tx_fee_rate.GetFeePerK() == 0 ? 0 : max_raw_tx_fee_rate.GetTotalFee(virtual_size, tx->mweb_tx.GetMWEBWeight());
 
     UniValue result(UniValue::VARR);
     UniValue result_0(UniValue::VOBJ);

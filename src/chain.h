@@ -10,6 +10,8 @@
 #include <consensus/params.h>
 #include <flatfile.h>
 #include <primitives/block.h>
+#include <mw/models/block/Header.h>
+#include <amount.h>
 #include <primitives/pureheader.h>
 #include <tinyformat.h>
 #include <uint256.h>
@@ -121,6 +123,8 @@ enum BlockStatus: uint32_t {
 
     BLOCK_HAVE_DATA          =    8, //!< full block available in blk*.dat
     BLOCK_HAVE_UNDO          =   16, //!< undo data available in rev*.dat
+    BLOCK_HAVE_MWEB          = (1 << 28),
+    BLOCK_DISCARDED_MUTATED_DATA = (1 << 29), //!< serialization dropped; tx metadata kept so the valid body can be fetched again
     BLOCK_HAVE_MASK          =   BLOCK_HAVE_DATA | BLOCK_HAVE_UNDO,
 
     BLOCK_FAILED_VALID       =   32, //!< stage after last reached validness failed
@@ -180,6 +184,10 @@ public:
     uint32_t nTime{0};
     uint32_t nBits{0};
     uint32_t nNonce{0};
+
+    mw::Header::CPtr mweb_header{nullptr};
+    uint256 hogex_hash;
+    CAmount mweb_amount{0};
 
     //! (memory only) Sequential id assigned to distinguish order in which blocks are received.
     int32_t nSequenceId{0};
@@ -338,6 +346,15 @@ public:
         if (obj.nStatus & (BLOCK_HAVE_DATA | BLOCK_HAVE_UNDO)) READWRITE(VARINT_MODE(obj.nFile, VarIntMode::NONNEGATIVE_SIGNED));
         if (obj.nStatus & BLOCK_HAVE_DATA) READWRITE(VARINT(obj.nDataPos));
         if (obj.nStatus & BLOCK_HAVE_UNDO) READWRITE(VARINT(obj.nUndoPos));
+
+        if (obj.nStatus & BLOCK_HAVE_MWEB) {
+            SER_WRITE(obj, if (!obj.mweb_header) throw std::ios_base::failure("Missing MWEB index header"));
+            READWRITE(obj.mweb_header, obj.hogex_hash);
+            READWRITE(VARINT_MODE(obj.mweb_amount, VarIntMode::NONNEGATIVE_SIGNED));
+        } else {
+            SER_WRITE(obj, if (obj.mweb_header || !obj.hogex_hash.IsNull() || obj.mweb_amount != 0) throw std::ios_base::failure("MWEB index fields without flag"));
+            SER_READ(obj, obj.mweb_header.reset(); obj.hogex_hash.SetNull(); obj.mweb_amount = 0);
+        }
 
         // block header
         READWRITE(obj.nVersion);

@@ -221,6 +221,7 @@ public:
         base58Prefixes[EXT_PUBLIC_KEY] = {0x02, 0xfa, 0xca, 0xfd};
         base58Prefixes[EXT_SECRET_KEY] = {0x02, 0xfa, 0xc3, 0x98};
         bech32_hrp = "pep"; // segwit is not active on Pepecoin
+        mweb_hrp = "pepmweb";
         vSeeds.clear();
         vSeeds.emplace_back("seeds.pepecoin.org");
         vSeeds.emplace_back("seeds.pepeblocks.com");
@@ -269,6 +270,7 @@ public:
         base58Prefixes[EXT_PUBLIC_KEY] = {0x04, 0x35, 0x87, 0xcf};
         base58Prefixes[EXT_SECRET_KEY] = {0x04, 0x35, 0x83, 0x94};
         bech32_hrp = "tpep";
+        mweb_hrp = "tpepmweb";
         vSeeds.clear();
         vSeeds.emplace_back("seeds-testnet.pepecoin.org");
         vSeeds.emplace_back("seeds-testnet.pepeblocks.com");
@@ -674,6 +676,20 @@ public:
         // Dogecoin Core 1.21's regtest test rules: coinbase maturity 240, segwit and CSV active, the
         // BIP heights and deployments. Pepecoin v1.1.0's regtest had maturity 60 and no segwit; Dogecoin
         // made the same move from 1.14 to 1.21 so that the inherited Bitcoin tests apply.
+        // MWEB is off on regtest unless -mwebheight is given (as -segwitheight for segwit): the
+        // inherited tests run without it, and the MWEB tests choose their activation height.
+        {
+            const int64_t mweb_height = args.GetArg("-mwebheight", -1);
+            if (mweb_height >= 0) {
+                // The first MWEB block needs a peg-in, so MWEB cannot start at block 0 or 1.
+                if (mweb_height < 2 || mweb_height >= std::numeric_limits<int>::max()) throw std::runtime_error("Invalid -mwebheight");
+                m_mweb_network = true;
+                consensus.mweb_activation_height = static_cast<int>(mweb_height);
+            }
+            const auto maturity = args.GetArg("-mwebpegoutmaturity", 6);
+            if (maturity != 6 && maturity != 15) throw std::runtime_error("-mwebpegoutmaturity must be 6 or 15");
+            consensus.PEGOUT_MATURITY = maturity;
+        }
         consensus.fPepecoin = true;
         consensus.fValidateAuxpow = true;
         consensus.fAuxpowRequireZeroParentIndex = true;
@@ -710,6 +726,7 @@ public:
         bech32_hrp = "rpep"; // segwit is not active on Pepecoin mainnet
         // Dogecoin Core 1.21 regtest enforces standardness (Pepecoin v1.1.0 did not); the inherited policy tests need it.
         fRequireStandard = true;
+        mweb_hrp = "rpepmweb";
         vSeeds.clear(); vFixedSeeds.clear();
         checkpointData = {{{0, consensus.hashGenesisBlock}}};
         chainTxData = {};

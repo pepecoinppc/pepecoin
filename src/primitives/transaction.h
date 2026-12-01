@@ -10,9 +10,12 @@
 #include <amount.h>
 #include <script/script.h>
 #include <serialize.h>
+#include <mweb/mweb_models.h>
 #include <uint256.h>
 
 #include <tuple>
+#include <boost/optional.hpp>
+#include <boost/variant.hpp>
 
 /**
  * A flag that is ORed into the protocol version to designate that a transaction
@@ -21,6 +24,13 @@
  * or with `ADDRV2_FORMAT`.
  */
 static const int SERIALIZE_TRANSACTION_NO_WITNESS = 0x40000000;
+static const int SERIALIZE_NO_MWEB = 0x20000000;
+// Explicit codec access for disk/format fixtures. No RPC/P2P or validation path
+// sets this flag while MWEB is inactive. Default streams retain the old parser.
+static const int SERIALIZE_MWEB_FORMAT = 0x10000000;
+inline bool AllowMWEBFormat(int version) {
+    return (version & SERIALIZE_MWEB_FORMAT) && !(version & SERIALIZE_NO_MWEB);
+}
 
 /** An outpoint - a combination of a transaction hash and an index n into its vout */
 class COutPoint
@@ -122,6 +132,46 @@ public:
     std::string ToString() const;
 };
 
+typedef boost::variant<COutPoint, mw::Hash> OutputIndex;
+
+/// <summary>
+/// A generic transaction input that could either be an MWEB input hash or a canonical CTxIn.
+/// </summary>
+class CTxInput
+{
+public:
+    CTxInput(mw::Hash output_id)
+        : m_input(std::move(output_id)) {}
+    CTxInput(CTxIn txin)
+        : m_input(std::move(txin)) {}
+
+    bool IsMWEB() const noexcept { return m_input.type() == typeid(mw::Hash); }
+    OutputIndex GetIndex() const noexcept
+    {
+        return IsMWEB() ? OutputIndex{ToMWEB()} : OutputIndex{GetTxIn().prevout};
+    }
+
+    std::string ToString() const
+    {
+        return IsMWEB() ? ToMWEB().ToHex() : GetTxIn().ToString();
+    }
+
+    const mw::Hash& ToMWEB() const noexcept
+    {
+        assert(IsMWEB());
+        return boost::get<mw::Hash>(m_input);
+    }
+
+    const CTxIn& GetTxIn() const noexcept
+    {
+        assert(!IsMWEB());
+        return boost::get<CTxIn>(m_input);
+    }
+
+private:
+    boost::variant<CTxIn, mw::Hash> m_input;
+};
+
 /** An output of a transaction.  It contains the public key that the next input
  * must be able to sign with to claim it.
  */
@@ -165,6 +215,52 @@ public:
     std::string ToString() const;
 };
 
+class CTransaction;
+
+/// <summary>
+/// A generic transaction output that could either be an MWEB output ID or a canonical CTxOut.
+/// </summary>
+class CTxOutput
+{
+public:
+    CTxOutput() = default;
+    CTxOutput(mw::Hash output_id)
+        : m_idx(std::move(output_id)), m_txout(boost::none) {}
+    CTxOutput(OutputIndex idx, CTxOut txout)
+        : m_idx(std::move(idx)), m_txout(std::move(txout)) {}
+
+    bool IsMWEB() const noexcept { return m_idx.type() == typeid(mw::Hash); }
+
+    const OutputIndex& GetIndex() const noexcept { return m_idx; }
+
+    std::string ToString() const
+    {
+        return IsMWEB() ? ToMWEB().ToHex() : GetTxOut().ToString();
+    }
+
+    const mw::Hash& ToMWEB() const noexcept
+    {
+        assert(IsMWEB());
+        return boost::get<mw::Hash>(m_idx);
+    }
+
+    const CTxOut& GetTxOut() const noexcept
+    {
+        assert(!IsMWEB() && !!m_txout);
+        return *m_txout;
+    }
+
+    const CScript& GetScriptPubKey() const noexcept
+    {
+        assert(!IsMWEB());
+        return GetTxOut().scriptPubKey;
+    }
+
+private:
+    OutputIndex m_idx;
+    boost::optional<CTxOut> m_txout;
+};
+
 struct CMutableTransaction;
 
 /**
@@ -187,9 +283,12 @@ struct CMutableTransaction;
 template<typename Stream, typename TxType>
 inline void UnserializeTransaction(TxType& tx, Stream& s) {
     const bool fAllowWitness = !(s.GetVersion() & SERIALIZE_TRANSACTION_NO_WITNESS);
+    const bool fAllowMWEB = AllowMWEBFormat(s.GetVersion());
 
     s >> tx.nVersion;
     unsigned char flags = 0;
+    tx.mweb_tx.SetNull();
+    tx.m_hogEx = false;
     tx.vin.clear();
     tx.vout.clear();
     /* Try to read the vin. In case the dummy is there, this will be read as an empty vector. */
@@ -216,6 +315,21 @@ inline void UnserializeTransaction(TxType& tx, Stream& s) {
             throw std::ios_base::failure("Superfluous witness record");
         }
     }
+    if ((flags & 8) && fAllowMWEB) {
+        /* The MWEB flag is present, and we support MWEB. */
+        flags ^= 8;
+
+        s >> tx.mweb_tx;
+        if (tx.mweb_tx.IsNull()) {
+            if (tx.vout.empty()) {
+                /* It's illegal to include a HogEx with no outputs. */
+                throw std::ios_base::failure("Missing HogEx output");
+            }
+
+            /* If the MWEB flag is set, but there are no MWEB txs, assume HogEx txn. */
+            tx.m_hogEx = true;
+        }
+    }
     if (flags) {
         /* Unknown flag in the serialization */
         throw std::ios_base::failure("Unknown transaction optional data");
@@ -226,6 +340,7 @@ inline void UnserializeTransaction(TxType& tx, Stream& s) {
 template<typename Stream, typename TxType>
 inline void SerializeTransaction(const TxType& tx, Stream& s) {
     const bool fAllowWitness = !(s.GetVersion() & SERIALIZE_TRANSACTION_NO_WITNESS);
+    const bool fAllowMWEB = AllowMWEBFormat(s.GetVersion());
 
     s << tx.nVersion;
     unsigned char flags = 0;
@@ -236,6 +351,12 @@ inline void SerializeTransaction(const TxType& tx, Stream& s) {
             flags |= 1;
         }
     }
+    if (fAllowMWEB) {
+        if (tx.m_hogEx || !tx.mweb_tx.IsNull()) {
+            flags |= 8;
+        }
+    }
+
     if (flags) {
         /* Use extended format in case witnesses are to be serialized. */
         std::vector<CTxIn> vinDummy;
@@ -248,6 +369,9 @@ inline void SerializeTransaction(const TxType& tx, Stream& s) {
         for (size_t i = 0; i < tx.vin.size(); i++) {
             s << tx.vin[i].scriptWitness.stack;
         }
+    }
+    if (flags & 8) {
+        s << tx.mweb_tx;
     }
     s << tx.nLockTime;
 }
@@ -277,6 +401,8 @@ public:
     const std::vector<CTxOut> vout;
     const int32_t nVersion;
     const uint32_t nLockTime;
+    const MWEB::Tx mweb_tx;
+    const bool m_hogEx;
 
 private:
     /** Memory only. */
@@ -338,6 +464,10 @@ public:
 
     std::string ToString() const;
 
+    bool HasMWEBTx() const noexcept { return !mweb_tx.IsNull(); }
+    bool IsMWEBOnly() const noexcept { return HasMWEBTx() && vin.empty() && vout.empty(); }
+    bool IsHogEx() const noexcept { return m_hogEx; }
+
     bool HasWitness() const
     {
         for (size_t i = 0; i < vin.size(); i++) {
@@ -347,6 +477,27 @@ public:
         }
         return false;
     }
+    std::vector<CTxInput> GetInputs() const noexcept;
+
+    /// <summary>
+    /// Constructs a CTxOutput for the specified canonical output.
+    /// </summary>
+    /// <param name="index">The index of the CTxOut. This must be a valid index.</param>
+    /// <returns>The CTxOutput object.</returns>
+    CTxOutput GetOutput(const size_t index) const noexcept;
+
+    /// <summary>
+    /// Constructs a CTxOutput for the specified output.
+    /// </summary>
+    /// <param name="idx">The index of the output. This could either be an output ID or a valid canonical output index.</param>
+    /// <returns>The CTxOutput object.</returns>
+    CTxOutput GetOutput(const OutputIndex& idx) const noexcept;
+
+    /// <summary>
+    /// Builds a vector of CTxOutputs, starting with the canoncial outputs (CTxOut), followed by the MWEB output IDs.
+    /// </summary>
+    /// <returns>A vector of all of the transaction's outputs.</returns>
+    std::vector<CTxOutput> GetOutputs() const noexcept;
 };
 
 /** A mutable version of CTransaction. */
@@ -356,6 +507,8 @@ struct CMutableTransaction
     std::vector<CTxOut> vout;
     int32_t nVersion;
     uint32_t nLockTime;
+    MWEB::Tx mweb_tx;
+    bool m_hogEx{false};
 
     CMutableTransaction();
     explicit CMutableTransaction(const CTransaction& tx);
@@ -380,6 +533,10 @@ struct CMutableTransaction
      * fly, as opposed to GetHash() in CTransaction, which uses a cached result.
      */
     uint256 GetHash() const;
+
+    bool HasMWEBTx() const noexcept { return !mweb_tx.IsNull(); }
+    bool IsMWEBOnly() const noexcept { return HasMWEBTx() && vin.empty() && vout.empty(); }
+    bool IsHogEx() const noexcept { return m_hogEx; }
 
     bool HasWitness() const
     {

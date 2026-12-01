@@ -8,6 +8,7 @@
 
 #include <consensus/consensus.h>
 #include <uint256.h>
+#include <vector>
 #include <limits>
 
 namespace Consensus {
@@ -55,6 +56,13 @@ struct BIP9Deployment {
  * Parameters that influence chain consensus.
  */
 struct Params {
+    // MWEB: off unless a network sets an activation height (none on Pepecoin mainnet and testnet yet).
+    int mweb_activation_height{2147483647};
+    int PEGOUT_MATURITY{6};
+    int mweb_pegout_feature_activation_height{0};
+    int mweb_extradata_feature_activation_height{0};
+    uint256 mweb_input_metadata_grandfather_blockhash;
+    std::vector<uint256> frozen_mweb_output_ids;
     uint256 hashGenesisBlock;
     int nSubsidyHalvingInterval;
     /* Block hash that is excepted from BIP16 enforcement */

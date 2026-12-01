@@ -23,6 +23,8 @@
 
 #include <prevector.h>
 #include <span.h>
+#include <boost/optional.hpp>
+#include <type_traits>
 
 /**
  * The maximum size of a serialized object in bytes or number of elements
@@ -698,6 +700,52 @@ template<typename Stream, typename T> void Unserialize(Stream& os, std::unique_p
 
 
 /**
+ * optional
+ */
+template<typename Stream, typename T> void Serialize(Stream& os, const boost::optional<T>& item);
+template<typename Stream, typename T> void Unserialize(Stream& is, boost::optional<T>& item);
+
+
+template <class T>
+class OptionalPtr
+{
+protected:
+    T& obj;
+
+public:
+    explicit OptionalPtr(T& _obj) : obj(_obj) {}
+
+    template <typename Stream>
+    void Serialize(Stream& os) const
+    {
+        uint8_t is_set = obj != nullptr ? 1 : 0;
+        os << is_set;
+
+        if (is_set == 1) {
+            ::Serialize(os, obj);
+        }
+    }
+
+    template <typename Stream>
+    void Unserialize(Stream& is)
+    {
+        uint8_t is_set = 0;
+        is >> is_set;
+
+        if (is_set == 1) {
+            ::Unserialize(is, obj);
+        }
+    }
+};
+
+template <typename I>
+OptionalPtr<I> WrapOptionalPtr(I& n)
+{
+    return OptionalPtr<I>(n);
+}
+
+
+/**
  * If none of the specialized versions above matched, default to calling member function.
  */
 template<typename Stream, typename T>
@@ -971,12 +1019,69 @@ Serialize(Stream& os, const std::shared_ptr<const T>& p)
     Serialize(os, *p);
 }
 
+// Opt-in only for the two literal libmw types that lack a deserialize ctor.
+// Every existing (pre-MWEB) type retains the original constructor path.
+class RangeProof;
+namespace mw { class Header; class Block; class Transaction; class BlockUndo; }
+class CTransaction;
+template<typename T> struct MwebSharedPtrDefaultRead : std::false_type {};
+template<> struct MwebSharedPtrDefaultRead<RangeProof> : std::true_type {};
+template<> struct MwebSharedPtrDefaultRead<mw::Header> : std::true_type {};
+template<> struct MwebSharedPtrDefaultRead<mw::Block> : std::true_type {};
+template<> struct MwebSharedPtrDefaultRead<mw::Transaction> : std::true_type {};
+template<> struct MwebSharedPtrDefaultRead<mw::BlockUndo> : std::true_type {};
+static_assert(!MwebSharedPtrDefaultRead<CTransaction>::value,
+              "CTransaction must keep its deserialize constructor");
+
 template<typename Stream, typename T>
-void Unserialize(Stream& is, std::shared_ptr<const T>& p)
+void ReadSharedPtr(Stream& is, std::shared_ptr<const T>& p, std::false_type)
 {
     p = std::make_shared<const T>(deserialize, is);
 }
 
+template<typename Stream, typename T>
+void ReadSharedPtr(Stream& is, std::shared_ptr<const T>& p, std::true_type)
+{
+    T obj;
+    is >> obj;
+    p = std::make_shared<const T>(std::move(obj));
+}
+
+template<typename Stream, typename T>
+void Unserialize(Stream& is, std::shared_ptr<const T>& p)
+{
+    ReadSharedPtr(is, p, MwebSharedPtrDefaultRead<T>{});
+}
+
+
+
+/**
+ * optional
+ */
+template <typename Stream, typename T>
+void Serialize(Stream& os, const boost::optional<T>& p)
+{
+    uint8_t is_set = !!p ? 1 : 0;
+    Serialize(os, is_set);
+
+    if (is_set == 1) {
+        Serialize(os, (*p));
+    }
+}
+
+template <typename Stream, typename T>
+void Unserialize(Stream& is, boost::optional<T>& p)
+{
+    uint8_t is_set = 0;
+    Unserialize(is, is_set);
+
+    if (is_set == 1) {
+        T val;
+        Unserialize(is, val);
+
+        p = boost::make_optional(std::move(val));
+    }
+}
 
 
 /**

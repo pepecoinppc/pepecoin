@@ -339,3 +339,37 @@ bool IsOpSuccess(const opcodetype& opcode)
            (opcode >= 141 && opcode <= 142) || (opcode >= 149 && opcode <= 153) ||
            (opcode >= 187 && opcode <= 254);
 }
+
+bool CScript::IsMWEBPegin(mw::Hash* const kernel_id) const
+{
+    int version;
+    std::vector<uint8_t> program;
+    if (IsWitnessProgram(version, program)) {
+        if (version == MWEB_PEGIN_WITNESS_VERSION && program.size() == WITNESS_MWEB_PEGIN_SIZE) {
+            if (kernel_id != nullptr) {
+                *kernel_id = mw::Hash(std::move(program));
+            }
+
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool CScript::IsMWEBHogAddr(mw::Hash* const header_hash) const
+{
+    int version;
+    std::vector<uint8_t> program;
+    if (IsWitnessProgram(version, program)) {
+        if (version == MWEB_HOG_ADDR_WITNESS_VERSION && program.size() == WITNESS_MWEB_HEADERHASH_SIZE) {
+            if (header_hash != nullptr) {
+                *header_hash = mw::Hash(std::move(program));
+            }
+
+            return true;
+        }
+    }
+
+    return false;
+}

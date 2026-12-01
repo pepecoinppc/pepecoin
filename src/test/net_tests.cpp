@@ -792,4 +792,29 @@ BOOST_AUTO_TEST_CASE(pepecoin_desirable_service_flags)
     BOOST_CHECK(!HasAllDesirableServiceFlags(NODE_NETWORK));
 }
 
+BOOST_AUTO_TEST_CASE(mweb_service_selection)
+{
+    struct Reset { ~Reset() { SetServiceFlagsMWEBActive(false); SetServiceFlagsIBDCache(false); } } reset;
+    for (bool ibd_done : {false, true}) {
+        SetServiceFlagsIBDCache(ibd_done);
+        const auto legacy = ServiceFlags((ibd_done ? NODE_NETWORK_LIMITED : NODE_NETWORK) | NODE_WITNESS);
+        const auto capable = ServiceFlags(legacy | NODE_MWEB);
+        SetServiceFlagsMWEBActive(false);
+        BOOST_CHECK(HasAllDesirableServiceFlags(legacy));
+        SetServiceFlagsMWEBActive(true);
+        BOOST_CHECK(!HasAllDesirableServiceFlags(legacy));
+        BOOST_CHECK(HasAllDesirableServiceFlags(capable));
+        for (auto type : {ConnectionType::INBOUND, ConnectionType::MANUAL, ConnectionType::FEELER,
+                          ConnectionType::OUTBOUND_FULL_RELAY, ConnectionType::BLOCK_RELAY, ConnectionType::ADDR_FETCH}) {
+            CNode node(0, capable, 0, INVALID_SOCKET, CAddress{}, 0, 0, CAddress{}, std::string{}, type);
+            bool automatic = type == ConnectionType::OUTBOUND_FULL_RELAY || type == ConnectionType::BLOCK_RELAY || type == ConnectionType::ADDR_FETCH;
+            BOOST_CHECK_EQUAL(node.ExpectServicesFromConn(), automatic);
+            BOOST_CHECK_EQUAL(node.ExpectServicesFromConn() && !HasAllDesirableServiceFlags(legacy), automatic);
+            BOOST_CHECK(!(node.ExpectServicesFromConn() && !HasAllDesirableServiceFlags(capable)));
+        }
+        SetServiceFlagsMWEBActive(false); // e.g. a reorg below activation
+        BOOST_CHECK(HasAllDesirableServiceFlags(legacy));
+    }
+}
+
 BOOST_AUTO_TEST_SUITE_END()

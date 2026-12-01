@@ -4,6 +4,7 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include <rpc/server.h>
+#include <chainparams.h>
 
 #include <rpc/util.h>
 #include <shutdown.h>
@@ -508,9 +509,11 @@ void RPCRunLater(const std::string& name, std::function<void()> func, int64_t nS
 
 int RPCSerializationFlags()
 {
-    int flag = 0;
-    if (gArgs.GetArg("-rpcserialversion", DEFAULT_RPC_SERIALIZE_VERSION) == 0)
-        flag |= SERIALIZE_TRANSACTION_NO_WITNESS;
+    const bool mweb = Params().IsMWEBNetwork();
+    const int version = gArgs.GetArg("-rpcserialversion", mweb ? 2 : DEFAULT_RPC_SERIALIZE_VERSION);
+    int flag = mweb && version >= 2 ? SERIALIZE_MWEB_FORMAT : 0;
+    if (mweb && version < 2) flag |= SERIALIZE_NO_MWEB;
+    if (version == 0) flag |= SERIALIZE_TRANSACTION_NO_WITNESS;
     return flag;
 }
 

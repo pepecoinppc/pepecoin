@@ -5,6 +5,7 @@
 #include <blockencodings.h>
 #include <chainparams.h>
 #include <consensus/merkle.h>
+#include <consensus/validation.h>
 #include <pow.h>
 #include <primitives/pureheader.h>
 #include <streams.h>
@@ -53,6 +54,23 @@ static CBlock BuildBlockTestCase() {
 // Number of shared use_counts we expect for a tx we haven't touched
 // (block + mempool + our copy from the GetSharedTx call)
 constexpr long SHARED_TX_OFFSET{3};
+
+BOOST_AUTO_TEST_CASE(MWEBFailureIsNotShortIDCollision)
+{
+    CTxMemPool pool;
+    const CBlock block = BuildBlockTestCase();
+    for (const std::string reason : {"bad-blk-mweb", "bad-mweb-empty-pegout", "bad-mweb-empty-extradata", "bad-txnmrklroot", "bad-txns-duplicate"}) {
+        PartiallyDownloadedBlock partial(&pool);
+        CBlockHeaderAndShortTxIDs compact(block, true);
+        BOOST_REQUIRE(partial.InitData(compact, extra_txn) == READ_STATUS_OK);
+        partial.m_check_block_mock = [reason](const CBlock&, BlockValidationState& state, const Consensus::Params&, bool, bool) {
+            return state.Invalid(BlockValidationResult::BLOCK_MUTATED, reason);
+        };
+        CBlock reconstructed;
+        const auto expected = reason.find("mweb") != std::string::npos ? READ_STATUS_CHECKBLOCK_FAILED : READ_STATUS_FAILED;
+        BOOST_CHECK(partial.FillBlock(reconstructed, {block.vtx[1], block.vtx[2]}) == expected);
+    }
+}
 
 BOOST_AUTO_TEST_CASE(SimpleRoundTripTest)
 {

@@ -10,8 +10,10 @@
 #include <net.h>
 
 #include <banman.h>
+#include <chainparams.h>
 #include <clientversion.h>
 #include <consensus/consensus.h>
+static_assert(MAX_PROTOCOL_MESSAGE_LENGTH_WITH_MWEB > MAX_BLOCK_SERIALIZED_SIZE_WITH_MWEB, "MWEB transport bound must exceed disk block bound");
 #include <crypto/sha256.h>
 #include <net_permissions.h>
 #include <netbase.h>
@@ -720,7 +722,7 @@ int V1TransportDeserializer::readHeader(const char *pch, unsigned int nBytes)
     }
 
     // reject messages larger than MAX_SIZE or MAX_PROTOCOL_MESSAGE_LENGTH
-    if (hdr.nMessageSize > MAX_SIZE || hdr.nMessageSize > MAX_PROTOCOL_MESSAGE_LENGTH) {
+    if (hdr.nMessageSize > MAX_SIZE || hdr.nMessageSize > (Params().IsMWEBNetwork() ? MAX_PROTOCOL_MESSAGE_LENGTH_WITH_MWEB : MAX_PROTOCOL_MESSAGE_LENGTH)) {
         LogPrint(BCLog::NET, "HEADER ERROR - SIZE (%s, %u bytes), peer=%d\n", hdr.GetCommand(), hdr.nMessageSize, m_node_id);
         return -1;
     }
