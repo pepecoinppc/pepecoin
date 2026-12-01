@@ -9,6 +9,8 @@
 
 #include <boost/test/unit_test.hpp>
 #include <fstream>
+#include <sstream>
+#include <test/data/pepecoin_difficulty_oracle.raw.h>
 
 #include <auxpow.h>
 #include <dogecoin.h>
@@ -188,7 +190,10 @@ BOOST_AUTO_TEST_CASE(pepecoin_difficulty_differential)
     // bits). The committed file is a sample of the 24192-row oracle that keeps every row near the era
     // boundaries (1000, 1250, 42000) and the 145000 rule; PEPECOIN_DIFFICULTY_ORACLE names the full one.
     const char* oracle_path = std::getenv("PEPECOIN_DIFFICULTY_ORACLE");
-    std::ifstream oracle(oracle_path ? oracle_path : "test/data/pepecoin_difficulty_oracle.tsv"); // run from src/
+    std::ifstream oracle_file;
+    std::istringstream oracle_sample(std::string(std::begin(pepecoin_difficulty_oracle_raw), std::end(pepecoin_difficulty_oracle_raw)));
+    if (oracle_path) oracle_file.open(oracle_path);
+    std::istream& oracle = oracle_path ? static_cast<std::istream&>(oracle_file) : oracle_sample;
     BOOST_REQUIRE(oracle.good());
     std::vector<CBlockIndex> chain(145002);
     for (size_t i=0; i<chain.size(); ++i) {
