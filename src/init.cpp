@@ -983,7 +983,7 @@ bool AppInitParameterInteraction(const ArgsManager& args)
     if (network == CBaseChainParams::SIGNET) {
         // Dogecoin: Signet requires a challenge, but we can't halt when constructing the chainparams as they're constructed even if not used.
         if (!args.IsArgSet("-signetchallenge")) {
-            return InitError(_("-signetchallenge must be specified when using -signet on Dogecoin as no default Signet is available."));
+            return InitError(_("-signetchallenge must be specified when using -signet on Pepecoin as no default Signet is available."));
         }
         LogPrintf("Signet derived magic (message start): %s\n", HexStr(chainparams.MessageStart()));
     }

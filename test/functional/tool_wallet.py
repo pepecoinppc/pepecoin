@@ -76,7 +76,7 @@ class ToolWalletTest(BitcoinTestFramework):
         locked_dir = os.path.join(self.options.tmpdir, "node0", "regtest", "wallets")
         error = 'Error initializing wallet database environment "{}"!'.format(locked_dir)
         if self.options.descriptors:
-            error = "SQLiteDatabase: Unable to obtain an exclusive lock on the database, is it being used by another dogecoind?"
+            error = "SQLiteDatabase: Unable to obtain an exclusive lock on the database, is it being used by another pepecoind?"
         self.assert_raises_tool_error(
             error,
             '-wallet=' + self.default_wallet_name,

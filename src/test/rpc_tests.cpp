@@ -182,7 +182,7 @@ BOOST_AUTO_TEST_CASE(rpc_format_monetary_values_uint256)
     // Verify the simple zero case
     const arith_uint256 zero = UintToArith256(uint256S("0x0000000000000000000000000000000000000000000000000000000000000000"));
     BOOST_CHECK_EQUAL(ValueFromAmount(zero).write(), "0.00000000");
-    // Verify a number greater than 2^64 to prove that works. This is (2 ^ 72) - 1 Koinu (as in, 1*10^-8)
+    // Verify a number greater than 2^64 to prove that works. This is (2 ^ 72) - 1 Ribbit (as in, 1*10^-8)
     const arith_uint256 largeQuantity = UintToArith256(uint256S("0x0000000000000000000000000000000000000000000000ffffffffffffffffff"));
     BOOST_CHECK_EQUAL(ValueFromAmount(largeQuantity).write(), "47223664828696.45213695");
 
