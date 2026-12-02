@@ -1,13 +1,14 @@
 // Copyright (c) 2009-2010 Satoshi Nakamoto
-// Copyright (c) 2009-2013 The Bitcoin developers
+// Copyright (c) 2009-2018 The Bitcoin Core developers
+// Copyright (c) 2021 The Dogecoin developers
 // Distributed under the MIT/X11 software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #ifndef BITCOIN_PRIMITIVES_PUREHEADER_H
 #define BITCOIN_PRIMITIVES_PUREHEADER_H
 
-#include "serialize.h"
-#include "uint256.h"
+#include <serialize.h>
+#include <uint256.h>
 
 /**
  * A block header without auxpow information.  This "intermediate step"
@@ -18,12 +19,15 @@
  */
 class CPureBlockHeader
 {
-public:
-    /* Modifiers to the version.  */
-    static const int32_t VERSION_AUXPOW = (1 << 8);
+private:
 
     /** Bits above are reserved for the auxpow chain ID.  */
     static const int32_t VERSION_CHAIN_START = (1 << 16);
+
+public:
+
+    /* Modifiers to the version.  */
+    static const int32_t VERSION_AUXPOW = (1 << 8);
 
     // header
     int32_t nVersion;
@@ -38,18 +42,7 @@ public:
         SetNull();
     }
 
-    ADD_SERIALIZE_METHODS;
-
-    template <typename Stream, typename Operation>
-    inline void SerializationOp(Stream& s, Operation ser_action)
-    {
-        READWRITE(this->nVersion);
-        READWRITE(hashPrevBlock);
-        READWRITE(hashMerkleRoot);
-        READWRITE(nTime);
-        READWRITE(nBits);
-        READWRITE(nNonce);
-    }
+    SERIALIZE_METHODS(CPureBlockHeader, obj) { READWRITE(obj.nVersion, obj.hashPrevBlock, obj.hashMerkleRoot, obj.nTime, obj.nBits, obj.nNonce); }
 
     void SetNull()
     {
@@ -67,7 +60,6 @@ public:
     }
 
     uint256 GetHash() const;
-
     uint256 GetPoWHash() const;
 
     int64_t GetBlockTime() const
@@ -124,7 +116,7 @@ public:
 
     /**
      * Check if the auxpow flag is set in the version.
-     * @return True if this block version is marked as auxpow.
+     * @return True iff this block version is marked as auxpow.
      */
     inline bool IsAuxpow() const
     {
@@ -145,12 +137,12 @@ public:
 
     /**
      * Check whether this is a "legacy" block without chain ID.
-     * @return True if it is.
+     * @return True iff it is.
      */
     inline bool IsLegacy() const
     {
         return nVersion == 1
-            // Pepecoin: We have a random v2 block with no AuxPoW, treat as legacy
+            // Dogecoin: We have a random v2 block with no AuxPoW, treat as legacy
             || (nVersion == 2 && GetChainId() == 0);
     }
 };
