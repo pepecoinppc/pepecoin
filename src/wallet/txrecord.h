@@ -37,20 +37,20 @@ struct WalletTxStatus
     };
 
     /// Transaction counts towards available balance
-    bool countsForBalance;
+    bool countsForBalance{false};
     /// Sorting key based on status
     std::string sortKey;
 
     /** @name Generated (mined) transactions
        @{*/
-    int matures_in;
+    int matures_in{0};
     /**@}*/
 
     /** @name Reported status
        @{*/
-    Status status;
-    int64_t depth;
-    int64_t open_for; /**< Timestamp if status==OpenUntilDate, otherwise number
+    Status status{Unconfirmed};
+    int64_t depth{0};
+    int64_t open_for{0}; /**< Timestamp if status==OpenUntilDate, otherwise number
                       of additional blocks that need to be mined before
                       finalization */
     /**@}*/
@@ -58,25 +58,15 @@ struct WalletTxStatus
     /** Current block hash (to know whether cached status is still valid) */
     uint256 m_cur_block_hash{};
 
-    bool needsUpdate;
+    bool needsUpdate{true};
 };
 
 class WalletTxRecord
 {
 public:
-    WalletTxRecord(const CWallet* pWallet, const CWalletTx* wtx, const OutputIndex& output_index)
-        : m_pWallet(pWallet), m_wtx(wtx)
-    {
-        if (output_index.type() == typeid(mw::Hash)) {
-            index = boost::make_optional(boost::get<mw::Hash>(output_index));
-        } else {
-            index = boost::make_optional((int)boost::get<COutPoint>(output_index).n);
-        }
-    }
-    WalletTxRecord(const CWallet* pWallet, const CWalletTx* wtx, const PegoutIndex& pegout_index)
-        : m_pWallet(pWallet), m_wtx(wtx), index(boost::make_optional(pegout_index)) {}
-    WalletTxRecord(const CWallet* pWallet, const CWalletTx* wtx)
-        : m_pWallet(pWallet), m_wtx(wtx), index(boost::none) {}
+    WalletTxRecord(const CWallet* pWallet, const CWalletTx* wtx, const OutputIndex& output_index);
+    WalletTxRecord(const CWallet* pWallet, const CWalletTx* wtx, const PegoutIndex& pegout_index);
+    WalletTxRecord(const CWallet* pWallet, const CWalletTx* wtx);
 
     static const int RecommendedNumConfirmations = 6;
 
@@ -122,6 +112,13 @@ private:
 
     // The actual CWalletTx
     const CWalletTx* m_wtx;
+
+    // Deviation from Litecoin: the GUI keeps records after the wallet erases the
+    // CWalletTx (removeprunedfunds; its CT_DELETED notification is queued), so the
+    // hash and time are copies, and m_wtx is looked up again under cs_wallet
+    // before it is read from the GUI.
+    uint256 m_tx_hash;
+    int64_t m_tx_time;
 
     // The index of the transaction component this record is for.
     boost::optional<boost::variant<int, mw::Hash, PegoutIndex>> index;

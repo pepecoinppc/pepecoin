@@ -196,7 +196,8 @@ public:
     {
         LOCK(m_wallet->cs_wallet);
 
-        auto output_type = OutputType::BECH32;
+        // Pepecoin (deviation from Litecoin): legacy where segwit is not active (pepetest).
+        auto output_type = SegwitOutputsAllowed() ? OutputType::BECH32 : OutputType::LEGACY;
         auto reserve_dest = std::make_shared<ReserveDestination>(m_wallet.get(), output_type);
         if (reserve_dest->GetReservedDestination(dest, false)) {
             return reserve_dest;

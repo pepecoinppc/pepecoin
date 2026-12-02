@@ -69,7 +69,22 @@ void TxList::List(std::vector<WalletTxRecord>& tx_records, const CWalletTx& wtx,
     if (nNet > 0 || wtx.IsCoinBase() || wtx.IsHogEx()) {
         // Credit
         List_Credit(tx_records, wtx, filter_ismine);
-    } else if (IsAllFromMe(wtx)) {
+        return;
+    }
+
+    // Deviation from Litecoin: debit, self-send and mixed records are marked as involving a
+    // watch-only address when any input or output is watch-only, as in Bitcoin Core's
+    // TransactionRecord, so the GUI's watch-only icon and filter keep working for sends.
+    bool involves_watch_address = false;
+    for (const CTxInput& input : wtx.GetInputs()) {
+        if (m_wallet.IsMine(input) & ISMINE_WATCH_ONLY) involves_watch_address = true;
+    }
+    for (const CTxOutput& output : wtx.GetOutputs()) {
+        if (m_wallet.IsMine(output) & ISMINE_WATCH_ONLY) involves_watch_address = true;
+    }
+    const size_t first_record = tx_records.size();
+
+    if (IsAllFromMe(wtx)) {
         if (IsAllToMe(wtx)) {
             // Payment to Self
             List_SelfSend(tx_records, wtx, filter_ismine);
@@ -83,6 +98,10 @@ void TxList::List(std::vector<WalletTxRecord>& tx_records, const CWalletTx& wtx,
         tx_record.type = WalletTxRecord::Type::Other;
         tx_record.debit = nNet;
         tx_records.push_back(std::move(tx_record));
+    }
+
+    for (size_t i = first_record; i < tx_records.size(); i++) {
+        tx_records[i].involvesWatchAddress = involves_watch_address;
     }
 }
 
