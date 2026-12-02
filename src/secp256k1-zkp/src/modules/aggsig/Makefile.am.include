@@ -1,0 +1,5 @@
+include_HEADERS += include/secp256k1_aggsig.h
+noinst_HEADERS += src/modules/aggsig/main_impl.h
+noinst_HEADERS += src/modules/aggsig/tests_impl.h
+# Pepecoin (deviation from Litecoin): no bench_aggsig program; its source, src/bench_aggsig.c, is not in
+# Litecoin's secp256k1-zkp, and listing it made "make dist" fail.
