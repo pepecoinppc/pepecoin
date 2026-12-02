@@ -1,11 +1,14 @@
-// Copyright (c) 2026 The Pepecoin Core developers
-// Distributed under the MIT software license, see the accompanying
-// file COPYING or http://www.opensource.org/licenses/mit-license.php.
+/* Copyright (c) 2026 The Pepecoin Core developers
+ * Distributed under the MIT software license, see the accompanying
+ * file COPYING or http://www.opensource.org/licenses/mit-license.php.
+ */
 
-// Pepecoin: secp256k1-zkp (used by libmw for MWEB) is linked next to the consensus secp256k1. Its
-// symbols get the pepemw_ prefix so that they never replace the consensus library's functions.
-// Included (-include) when building secp256k1-zkp and libmw. Generated from the names in
-// src/secp256k1-zkp (every identifier starting with secp256k1_, and CURVE_B).
+/* Pepecoin: secp256k1-zkp (used by libmw for MWEB) is linked next to the consensus secp256k1. Its
+ * symbols get the pepemw_ prefix so that they never replace the consensus library's functions.
+ * Included (-include) when building secp256k1-zkp and libmw. Generated from the names in
+ * src/secp256k1-zkp (every identifier starting with secp256k1_, and CURVE_B). C90 comments: the
+ * zkp library is compiled as C89.
+ */
 
 #ifndef PEPECOIN_SECP256K1_ZKP_PREFIX_H
 #define PEPECOIN_SECP256K1_ZKP_PREFIX_H
@@ -488,7 +491,7 @@
 #define secp256k1_xonly_pubkey_tweak_add pepemw_secp256k1_xonly_pubkey_tweak_add
 #define secp256k1_xonly_pubkey_tweak_add_check pepemw_secp256k1_xonly_pubkey_tweak_add_check
 
-// The one global of secp256k1-zkp whose name does not start with secp256k1_.
+/* The one global of secp256k1-zkp whose name does not start with secp256k1_. */
 #define CURVE_B pepemw_CURVE_B
 
-#endif // PEPECOIN_SECP256K1_ZKP_PREFIX_H
+#endif /* PEPECOIN_SECP256K1_ZKP_PREFIX_H */

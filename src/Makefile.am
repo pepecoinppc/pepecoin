@@ -330,7 +330,6 @@ libbitcoin_server_a_SOURCES = \
   interfaces/node.cpp \
   miner.cpp \
   mweb/mweb_node.cpp \
-  mweb/mweb_policy.cpp \
   mweb/mweb_miner.cpp \
   net.cpp \
   net_processing.cpp \
@@ -536,6 +535,8 @@ libbitcoin_common_a_SOURCES = \
   key.cpp \
   key_io.cpp \
   merkleblock.cpp \
+  mweb/mweb_check.cpp \
+  mweb/mweb_policy.cpp \
   netaddress.cpp \
   netbase.cpp \
   net_permissions.cpp \
