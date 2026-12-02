@@ -14,6 +14,7 @@
 #include <qt/guiutil.h>
 #include <qt/optionsmodel.h>
 
+#include <chainparams.h>
 #include <interfaces/node.h>
 #include <validation.h> // for DEFAULT_SCRIPTCHECK_THREADS and MAX_SCRIPTCHECK_THREADS
 #include <netbase.h>
@@ -136,6 +137,11 @@ OptionsDialog::OptionsDialog(QWidget *parent, bool enableWallet) :
         ui->minimizeToTray->setEnabled(false);
     }
 
+    // Pepecoin (deviation from Litecoin): no MWEB features where MWEB is not enabled (mainnet, testnet).
+    if (!gArgs.IsArgSet("-debug") || !Params().IsMWEBNetwork()) {
+        ui->mwebFeatures->setVisible(false);
+    }
+
     GUIUtil::handleCloseWindowShortcut(this);
 }
 
@@ -211,6 +217,7 @@ void OptionsDialog::setMapper()
     /* Wallet */
     mapper->addMapping(ui->spendZeroConfChange, OptionsModel::SpendZeroConfChange);
     mapper->addMapping(ui->coinControlFeatures, OptionsModel::CoinControlFeatures);
+    mapper->addMapping(ui->mwebFeatures, OptionsModel::MWEBFeatures);
 
     /* Network */
     mapper->addMapping(ui->mapPortUpnp, OptionsModel::MapPortUPnP);

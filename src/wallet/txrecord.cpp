@@ -13,6 +13,22 @@
 
 using namespace std::chrono;
 
+WalletTxRecord::WalletTxRecord(const CWallet* pWallet, const CWalletTx* wtx, const OutputIndex& output_index)
+    : m_pWallet(pWallet), m_wtx(wtx), m_tx_hash(wtx->GetHash()), m_tx_time(wtx->GetTxTime())
+{
+    if (output_index.type() == typeid(mw::Hash)) {
+        index = boost::make_optional(boost::get<mw::Hash>(output_index));
+    } else {
+        index = boost::make_optional((int)boost::get<COutPoint>(output_index).n);
+    }
+}
+
+WalletTxRecord::WalletTxRecord(const CWallet* pWallet, const CWalletTx* wtx, const PegoutIndex& pegout_index)
+    : m_pWallet(pWallet), m_wtx(wtx), m_tx_hash(wtx->GetHash()), m_tx_time(wtx->GetTxTime()), index(boost::make_optional(pegout_index)) {}
+
+WalletTxRecord::WalletTxRecord(const CWallet* pWallet, const CWalletTx* wtx)
+    : m_pWallet(pWallet), m_wtx(wtx), m_tx_hash(wtx->GetHash()), m_tx_time(wtx->GetTxTime()), index(boost::none) {}
+
 bool WalletTxRecord::UpdateStatusIfNeeded(const uint256& block_hash)
 {
     assert(!block_hash.IsNull());
@@ -25,6 +41,12 @@ bool WalletTxRecord::UpdateStatusIfNeeded(const uint256& block_hash)
     // Try locking the wallet
     TRY_LOCK(m_pWallet->cs_wallet, locked_wallet);
     if (!locked_wallet) {
+        return false;
+    }
+
+    // Deviation from Litecoin: the transaction may have been erased since this record was made.
+    m_wtx = m_pWallet->GetWalletTx(m_tx_hash);
+    if (m_wtx == nullptr) {
         return false;
     }
 
@@ -105,30 +127,33 @@ bool WalletTxRecord::UpdateStatusIfNeeded(const uint256& block_hash)
 
 const uint256& WalletTxRecord::GetTxHash() const
 {
-    assert(m_wtx != nullptr);
-    return m_wtx->GetHash();
+    return m_tx_hash;
 }
 
 std::string WalletTxRecord::GetTxString() const
 {
-    assert(m_wtx != nullptr);
+    // Deviation from Litecoin: look the transaction up again, it may have been erased.
+    LOCK(m_pWallet->cs_wallet);
+    const CWalletTx* wtx = m_pWallet->GetWalletTx(m_tx_hash);
+    if (wtx == nullptr) {
+        return std::string();
+    }
 
-    if (m_wtx->IsPartialMWEB()) {
-        if (m_wtx->mweb_wtx_info->received_coin) {
-            const mw::Coin& received_coin = *m_wtx->mweb_wtx_info->received_coin;
+    if (wtx->IsPartialMWEB()) {
+        if (wtx->mweb_wtx_info->received_coin) {
+            const mw::Coin& received_coin = *wtx->mweb_wtx_info->received_coin;
             return strprintf("MWEB Output(ID=%s, amount=%d)", received_coin.output_id.ToHex(), received_coin.amount);
-        } else if (m_wtx->mweb_wtx_info->spent_input) {
-            return strprintf("MWEB Input(ID=%s)\n", m_wtx->mweb_wtx_info->spent_input->ToHex());
+        } else if (wtx->mweb_wtx_info->spent_input) {
+            return strprintf("MWEB Input(ID=%s)\n", wtx->mweb_wtx_info->spent_input->ToHex());
         }
     }
 
-    return m_wtx->tx->ToString();
+    return wtx->tx->ToString();
 }
 
 int64_t WalletTxRecord::GetTxTime() const
 {
-    assert(m_wtx != nullptr);
-    return m_wtx->GetTxTime();
+    return m_tx_time;
 }
 
 std::string WalletTxRecord::GetComponentIndex() const
