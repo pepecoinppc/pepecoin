@@ -1,110 +1,80 @@
-<h1 align="center">
-<img src="https://i.imgur.com/DDkfI9i.png" alt="Pepecoin" width="300"/>
-<br/><br/>
-Pepecoin Core [PEPE, Ᵽ]
-</h1>
+Bitcoin Core integration/staging tree
+=====================================
 
-Select language: EN | [CN](./README_zh_CN.md) | [PT](./README_pt_BR.md) | [FA](./README_fa_IR.md) | [VI](./README_vi_VN.md) | [FR](./README_fr_FR.md) | [JA](./README_ja_JP.md) | [DE](./README_de_DE.md)
+https://bitcoincore.org
 
-Pepecoin is a community focused cryptocurrency created by one of the original Dogecoin shibes from 2013. It was created for one purpose, to create a new and fun community just like the original Dogecoin community.
+What is Bitcoin?
+----------------
 
-Unlike all iterations before it, Pepecoin is a layer 1 coin. This means there are no liquidity pools to drain, no blacklisting wallets, and no confusing smart contracts. Pepecoin is a simple blockchain.
+Bitcoin is an experimental digital currency that enables instant payments to
+anyone, anywhere in the world. Bitcoin uses peer-to-peer technology to operate
+with no central authority: managing transactions and issuing money are carried
+out collectively by the network. Bitcoin Core is the name of open source
+software which enables the use of this currency.
 
-The Pepecoin Core software allows anyone to operate a node in the Pepecoin blockchain networks and uses the Scrypt hashing method for Proof of Work. It is adapted from Dogecoin Core, Bitcoin Core, and other cryptocurrencies.
+For more information, as well as an immediately usable, binary version of
+the Bitcoin Core software, see https://bitcoincore.org/en/download/, or read the
+[original whitepaper](https://bitcoincore.org/bitcoin.pdf).
 
-For information about the default fees used on the Pepecoin network, please
-refer to the [fee recommendation](doc/fee-recommendation.md).
+License
+-------
 
-**Website:** [pepecoin.org](https://pepecoin.org)
+Bitcoin Core is released under the terms of the MIT license. See [COPYING](COPYING) for more
+information or see https://opensource.org/licenses/MIT.
 
-## Dogecoin Differences
+Development Process
+-------------------
 
-Pepecoin is a fork of Dogecoin. For the sake of familiarity, we will attempt to keep Pepecoin similar to Dogecoin.
+The `master` branch is regularly built (see `doc/build-*.md` for instructions) and tested, but it is not guaranteed to be
+completely stable. [Tags](https://github.com/bitcoin/bitcoin/tags) are created
+regularly from release branches to indicate new official, stable release versions of Bitcoin Core.
 
-Changes:
+The https://github.com/bitcoin-core/gui repository is used exclusively for the
+development of the GUI. Its master branch is identical in all monotree
+repositories. Release branches and tags do not exist, so please do not fork
+that repository unless it is for development reasons.
 
-* Addresses start with `P` instead of `D`
-* BIPS features will start block 1000
-* AuxPow starts at block 42,000 (Chain ID: 63)
-* GUI themed for Pepecoin
+The contribution workflow is described in [CONTRIBUTING.md](CONTRIBUTING.md)
+and useful hints for developers can be found in [doc/developer-notes.md](doc/developer-notes.md).
 
-## Usage 💻
+Testing
+-------
 
-To start your journey with Pepecoin Core, see the [installation guide](INSTALL.md) and the [getting started](doc/getting-started.md) tutorial.
+Testing and code review is the bottleneck for development; we get more pull
+requests than we can review and test on short notice. Please be patient and help out by testing
+other people's pull requests, and remember this is a security-critical project where any mistake might cost people
+lots of money.
 
-The JSON-RPC API provided by Pepecoin Core is self-documenting and can be browsed with `pepecoin-cli help`, while detailed information for each command can be viewed with `pepecoin-cli help <command>`. Alternatively, see the [Bitcoin Core documentation](https://developer.bitcoin.org/reference/rpc/) - which implement a similar protocol - to get a browsable version.
+### Automated Testing
 
-### Ports
+Developers are strongly encouraged to write [unit tests](src/test/README.md) for new code, and to
+submit new unit tests for old code. Unit tests can be compiled and run
+(assuming they weren't disabled in configure) with: `make check`. Further details on running
+and extending unit tests can be found in [/src/test/README.md](/src/test/README.md).
 
-Pepecoin Core by default uses port `33874` for peer-to-peer communication that
-is needed to synchronize the "mainnet" blockchain and stay informed of new
-transactions and blocks. Additionally, a JSONRPC port can be opened, which
-defaults to port `33873` for mainnet nodes. It is strongly recommended to not
-expose RPC ports to the public internet.
+There are also [regression and integration tests](/test), written
+in Python, that are run automatically on the build server.
+These tests can be run (if the [test dependencies](/test) are installed) with: `test/functional/test_runner.py`
 
-| Function | mainnet | testnet | regtest |
-| :------- | ------: | ------: | ------: |
-| P2P      |   33874 |   44874 |   18444 |
-| RPC      |   33873 |   44873 |   18332 |
+The Travis CI system makes sure that every pull request is built for Windows, Linux, and macOS, and that unit/sanity tests are run automatically.
 
-## Ongoing development 💻
+### Manual Quality Assurance (QA) Testing
 
-Pepecoin Core is an open source and community driven software. The development
-process is open and publicly visible; anyone can see, discuss and work on the
-software.
+Changes should be tested by somebody other than the developer who wrote the
+code. This is especially important for large or high-risk changes. It is useful
+to add a test plan to the pull request description if testing the changes is
+not straightforward.
 
-Main development resources:
+Translations
+------------
 
-* [GitHub Projects](https://github.com/pepecoinppc/pepecoin/projects) is used to
-  follow planned and in-progress work for upcoming releases.
-* [GitHub Discussion](https://github.com/pepecoinppc/pepecoin/discussions) is used
-  to discuss features, planned and unplanned, related to both the development of
-  the Pepecoin Core software, the underlying protocols and the PEPE asset.
-* [PepecoinDev subreddit](https://www.reddit.com/r/pepecoindev/)
+Changes to translations as well as new translations can be submitted to
+[Bitcoin Core's Transifex page](https://www.transifex.com/bitcoin/bitcoin/).
 
-### Version strategy
-Version numbers are following ```major.minor.patch``` semantics.
+Translations are periodically pulled from Transifex and merged into the git repository. See the
+[translation process](doc/translation_process.md) for details on how this works.
 
-### Branches
-There are 3 types of branches in this repository:
+**Important**: We do not accept translation changes as GitHub pull requests because the next
+pull from Transifex would automatically overwrite them again.
 
-- **master:** Stable, contains the latest version of the latest *major.minor* release.
-- **maintenance:** Stable, contains the latest version of previous releases, which are still under active maintenance. Format: ```<version>-maint```
-- **development:** Unstable, contains new code for planned releases. Format: ```<version>-dev```
-
-*Master and maintenance branches are exclusively mutable by release. Planned*
-*releases will always have a development branch and pull requests should be*
-*submitted against those. Maintenance branches are there for **bug fixes only,***
-*please submit new features against the development branch with the highest version.*
-
-## Contributing 🤝
-
-If you find a bug or experience issues with this software, please report it
-using the [issue system](https://github.com/pepecoinppc/pepecoin/issues/new?assignees=&labels=bug&template=bug_report.md&title=%5Bbug%5D+).
-
-Please see [the contribution guide](CONTRIBUTING.md) to see how you can
-participate in the development of Pepecoin Core. There are often
-[topics seeking help](https://github.com/pepecoinppc/pepecoin/labels/help%20wanted)
-where your contributions will have high impact and get very appreciation.
-
-## Communities 🐸
-
-You can join the communities on different social media.
-To see what's going on, meet people & discuss, find the latest meme, learn
-about Pepecoin, give or ask for help, to share your project.
-
-Here are some places to visit:
-
-* [r/Pepecoin](https://www.reddit.com/r/pepecoin/)
-* [Discord](https://pepecoin.org/discord)
-* [Telegram](https://t.me/PepecoinGroup)
-* [Twitter/X](https://twitter.com/PepecoinNetwork)
-
-## Frequently Asked Questions ❓
-
-Do you have a question regarding Pepecoin? An answer is perhaps already in the [FAQ](doc/FAQ.md) or the [Q&A section](https://github.com/pepecoinppc/pepecoin/discussions/categories/q-a) of the discussion board!
-
-## License ⚖️
-Pepecoin Core is released under the terms of the MIT license. See
-[COPYING](COPYING) for more information or see
-[opensource.org](https://opensource.org/licenses/MIT)
+Translators should also subscribe to the [mailing list](https://groups.google.com/forum/#!forum/bitcoin-translators).
