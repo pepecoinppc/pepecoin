@@ -91,6 +91,7 @@ class PQWalletTest(BitcoinTestFramework):
         self.log.info("The wallet reports what is still to migrate, and how long is left")
         mine = node.getbalances()["mine"]
         assert_equal(mine["classical"], mine["trusted"] + mine["immature"])
+        assert_equal(mine["classical_immature"], mine["immature"])  # newly mined, cannot be moved yet
         assert_equal(mine["frozen"], 0)
         assert_equal(mine["classical_switchoff_height"], EC_OFF)
         assert_equal(mine["classical_blocks_left"], EC_OFF - PQ_HEIGHT)
@@ -256,6 +257,7 @@ class PQWalletTest(BitcoinTestFramework):
         mine = node.getbalances()["mine"]
         assert_greater_than(mine["frozen"], 0)
         assert_equal(mine["classical"], 0)
+        assert_equal(mine["classical_immature"], 0)
         assert_equal(mine["classical_blocks_left"], 0)
         spendable = [u for u in node.listunspent() if u["spendable"]]
         assert all(self.is_p2mr(node, u["txid"], u["vout"]) for u in spendable)

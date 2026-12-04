@@ -83,7 +83,9 @@ public:
 
         painter->setPen(foreground);
         QRect boundingRect;
-        painter->drawText(addressRect, Qt::AlignLeft | Qt::AlignVCenter, address, &boundingRect);
+        // Post-quantum addresses are long: keep both ends readable instead of cutting the tail off.
+        const QString elided_address = painter->fontMetrics().elidedText(address, Qt::ElideMiddle, addressRect.width());
+        painter->drawText(addressRect, Qt::AlignLeft | Qt::AlignVCenter, elided_address, &boundingRect);
 
         if(amount < 0)
         {
@@ -209,6 +211,9 @@ void OverviewPage::updatePQNotice()
                    .arg(amount(m_balances.classical_balance)).arg(m_balances.pq_ec_off_height).arg(GUIUtil::formatNiceTimeOffset(secs));
     } else if (m_balances.classical_balance > 0) {
         text = tr("<b>%1 is in classical addresses</b><br>These coins are not protected against quantum computers. <a href=\"migrate\">Move them to a post-quantum address</a> &nbsp; <a href=\"why\">Why?</a>").arg(amount(m_balances.classical_balance));
+    }
+    if (!text.isEmpty() && m_balances.frozen_balance == 0 && m_balances.classical_immature_balance > 0) {
+        text += "<br>" + tr("%1 of this is newly mined and can be moved only once it matures.").arg(amount(m_balances.classical_immature_balance));
     }
     m_pq_notice->setText(text);
     m_pq_notice->setVisible(!text.isEmpty());

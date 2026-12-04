@@ -86,6 +86,18 @@ struct Params {
     bool IsPQActive(int height) const { return height >= PQHeight; }
     bool IsPQPhaseA(int height) const { return height >= PQPhaseAHeight; }
     bool IsPQECOff(int height) const { return height >= PQECOffHeight; }
+    /** Blocks the classical switch-off must leave after Phase A, on top of the coinbase maturity.
+     *  From Phase A every coinbase output is P2MR, so the last classical coinbase is in block
+     *  PQPhaseAHeight - 1. With this gap it matures and its owner still has a day to migrate it:
+     *  no mined coin can be frozen while immature. */
+    static constexpr int PQ_MIN_BLOCKS_AFTER_MATURITY{1440};
+    /** Whether the three heights are ordered and leave that gap. A disabled upgrade is sane. */
+    bool IsPQScheduleSane(int coinbase_maturity) const
+    {
+        if (PQHeight == std::numeric_limits<int>::max()) return true;
+        if (PQHeight > PQPhaseAHeight || PQPhaseAHeight > PQECOffHeight) return false;
+        return int64_t{PQECOffHeight} - PQPhaseAHeight >= int64_t{coinbase_maturity} + PQ_MIN_BLOCKS_AFTER_MATURITY;
+    }
     /** True when height is the first block of any PQ stage. */
     bool IsPQBoundary(int height) const { return height == PQHeight || height == PQPhaseAHeight || height == PQECOffHeight; }
     /**

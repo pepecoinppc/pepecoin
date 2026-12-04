@@ -2191,6 +2191,7 @@ CWallet::Balance CWallet::GetBalance(const int min_depth, bool avoid_reuse) cons
                 ret.m_mine_immature -= std::min(ret.m_mine_immature, classical_immature);
             } else {
                 ret.m_mine_classical = classical_trusted + classical_immature;
+                ret.m_mine_classical_immature = classical_immature;
             }
         }
     }

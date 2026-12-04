@@ -2401,6 +2401,7 @@ static RPCHelpMan getbalances()
                     {RPCResult::Type::STR_AMOUNT, "immature", "balance from immature coinbase outputs"},
                     {RPCResult::Type::STR_AMOUNT, "used", "(only present if avoid_reuse is set) balance from coins sent to addresses that were previously spent from (potentially privacy violating)"},
                     {RPCResult::Type::STR_AMOUNT, "classical", "(only present once the post-quantum upgrade is active) confirmed coins in classical (not P2MR) addresses that can still be spent. They are part of the balances above and must be moved to post-quantum addresses before the switch-off, or they are frozen"},
+                    {RPCResult::Type::STR_AMOUNT, "classical_immature", "(only present once the post-quantum upgrade is active) the part of classical that is newly mined and can be moved only once it matures"},
                     {RPCResult::Type::STR_AMOUNT, "frozen", "(only present once the post-quantum upgrade is active) coins in classical addresses after the switch-off. They cannot be spent under the current rules and are in none of the other balances. Their keys are still in this wallet: keep it"},
                     {RPCResult::Type::NUM, "classical_switchoff_height", "(only present once the post-quantum upgrade is active and a switch-off is scheduled) the first block that no longer accepts classical signatures"},
                     {RPCResult::Type::NUM, "classical_blocks_left", "(only present with classical_switchoff_height) blocks that can still include a spend of classical coins"},
@@ -2437,6 +2438,7 @@ static RPCHelpMan getbalances()
         balances_mine.pushKV("immature", ValueFromAmount(bal.m_mine_immature));
         if (wallet.IsPQActive()) {
             balances_mine.pushKV("classical", ValueFromAmount(bal.m_mine_classical));
+            balances_mine.pushKV("classical_immature", ValueFromAmount(bal.m_mine_classical_immature));
             balances_mine.pushKV("frozen", ValueFromAmount(bal.m_mine_frozen));
             if (bal.m_pq_ec_off_height >= 0) {
                 balances_mine.pushKV("classical_switchoff_height", bal.m_pq_ec_off_height);

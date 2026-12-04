@@ -6,6 +6,7 @@
 #include <chainparams.h>
 
 #include <chainparamsseeds.h>
+#include <consensus/consensus.h>
 #include <consensus/merkle.h>
 #include <hash.h> // for signet block challenge hash
 #include <tinyformat.h>
@@ -237,6 +238,8 @@ public:
         era.nHeightEffective = 42000;
         era.fAllowLegacyBlocks = false;
         m_consensus_eras[42000] = era;
+        // No mined coin may be frozen while it is still immature.
+        assert(consensus.IsPQScheduleSane(COINBASE_MATURITY));
     }
 };
 
@@ -293,6 +296,7 @@ public:
         era.nHeightEffective = 42000;
         era.fAllowLegacyBlocks = false;
         m_consensus_eras[42000] = era;
+        assert(consensus.IsPQScheduleSane(COINBASE_MATURITY));
     }
 };
 

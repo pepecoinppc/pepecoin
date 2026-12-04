@@ -100,6 +100,10 @@ void ReceiveCoinsDialog::setModel(WalletModel *_model)
             // If you need to test, override the default on the command line.
             ui->useBech32->setEnabled(false);
         }
+        m_bech32_text = ui->useBech32->text();
+        m_bech32_enabled = ui->useBech32->isEnabled();
+        updateAddressTypeNote();
+        connect(model, &WalletModel::balanceChanged, this, [this] { updateAddressTypeNote(); });
 
         // Set the button to be enabled or disabled based on whether the wallet can give out new addresses.
         ui->receiveButton->setEnabled(model->wallet().canGetAddresses());
@@ -140,6 +144,18 @@ void ReceiveCoinsDialog::updateDisplayUnit()
     {
         ui->reqAmount->setDisplayUnit(model->getOptionsModel()->getDisplayUnit());
     }
+}
+
+// Once the post-quantum upgrade is active the wallet hands out post-quantum addresses whatever is
+// asked for: say so instead of offering an address type that no longer applies.
+void ReceiveCoinsDialog::updateAddressTypeNote()
+{
+    if (!model) return;
+    const bool pq = model->wallet().isPQActive();
+    if (pq) ui->useBech32->setCheckState(Qt::Unchecked);
+    ui->useBech32->setCheckable(!pq);
+    ui->useBech32->setEnabled(!pq && m_bech32_enabled);
+    ui->useBech32->setText(pq ? tr("New addresses are post-quantum") : m_bech32_text);
 }
 
 void ReceiveCoinsDialog::on_receiveButton_clicked()

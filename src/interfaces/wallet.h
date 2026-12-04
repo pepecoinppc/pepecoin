@@ -258,6 +258,9 @@ public:
     //! Return whether the wallet holds post-quantum (P2MR) keys.
     virtual bool hasPQKeys() = 0;
 
+    //! Return whether the post-quantum upgrade is active: new addresses are P2MR.
+    virtual bool isPQActive() = 0;
+
     // Get default address type.
     virtual OutputType getDefaultAddressType() = 0;
 
@@ -361,13 +364,14 @@ struct WalletBalances
     //! Post-quantum upgrade: classical coins still to migrate, classical coins frozen by the switch-off,
     //! the switch-off height (-1 if not applicable) and the blocks left before it.
     CAmount classical_balance = 0;
+    CAmount classical_immature_balance = 0;
     CAmount frozen_balance = 0;
     int pq_ec_off_height = -1;
     int pq_blocks_left = 0;
 
     bool balanceChanged(const WalletBalances& prev) const
     {
-        return classical_balance != prev.classical_balance || frozen_balance != prev.frozen_balance ||
+        return classical_balance != prev.classical_balance || classical_immature_balance != prev.classical_immature_balance || frozen_balance != prev.frozen_balance ||
                pq_ec_off_height != prev.pq_ec_off_height || pq_blocks_left != prev.pq_blocks_left ||
                balance != prev.balance || unconfirmed_balance != prev.unconfirmed_balance ||
                immature_balance != prev.immature_balance || watch_only_balance != prev.watch_only_balance ||
@@ -384,6 +388,7 @@ struct WalletTx
     std::vector<isminetype> txout_is_mine;
     std::vector<CTxDestination> txout_address;
     std::vector<isminetype> txout_address_is_mine;
+    std::vector<bool> txout_is_change;
     CAmount credit;
     CAmount debit;
     CAmount change;

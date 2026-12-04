@@ -54,8 +54,8 @@ public:
         STATUS_COLUMN_WIDTH = 30,
         WATCHONLY_COLUMN_WIDTH = 23,
         DATE_COLUMN_WIDTH = 120,
-        TYPE_COLUMN_WIDTH = 113,
-        AMOUNT_MINIMUM_COLUMN_WIDTH = 120,
+        TYPE_COLUMN_WIDTH = 145,
+        AMOUNT_MINIMUM_COLUMN_WIDTH = 175, // room for nine-digit PEPE amounts
         MINIMUM_COLUMN_WIDTH = 23
     };
 

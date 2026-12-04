@@ -92,10 +92,17 @@ QList<TransactionRecord> TransactionRecord::decomposeTransaction(const interface
         if (fAllFromMe && fAllToMe)
         {
             // Payment to self
+            // Show where the coins were sent, not the change that came back with them: with a single
+            // address its label can be shown (as for a post-quantum migration).
             std::string address;
-            for (auto it = wtx.txout_address.begin(); it != wtx.txout_address.end(); ++it) {
-                if (it != wtx.txout_address.begin()) address += ", ";
-                address += EncodeDestination(*it);
+            for (const bool skip_change : {true, false}) {
+                for (size_t i = 0; i < wtx.txout_address.size(); ++i) {
+                    if (skip_change && i < wtx.txout_is_change.size() && wtx.txout_is_change[i]) continue;
+                    if (!IsValidDestination(wtx.txout_address[i])) continue;
+                    if (!address.empty()) address += ", ";
+                    address += EncodeDestination(wtx.txout_address[i]);
+                }
+                if (!address.empty()) break;
             }
 
             CAmount nChange = wtx.change;

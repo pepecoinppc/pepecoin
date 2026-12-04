@@ -958,6 +958,8 @@ public:
         //! Confirmed coins of this wallet held in classical (not P2MR) outputs while they can still be
         //! spent: what has to be migrated before the EC switch-off. Counted in the balances above too.
         CAmount m_mine_classical{0};
+        //! The part of m_mine_classical that is immature coinbase and cannot be migrated yet.
+        CAmount m_mine_classical_immature{0};
         //! The same coins once the EC switch-off is in force: they cannot be spent any more and are in
         //! none of the balances above.
         CAmount m_mine_frozen{0};

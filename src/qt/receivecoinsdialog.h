@@ -60,6 +60,9 @@ private:
     void copyColumnToClipboard(int column);
     virtual void resizeEvent(QResizeEvent *event) override;
 
+    QString m_bech32_text;
+    bool m_bech32_enabled{false};
+
 private Q_SLOTS:
     void on_receiveButton_clicked();
     void on_showRequestButton_clicked();
@@ -67,6 +70,7 @@ private Q_SLOTS:
     void on_recentRequestsView_doubleClicked(const QModelIndex &index);
     void recentRequestsView_selectionChanged(const QItemSelection &selected, const QItemSelection &deselected);
     void updateDisplayUnit();
+    void updateAddressTypeNote();
     void showMenu(const QPoint &point);
     void copyURI();
     void copyLabel();

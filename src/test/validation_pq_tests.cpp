@@ -366,4 +366,27 @@ BOOST_FIXTURE_TEST_CASE(pq_reorg_purges_mempool, PQChainSetup)
     BOOST_CHECK_EQUAL(m_node.mempool->size(), 0U);
 }
 
+// The switch-off must come late enough after Phase A for the last classical coinbase to mature and
+// be migrated: mainnet and testnet refuse to start with a schedule that could freeze immature coins.
+BOOST_AUTO_TEST_CASE(pq_schedule_sanity)
+{
+    Consensus::Params p;
+    BOOST_CHECK(p.IsPQScheduleSane(COINBASE_MATURITY)); // disabled
+    p.PQHeight = 1000;
+    p.PQPhaseAHeight = 2000;
+    const int min_gap = COINBASE_MATURITY + int{Consensus::Params::PQ_MIN_BLOCKS_AFTER_MATURITY};
+    p.PQECOffHeight = 2000 + min_gap;
+    BOOST_CHECK(p.IsPQScheduleSane(COINBASE_MATURITY));
+    p.PQECOffHeight = 2000 + min_gap - 1;
+    BOOST_CHECK(!p.IsPQScheduleSane(COINBASE_MATURITY));
+    p.PQECOffHeight = 2000 + COINBASE_MATURITY; // matures in the very block that freezes it
+    BOOST_CHECK(!p.IsPQScheduleSane(COINBASE_MATURITY));
+    p.PQPhaseAHeight = 900; // before activation
+    p.PQECOffHeight = 100000;
+    BOOST_CHECK(!p.IsPQScheduleSane(COINBASE_MATURITY));
+    p.PQPhaseAHeight = 2000;
+    p.PQECOffHeight = std::numeric_limits<int>::max(); // no switch-off scheduled
+    BOOST_CHECK(p.IsPQScheduleSane(COINBASE_MATURITY));
+}
+
 BOOST_AUTO_TEST_SUITE_END()
