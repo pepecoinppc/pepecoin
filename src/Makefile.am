@@ -199,6 +199,7 @@ BITCOIN_CORE_H = \
   scheduler.h \
   script/descriptor.h \
   script/keyorigin.h \
+  script/p2mr.h \
   script/sigcache.h \
   script/sign.h \
   script/signingprovider.h \
@@ -527,6 +528,7 @@ libbitcoin_common_a_SOURCES = \
   rpc/util.cpp \
   scheduler.cpp \
   script/descriptor.cpp \
+  script/p2mr.cpp \
   script/sign.cpp \
   script/signingprovider.cpp \
   script/standard.cpp \
