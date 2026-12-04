@@ -209,6 +209,19 @@ bool PQScriptPubKeyMan::NextDestination(uint32_t account, CTxDestination& dest, 
         error = _("Error: post-quantum keys are not set up in this wallet.").translated;
         return false;
     }
+    // Never hand out an address before the secret is known to match the stored keys, whenever the secret
+    // can be read: coins sent to a key that the secret does not derive could never be spent. A locked
+    // wallet cannot check here; its secret is checked against the check key when it is unlocked.
+    if (!m_unissued_keys_verified) {
+        CKeyingMaterial secret;
+        if (GetSecret(secret)) {
+            WalletBatch batch(m_storage.GetDatabase());
+            if (!VerifyUnissuedKeys(secret, batch)) {
+                error = _("Error: the post-quantum secret of this wallet does not match its keys. The wallet file may be corrupt: restore a backup.").translated;
+                return false;
+            }
+        }
+    }
     auto it = m_keys.find(KeyId(account, m_next[account]));
     if (it == m_keys.end()) {
         TopUp();

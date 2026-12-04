@@ -110,6 +110,8 @@ BASE_SCRIPTS = [
     'rpc_createauxblock.py',
     'feature_pq_wallet.py',
     'feature_pq_wallet.py --descriptors',
+    'feature_pq_edge.py',
+    'feature_pq_edge.py --descriptors',
     # Scripts that are run by default.
     # Longest test should go first, to favor running tests in parallel
     'wallet_hd.py',
