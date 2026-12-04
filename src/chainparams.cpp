@@ -631,6 +631,23 @@ void CDogecoinRegTestParams::UpdateActivationParametersFromArgs(const ArgsManage
         consensus.SegwitHeight = static_cast<int>(height);
     }
 
+    if (args.IsArgSet("-pqheight")) {
+        // Defaults mirror the intended plan: Phase A one week (10,080 one-minute blocks) and the EC
+        // switch-off four weeks (40,320 blocks) after PQHeight.
+        const int64_t pq_height = args.GetArg("-pqheight", 0);
+        const int64_t phase_a_delay = args.GetArg("-pqphaseadelay", 10080);
+        const int64_t ec_off_delay = args.GetArg("-pqecoffdelay", 40320);
+        for (const int64_t n : {pq_height, phase_a_delay, ec_off_delay}) {
+            if (n < 0 || n >= 100000000) throw std::runtime_error("Invalid value for -pqheight, -pqphaseadelay or -pqecoffdelay.");
+        }
+        if (phase_a_delay > ec_off_delay) throw std::runtime_error("-pqphaseadelay must not be larger than -pqecoffdelay.");
+        // P2MR is a witness program: it must not activate before segwit, or its outputs could be spent by anyone.
+        if (pq_height < consensus.SegwitHeight) throw std::runtime_error("-pqheight must not be lower than the segwit activation height.");
+        consensus.PQHeight = static_cast<int>(pq_height);
+        consensus.PQPhaseAHeight = static_cast<int>(pq_height + phase_a_delay);
+        consensus.PQECOffHeight = static_cast<int>(pq_height + ec_off_delay);
+    }
+
     if (!args.IsArgSet("-vbparams")) return;
 
     for (const std::string& strDeployment : args.GetArgs("-vbparams")) {

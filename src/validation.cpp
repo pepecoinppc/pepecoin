@@ -329,6 +329,54 @@ bool CheckSequenceLocks(const CTxMemPool& pool, const CTransaction& tx, int flag
 // Returns the script flags which should be checked for a given block
 static unsigned int GetBlockScriptFlags(const CBlockIndex* pindex, const Consensus::Params& chainparams);
 
+/** Script flags added by the post-quantum upgrade for a block at the given height. */
+static unsigned int GetPQScriptFlags(int height, const Consensus::Params& params)
+{
+    unsigned int flags{0};
+    if (params.IsPQActive(height)) flags |= SCRIPT_VERIFY_P2MR;
+    if (params.IsPQECOff(height)) flags |= SCRIPT_VERIFY_NO_EC;
+    return flags;
+}
+
+bool CheckPQTransactionRules(const CTransaction& tx, int height, const Consensus::Params& params, std::string& reason)
+{
+    if (!params.IsPQPhaseA(height)) return true;
+    // Phase A: every new output must be P2MR. Unspendable outputs (OP_RETURN, including the witness
+    // commitment) are the only exception.
+    for (const CTxOut& txout : tx.vout) {
+        const CScript& spk = txout.scriptPubKey;
+        if (spk.IsPayToMerkleRoot() || spk.IsUnspendable()) continue;
+        reason = "pq-output-not-p2mr";
+        return false;
+    }
+    return true;
+}
+
+bool CheckPQBlockRules(const CBlock& block, int height, const Consensus::Params& params, BlockValidationState& state)
+{
+    if (!params.IsPQPhaseA(height)) return true;
+    std::string reason;
+    for (const CTransactionRef& tx : block.vtx) {
+        if (!CheckPQTransactionRules(*tx, height, params, reason)) {
+            return state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, reason, strprintf("transaction %s violates the post-quantum rules", tx->GetHash().ToString()));
+        }
+    }
+    return true;
+}
+
+/** The block at `height` is the first of a post-quantum stage, so the rules for the next block changed
+ *  (in either direction, on connect or on disconnect). Transactions accepted under the other rules may
+ *  be invalid or unsafe now: empty the mempool. Wallets rebroadcast what is still valid. */
+static void PurgeMempoolAtPQBoundary(CTxMemPool& pool, int height, const Consensus::Params& params) EXCLUSIVE_LOCKS_REQUIRED(pool.cs)
+{
+    if (!params.IsPQBoundary(height)) return;
+    std::vector<CTransactionRef> all;
+    all.reserve(pool.mapTx.size());
+    for (const auto& entry : pool.mapTx) all.push_back(entry.GetSharedTx());
+    for (const auto& tx : all) pool.removeRecursive(*tx, MemPoolRemovalReason::EXPIRY);
+    LogPrintf("Post-quantum stage boundary at height %d: removed %u transactions from the mempool\n", height, all.size());
+}
+
 static void LimitMempoolSize(CTxMemPool& pool, size_t limit, std::chrono::seconds age)
     EXCLUSIVE_LOCKS_REQUIRED(pool.cs, ::cs_main)
 {
@@ -594,6 +642,22 @@ bool MemPoolAccept::PreChecks(ATMPArgs& args, Workspace& ws)
                     return state.Invalid(TxValidationResult::TX_NOT_STANDARD, "scriptpubkey");
                 }
             }
+        }
+    }
+
+    // Apply the post-quantum rules of the next block.
+    {
+        const Consensus::Params& pq_params = args.m_chainparams.GetConsensus();
+        const int next_height = ::ChainActive().Height() + 1;
+        std::string pq_reason;
+        if (!CheckPQTransactionRules(tx, next_height, pq_params, pq_reason)) {
+            // Not TX_CONSENSUS: a peer that is one block behind a stage boundary relays these honestly.
+            return state.Invalid(TxValidationResult::TX_RECENT_CONSENSUS_CHANGE, pq_reason);
+        }
+        if (!pq_params.IsPQActive(next_height)) {
+            // Before activation a witness v2 output is spendable by anyone once mined: never relay one.
+            const bool pays_p2mr = std::any_of(tx.vout.begin(), tx.vout.end(), [](const CTxOut& o) { return o.scriptPubKey.IsPayToMerkleRoot(); });
+            if (pays_p2mr) return state.Invalid(TxValidationResult::TX_PREMATURE_SPEND, "p2mr-not-active");
         }
     }
 
@@ -947,7 +1011,9 @@ bool MemPoolAccept::PolicyScriptChecks(ATMPArgs& args, Workspace& ws, Precompute
 
     TxValidationState &state = args.m_state;
 
-    constexpr unsigned int scriptVerifyFlags = STANDARD_SCRIPT_VERIFY_FLAGS;
+    // Include the post-quantum flags of the next block.
+    const unsigned int scriptVerifyFlags = STANDARD_SCRIPT_VERIFY_FLAGS |
+        GetPQScriptFlags(::ChainActive().Height() + 1, args.m_chainparams.GetConsensus());
 
     // Check input scripts and signatures.
     // This is done last to help prevent CPU exhaustion denial-of-service attacks.
@@ -961,6 +1027,13 @@ bool MemPoolAccept::PolicyScriptChecks(ATMPArgs& args, Workspace& ws, Precompute
             // Only the witness is missing, so the transaction itself may be fine.
             state.Invalid(TxValidationResult::TX_WITNESS_STRIPPED,
                     state.GetRejectReason(), state.GetDebugMessage());
+        } else if (scriptVerifyFlags & SCRIPT_VERIFY_NO_EC) {
+            // Classical spends are invalid after the EC switch-off, but wallets and peers that have not
+            // caught up relay them honestly. Do not treat the sender as misbehaving.
+            const std::string reject_reason{state.GetRejectReason()};
+            const std::string debug_message{state.GetDebugMessage()};
+            state = TxValidationState{};
+            state.Invalid(TxValidationResult::TX_RECENT_CONSENSUS_CHANGE, reject_reason, debug_message);
         }
         return false; // state filled in by CheckInputScripts
     }
@@ -992,6 +1065,7 @@ bool MemPoolAccept::ConsensusScriptChecks(ATMPArgs& args, Workspace& ws, Precomp
     // invalid blocks (using TestBlockValidity), however allowing such
     // transactions into the mempool can be exploited as a DoS attack.
     unsigned int currentBlockScriptVerifyFlags = GetBlockScriptFlags(::ChainActive().Tip(), chainparams.GetConsensus());
+    currentBlockScriptVerifyFlags |= GetPQScriptFlags(::ChainActive().Height() + 1, chainparams.GetConsensus());
     if (!CheckInputsFromMempoolAndCache(tx, state, m_view, m_pool, currentBlockScriptVerifyFlags, txdata)) {
         return error("%s: BUG! PLEASE REPORT THIS! CheckInputScripts failed against latest-block but not STANDARD flags %s, %s",
                 __func__, hash.ToString(), state.ToString());
@@ -1971,6 +2045,8 @@ static unsigned int GetBlockScriptFlags(const CBlockIndex* pindex, const Consens
         flags |= SCRIPT_VERIFY_NULLDUMMY;
     }
 
+    flags |= GetPQScriptFlags(pindex->nHeight, consensusparams);
+
     return flags;
 }
 
@@ -2022,6 +2098,12 @@ bool CChainState::ConnectBlock(const CBlock& block, BlockValidationState& state,
     // verify that the view's current state corresponds to the previous block
     uint256 hashPrevBlock = pindex->pprev == nullptr ? uint256() : pindex->pprev->GetBlockHash();
     assert(hashPrevBlock == view.GetBestBlock());
+
+    // Post-quantum rules, also enforced here (not only in ContextualCheckBlock) so that a block accepted to
+    // disk by an older release cannot be connected in violation of them.
+    if (!CheckPQBlockRules(block, pindex->nHeight, chainparams.GetConsensus(), state)) {
+        return error("%s: post-quantum rules: %s", __func__, state.ToString());
+    }
 
     nBlocksTotal++;
 
@@ -2598,6 +2680,11 @@ bool CChainState::DisconnectTip(BlockValidationState& state, const CChainParams&
 
     m_chain.SetTip(pindexDelete->pprev);
 
+    // The next block is now pindexDelete's height; before the disconnect it was one higher. If that higher
+    // height starts a post-quantum stage, the mempool was filled under rules that no longer apply (for
+    // example payments to P2MR, which are anyone-can-spend below PQHeight).
+    PurgeMempoolAtPQBoundary(m_mempool, pindexDelete->nHeight + 1, chainparams.GetConsensus());
+
     UpdateTip(m_mempool, pindexDelete->pprev, chainparams);
     // Let wallets know transactions went from 1-confirmed to
     // 0-confirmed or conflicted:
@@ -2703,6 +2790,9 @@ bool CChainState::ConnectTip(BlockValidationState& state, const CChainParams& ch
     LogPrint(BCLog::BENCH, "  - Writing chainstate: %.2fms [%.2fs (%.2fms/blk)]\n", (nTime5 - nTime4) * MILLI, nTimeChainState * MICRO, nTimeChainState * MILLI / nBlocksTotal);
     // Remove conflicting transactions from the mempool.;
     m_mempool.removeForBlock(blockConnecting.vtx, pindexNew->nHeight);
+    // If the next block starts a post-quantum stage, transactions accepted under the old rules may be
+    // invalid in it. Empty the mempool rather than let a miner build an invalid block.
+    PurgeMempoolAtPQBoundary(m_mempool, pindexNew->nHeight + 1, chainparams.GetConsensus());
     disconnectpool.removeForBlock(blockConnecting.vtx);
     // Update m_chain & related variables.
     m_chain.SetTip(pindexNew);
@@ -3687,6 +3777,9 @@ static bool ContextualCheckBlock(const CBlock& block, BlockValidationState& stat
     if (GetBlockWeight(block) > MAX_BLOCK_WEIGHT) {
         return state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, "bad-blk-weight", strprintf("%s : weight limit failed", __func__));
     }
+
+    // Post-quantum upgrade rules. The stage heights are chain-wide: read them from the base parameters.
+    if (!CheckPQBlockRules(block, nHeight, Params().GetConsensus(), state)) return false;
 
     return true;
 }

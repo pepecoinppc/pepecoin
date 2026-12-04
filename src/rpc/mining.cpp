@@ -755,6 +755,11 @@ static RPCHelpMan getblocktemplate()
 
         // Create new block
         CScript scriptDummy = CScript() << OP_TRUE;
+        if (Params().GetConsensus().IsPQPhaseA(pindexPrevNew->nHeight + 1)) {
+            // From Phase A every output must be P2MR, including this placeholder (the pool replaces the
+            // coinbase and must pay to a P2MR script as well).
+            scriptDummy = CScript() << OP_2 << std::vector<unsigned char>(32, 0);
+        }
         pblocktemplate = BlockAssembler(mempool, Params()).CreateNewBlock(scriptDummy);
         if (!pblocktemplate)
             throw JSONRPCError(RPC_OUT_OF_MEMORY, "Out of memory");
@@ -1042,8 +1047,12 @@ static UniValue createauxblock(const JSONRPCRequest& request)
 {
     if (request.fHelp || request.params.size() != 1) throw std::runtime_error("createauxblock <address>\nCreate a merge-mining template with explicit payout.");
     const CTxDestination dest = DecodeDestination(request.params[0].get_str());
-    if (!boost::get<PKHash>(&dest) && !boost::get<ScriptHash>(&dest)) throw JSONRPCError(RPC_INVALID_PARAMETER, "Invalid coinbase payout address");
-    return AuxRPCCreate(request, GetScriptForDestination(dest));
+    const CScript payout = GetScriptForDestination(dest);
+    // A P2MR payout is accepted once the post-quantum upgrade is active for the next block (from Phase A it
+    // is the only valid one). Before that a witness v2 output could be spent by anyone.
+    const bool p2mr_ok = payout.IsPayToMerkleRoot() && Params().GetConsensus().IsPQActive(WITH_LOCK(cs_main, return ::ChainActive().Height()) + 1);
+    if (!boost::get<PKHash>(&dest) && !boost::get<ScriptHash>(&dest) && !p2mr_ok) throw JSONRPCError(RPC_INVALID_PARAMETER, "Invalid coinbase payout address");
+    return AuxRPCCreate(request, payout);
 }
 static UniValue submitauxblock(const JSONRPCRequest& request)
 {

@@ -75,6 +75,19 @@ struct Params {
     /** Don't warn about unknown BIP 9 activations below this height.
      * This prevents us from warning about the CSV and segwit activations. */
     int MinBIP9WarningHeight;
+    /** Post-quantum upgrade. All three are heights of the candidate block, the same for every era.
+     *  Disabled on every network until activation heights are chosen.
+     *  PQHeight:       P2MR (witness v2) and the SLH-DSA leaf are validated. Needs segwit active.
+     *  PQPhaseAHeight: new outputs must be P2MR (or unspendable).
+     *  PQECOffHeight:  every secp256k1 signature check fails; only post-quantum leaves can be spent. */
+    int PQHeight{std::numeric_limits<int>::max()};
+    int PQPhaseAHeight{std::numeric_limits<int>::max()};
+    int PQECOffHeight{std::numeric_limits<int>::max()};
+    bool IsPQActive(int height) const { return height >= PQHeight; }
+    bool IsPQPhaseA(int height) const { return height >= PQPhaseAHeight; }
+    bool IsPQECOff(int height) const { return height >= PQECOffHeight; }
+    /** True when height is the first block of any PQ stage. */
+    bool IsPQBoundary(int height) const { return height == PQHeight || height == PQPhaseAHeight || height == PQECOffHeight; }
     /**
      * Minimum blocks including miner confirmation of the total of 2016 blocks in a retargeting period,
      * (nPowTargetTimespan / nPowTargetSpacing) which is also used for BIP9 deployments.
