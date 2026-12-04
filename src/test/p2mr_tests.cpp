@@ -6,7 +6,9 @@
 // BIP 360 Pay-to-Merkle-Root (P2MR) validation. Ported from Pepecoin (PEPE-PQ-001 W1).
 // Pepecoin uses leaf version P2MR_LEAF_PQ (0xc4) for the post-quantum leaf; 0xc2 is an unknown version.
 
+#include <coins.h>
 #include <key.h>
+#include <policy/policy.h>
 #include <primitives/transaction.h>
 #include <pubkey.h>
 #include <script/interpreter.h>
@@ -187,6 +189,45 @@ BOOST_AUTO_TEST_CASE(p2mr_depth_zero_and_leaf_versions)
         BOOST_CHECK(!Verify(spk, wu, P2MR_FLAGS | SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_TAPROOT_VERSION, err));
         BOOST_CHECK_EQUAL(err, SCRIPT_ERR_DISCOURAGE_UPGRADABLE_TAPROOT_VERSION);
     }
+}
+
+// Relay policy for P2MR spends: no annex, no depth-0 tree, tapscript stack items capped as in Taproot.
+BOOST_AUTO_TEST_CASE(p2mr_witness_policy)
+{
+    const std::vector<unsigned char> leaf_true = Bytes({OP_TRUE});
+    const uint256 sibling = ComputeTapleafHash(0xc0, Bytes({OP_FALSE}));
+
+    CCoinsView dummy;
+    CCoinsViewCache coins(&dummy);
+    const auto spend = [&](const CScript& spk, const std::vector<std::vector<unsigned char>>& stack, unsigned int flags) {
+        static uint32_t n = 0;
+        CMutableTransaction tx;
+        tx.vin.resize(1);
+        tx.vin[0].prevout = COutPoint(uint256S("11"), n++);
+        tx.vin[0].scriptWitness.stack = stack;
+        tx.vout.emplace_back(1, CScript() << OP_TRUE);
+        coins.AddCoin(tx.vin[0].prevout, Coin(CTxOut(COIN, spk), 1, false), false);
+        // Every case here is valid by consensus: only policy tells them apart.
+        ScriptError err;
+        BOOST_CHECK(Verify(spk, tx.vin[0].scriptWitness, flags, err));
+        return IsWitnessStandard(CTransaction(tx), coins);
+    };
+
+    // Depth 1, tapscript leaf: standard. The tapscript leaf is `OP_DROP OP_TRUE` so it takes one stack item.
+    const std::vector<unsigned char> leaf_drop = Bytes({OP_DROP, OP_TRUE});
+    const CScript spk_drop = P2MRScriptPubKey(ComputeTapbranchHash(ComputeTapleafHash(0xc0, leaf_drop), sibling));
+    const std::vector<unsigned char> control = Control(0xc0, {sibling});
+    BOOST_CHECK(spend(spk_drop, {std::vector<unsigned char>(80, 0x42), leaf_drop, control}, P2MR_FLAGS));
+    // ...but not with a stack item above the Taproot policy limit.
+    BOOST_CHECK(!spend(spk_drop, {std::vector<unsigned char>(81, 0x42), leaf_drop, control}, P2MR_FLAGS));
+
+    // An annex is valid but not standard.
+    const CScript spk_true = P2MRScriptPubKey(ComputeTapbranchHash(ComputeTapleafHash(0xc0, leaf_true), sibling));
+    BOOST_CHECK(spend(spk_true, {leaf_true, control}, P2MR_FLAGS));
+    BOOST_CHECK(!spend(spk_true, {leaf_true, control, Bytes({ANNEX_TAG, 0x01})}, P2MR_FLAGS));
+
+    // A depth-0 tree is anyone-can-spend by consensus and never standard.
+    BOOST_CHECK(!spend(P2MRScriptPubKey(ComputeTapleafHash(0xc0, leaf_true)), {leaf_true, Control(0xc0, {})}, P2MR_FLAGS));
 }
 
 // A signed tapscript leaf inside P2MR, in a transaction whose only spent output is P2MR.

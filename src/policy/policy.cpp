@@ -280,6 +280,26 @@ bool IsWitnessStandard(const CTransaction& tx, const CCoinsViewCache& mapInputs)
                 return false;
             }
         }
+
+        // Pepecoin: policy limits for P2MR spends (native witness v2, BIP 360), mirroring Taproot:
+        // - no annexes
+        // - no depth-0 trees (anyone-can-spend by consensus, reserved for future soft forks)
+        // - MAX_STANDARD_TAPSCRIPT_STACK_ITEM_SIZE for the stack of a tapscript leaf
+        // The post-quantum leaf needs no limit: consensus fixes its witness to one signature of exact size.
+        // Unknown leaf versions are rejected by SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_TAPROOT_VERSION.
+        if (witnessversion == P2MR_WITNESS_VERSION && witnessprogram.size() == WITNESS_V2_P2MR_SIZE && !p2sh) {
+            auto stack = MakeSpan(tx.vin[i].scriptWitness.stack);
+            if (stack.size() < 2) return false; // already invalid by consensus rules
+            if (!stack.back().empty() && stack.back()[0] == ANNEX_TAG) return false;
+            const auto& control_block = SpanPopBack(stack);
+            SpanPopBack(stack); // Ignore leaf
+            if (control_block.size() <= P2MR_CONTROL_BASE_SIZE) return false;
+            if ((control_block[0] & TAPROOT_LEAF_MASK) == TAPROOT_LEAF_TAPSCRIPT) {
+                for (const auto& item : stack) {
+                    if (item.size() > MAX_STANDARD_TAPSCRIPT_STACK_ITEM_SIZE) return false;
+                }
+            }
+        }
     }
     return true;
 }
