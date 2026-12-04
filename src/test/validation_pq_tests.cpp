@@ -395,6 +395,34 @@ BOOST_AUTO_TEST_CASE(pq_schedule_sanity)
     p.PQPhaseAHeight = 2000;
     p.PQECOffHeight = std::numeric_limits<int>::max(); // no switch-off scheduled
     BOOST_CHECK(p.IsPQScheduleSane(COINBASE_MATURITY));
+
+    // A later stage cannot be scheduled while the first one is disabled.
+    Consensus::Params q;
+    q.SegwitHeight = 0;
+    q.PQPhaseAHeight = 2000;
+    BOOST_CHECK(!q.IsPQScheduleSane(COINBASE_MATURITY));
+    q.PQPhaseAHeight = std::numeric_limits<int>::max();
+    q.PQECOffHeight = 50000;
+    BOOST_CHECK(!q.IsPQScheduleSane(COINBASE_MATURITY));
+    // Phase A cannot start at the genesis block, which pays a classical script.
+    q.PQHeight = 0;
+    q.PQPhaseAHeight = 0;
+    BOOST_CHECK(!q.IsPQScheduleSane(COINBASE_MATURITY));
+    q.PQPhaseAHeight = 1;
+    BOOST_CHECK(q.IsPQScheduleSane(COINBASE_MATURITY));
+
+    // The guard window: the PQ_PRE_ACTIVATION_GUARD blocks below PQHeight.
+    Consensus::Params g;
+    BOOST_CHECK(!g.IsPQPreActivationGuard(0)); // disabled
+    g.PQHeight = 5000;
+    const int guard = Consensus::Params::PQ_PRE_ACTIVATION_GUARD;
+    BOOST_CHECK(!g.IsPQPreActivationGuard(5000 - guard - 1));
+    BOOST_CHECK(g.IsPQPreActivationGuard(5000 - guard));
+    BOOST_CHECK(g.IsPQPreActivationGuard(4999));
+    BOOST_CHECK(!g.IsPQPreActivationGuard(5000));
+    g.PQHeight = 100; // shorter than the window: from the genesis block
+    BOOST_CHECK(g.IsPQPreActivationGuard(0));
+    BOOST_CHECK(!g.IsPQPreActivationGuard(100));
 }
 
 BOOST_AUTO_TEST_SUITE_END()

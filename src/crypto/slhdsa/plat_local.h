@@ -106,6 +106,12 @@ extern "C"
 
   /* revert if not big endian */
 
+/* Pepecoin: an undefined macro evaluates to 0 in #if, which would silently select the big-endian
+   path on a little-endian machine and change every hash. Refuse to build instead. */
+#if !defined(__BYTE_ORDER__) || !defined(__ORDER_BIG_ENDIAN__) || !defined(__ORDER_LITTLE_ENDIAN__)
+#error "SLH-DSA: the byte order of the target is not known to the compiler"
+#endif
+
 #if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
 /* nop */
 #define rev8_be32(x) (x)

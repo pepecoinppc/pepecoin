@@ -95,10 +95,24 @@ struct Params {
      *  program: before segwit anyone could spend it). A disabled upgrade is sane. */
     bool IsPQScheduleSane(int coinbase_maturity) const
     {
-        if (PQHeight == std::numeric_limits<int>::max()) return true;
+        const int never = std::numeric_limits<int>::max();
+        // Disabled means all three: a later stage cannot be scheduled without the first.
+        if (PQHeight == never) return PQPhaseAHeight == never && PQECOffHeight == never;
         if (PQHeight < SegwitHeight) return false;
+        if (PQPhaseAHeight < 1) return false; // the genesis block pays a classical script
         if (PQHeight > PQPhaseAHeight || PQPhaseAHeight > PQECOffHeight) return false;
         return int64_t{PQECOffHeight} - PQPhaseAHeight >= int64_t{coinbase_maturity} + PQ_MIN_BLOCKS_AFTER_MATURITY;
+    }
+    /** Blocks before PQHeight in which no P2MR output may be created. Below PQHeight a witness v2
+     *  output can be spent by anyone. Wallets start paying to P2MR when the next block is PQHeight;
+     *  without this rule a miner who reorganises the chain back below PQHeight could confirm such a
+     *  payment early and take its output in the same block. The attacker would now have to replace
+     *  more than this many blocks. */
+    static constexpr int PQ_PRE_ACTIVATION_GUARD{1440};
+    bool IsPQPreActivationGuard(int height) const
+    {
+        return PQHeight != std::numeric_limits<int>::max() && height < PQHeight &&
+               int64_t{height} >= int64_t{PQHeight} - PQ_PRE_ACTIVATION_GUARD;
     }
     /** True when height is the first block of any PQ stage. */
     bool IsPQBoundary(int height) const { return height == PQHeight || height == PQPhaseAHeight || height == PQECOffHeight; }

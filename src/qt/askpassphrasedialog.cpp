@@ -143,7 +143,10 @@ void AskPassphraseDialog::accept()
                                              "should be replaced with the newly generated, encrypted wallet file. "
                                              "For security reasons, previous backups of the unencrypted wallet file "
                                              "will become useless as soon as you start using the new, encrypted wallet.") +
-                                             "</b></qt>");
+                                             "</b>" +
+                                             (model->wallet().privateKeysDisabled() || !model->wallet().hasPQKeys() ? QString() :
+                                              "<br><br><b>" + tr("This does not hold for post-quantum addresses: their keys were not replaced. An unencrypted backup made after this wallet got post-quantum keys can still spend all its post-quantum coins, including future ones. Destroy such backups, or move the coins to a new wallet.") + "</b>") +
+                                             "</qt>");
                     }
                     else
                     {

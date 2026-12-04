@@ -1726,8 +1726,14 @@ bool GenericTransactionSignatureChecker<T>::CheckPQSignature(uint8_t alg, Span<c
     if (!SignatureHashSchnorr(sighash, execdata, *txTo, nIn, SIGHASH_DEFAULT, SigVersion::P2MR_PQ, *this->txdata)) {
         return set_error(serror, SCRIPT_ERR_PQ_SIG);
     }
-    if (!slhdsa::Verify(pubkey, Span<const unsigned char>(sighash.begin(), sighash.size()), sig)) return set_error(serror, SCRIPT_ERR_PQ_SIG);
+    if (!VerifyPQSignature(sig, pubkey, sighash)) return set_error(serror, SCRIPT_ERR_PQ_SIG);
     return true;
+}
+
+template <class T>
+bool GenericTransactionSignatureChecker<T>::VerifyPQSignature(Span<const unsigned char> sig, Span<const unsigned char> pubkey, const uint256& sighash) const
+{
+    return slhdsa::Verify(pubkey, Span<const unsigned char>(sighash.begin(), sighash.size()), sig);
 }
 
 template <class T>

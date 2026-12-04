@@ -645,12 +645,18 @@ void CDogecoinRegTestParams::UpdateActivationParametersFromArgs(const ArgsManage
         for (const int64_t n : {pq_height, phase_a_delay, ec_off_delay}) {
             if (n < 0 || n >= 100000000) throw std::runtime_error("Invalid value for -pqheight, -pqphaseadelay or -pqecoffdelay.");
         }
+        // The genesis block pays a classical script: Phase A cannot cover it.
+        if (pq_height + phase_a_delay < 1) throw std::runtime_error("Phase A (-pqheight plus -pqphaseadelay) must not start at the genesis block.");
         if (phase_a_delay > ec_off_delay) throw std::runtime_error("-pqphaseadelay must not be larger than -pqecoffdelay.");
         // P2MR is a witness program: it must not activate before segwit, or its outputs could be spent by anyone.
         if (pq_height < consensus.SegwitHeight) throw std::runtime_error("-pqheight must not be lower than the segwit activation height.");
         consensus.PQHeight = static_cast<int>(pq_height);
         consensus.PQPhaseAHeight = static_cast<int>(pq_height + phase_a_delay);
         consensus.PQECOffHeight = static_cast<int>(pq_height + ec_off_delay);
+        if (!consensus.IsPQScheduleSane(COINBASE_MATURITY)) {
+            // Allowed here so that tests can run through the stages quickly. Mainnet and testnet refuse it.
+            LogPrintf("Warning: this regtest post-quantum schedule would not be accepted on mainnet: the classical switch-off must come at least %d blocks after Phase A, or newly mined classical coins are frozen before they mature.\n", COINBASE_MATURITY + Consensus::Params::PQ_MIN_BLOCKS_AFTER_MATURITY);
+        }
     }
 
     if (!args.IsArgSet("-vbparams")) return;

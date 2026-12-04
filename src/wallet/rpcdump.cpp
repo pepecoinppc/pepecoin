@@ -218,6 +218,7 @@ RPCHelpMan exportpqsecret()
                         {RPCResult::Type::STR_HEX, "secret", "the secret (32 bytes, hex)"},
                         {RPCResult::Type::NUM, "next_receive", "number of receiving addresses handed out so far"},
                         {RPCResult::Type::NUM, "next_change", "number of change addresses handed out so far"},
+                        {RPCResult::Type::STR_HEX, "fingerprint", "short identifier of the secret; give it to importpqsecret to detect a mistyped secret"},
                     }
                 },
                 RPCExamples{
@@ -241,6 +242,9 @@ RPCHelpMan exportpqsecret()
     result.pushKV("secret", HexStr(secret));
     result.pushKV("next_receive", (int64_t)next_receive);
     result.pushKV("next_change", (int64_t)next_change);
+    std::string fingerprint;
+    if (!PQScriptPubKeyMan::Fingerprint(secret, fingerprint)) throw JSONRPCError(RPC_WALLET_ERROR, "Error: could not compute the fingerprint of the secret");
+    result.pushKV("fingerprint", fingerprint);
     return result;
 },
     };
@@ -251,20 +255,23 @@ RPCHelpMan importpqsecret()
     return RPCHelpMan{"importpqsecret",
                 "\nSets up the post-quantum (P2MR) keys of this wallet from a secret revealed by exportpqsecret.\n"
                 "Only for a wallet that has no post-quantum keys yet: an existing secret is never replaced.\n"
-                "Hint: use the `keys` argument when more addresses were handed out than the default pool covers.\n"
+                "Give the address counters that exportpqsecret reported: without them the wallet would hand out\n"
+                "addresses that were already given to someone, and may not see coins on later ones.\n"
                 "\nNote: This call can take a long time to complete if rescan is true, during that time, other rpc calls\n"
                 "may report that the imported keys exist but related transactions are still missing, leading to temporarily incorrect/bogus balances and unspent outputs until rescan completes.\n"
                 "\nRequires wallet passphrase to be set with walletpassphrase call if wallet is encrypted.\n",
                 {
                     {"secret", RPCArg::Type::STR_HEX, RPCArg::Optional::NO, "The secret (see exportpqsecret)"},
-                    {"keys", RPCArg::Type::NUM, /* default */ "-pqkeypool", "How many addresses to derive ahead, per receive and change chain. Use at least the next_receive and next_change values that exportpqsecret reported, plus a margin"},
+                    {"next_receive", RPCArg::Type::NUM, /* default */ "0", "The next_receive value that exportpqsecret reported (or a later one)"},
+                    {"next_change", RPCArg::Type::NUM, /* default */ "0", "The next_change value that exportpqsecret reported (or a later one)"},
+                    {"fingerprint", RPCArg::Type::STR, /* default */ "", "The fingerprint that exportpqsecret reported; if given, a secret that does not have it is refused"},
                     {"rescan", RPCArg::Type::BOOL, /* default */ "true", "Rescan the wallet for transactions"},
                 },
                 RPCResult{RPCResult::Type::NONE, "", ""},
                 RPCExamples{
                     HelpExampleCli("importpqsecret", "\"secret\"")
-            + HelpExampleCli("importpqsecret", "\"secret\" 500")
-            + HelpExampleRpc("importpqsecret", "\"secret\", 500, true")
+            + HelpExampleCli("importpqsecret", "\"secret\" 120 45 \"1a2b3c4d\"")
+            + HelpExampleRpc("importpqsecret", "\"secret\", 120, 45, \"1a2b3c4d\", true")
                 },
         [&](const RPCHelpMan& self, const JSONRPCRequest& request) -> UniValue
 {
@@ -280,14 +287,17 @@ RPCHelpMan importpqsecret()
 
         const std::string hex = request.params[0].get_str();
         if (!IsHex(hex) || hex.size() != 64) throw JSONRPCError(RPC_INVALID_PARAMETER, "The secret must be 64 hexadecimal characters");
-        unsigned int keys = 0;
-        if (!request.params[1].isNull()) {
-            if (request.params[1].get_int() < 1 || request.params[1].get_int() > (int)PQScriptPubKeyMan::MAX_LOOKAHEAD) {
-                throw JSONRPCError(RPC_INVALID_PARAMETER, strprintf("Invalid parameter, keys must be between 1 and %u", PQScriptPubKeyMan::MAX_LOOKAHEAD));
+        uint32_t next[2] = {0, 0};
+        for (int i = 0; i < 2; ++i) {
+            if (request.params[1 + i].isNull()) continue;
+            const int value = request.params[1 + i].get_int();
+            if (value < 0 || value > (int)PQScriptPubKeyMan::MAX_IMPORT_INDEX) {
+                throw JSONRPCError(RPC_INVALID_PARAMETER, strprintf("Invalid parameter, the address counters must be between 0 and %u", PQScriptPubKeyMan::MAX_IMPORT_INDEX));
             }
-            keys = (unsigned int)request.params[1].get_int();
+            next[i] = (uint32_t)value;
         }
-        if (!request.params[2].isNull()) rescan = request.params[2].get_bool();
+        const std::string fingerprint = request.params[3].isNull() ? "" : request.params[3].get_str();
+        if (!request.params[4].isNull()) rescan = request.params[4].get_bool();
         if (rescan && pwallet->chain().havePruned()) {
             throw JSONRPCError(RPC_WALLET_ERROR, "Rescan is disabled when blocks are pruned");
         }
@@ -299,10 +309,14 @@ RPCHelpMan importpqsecret()
         CKeyingMaterial secret(bytes.begin(), bytes.end());
         memory_cleanse(bytes.data(), bytes.size());
         std::string error;
-        if (!pwallet->ImportPQSecret(secret, keys, error)) throw JSONRPCError(RPC_WALLET_ERROR, error);
+        if (!pwallet->ImportPQSecret(secret, next[0], next[1], fingerprint, error)) throw JSONRPCError(RPC_WALLET_ERROR, error);
     }
     if (rescan) {
         RescanWallet(*pwallet, reserver);
+        const PQScriptPubKeyMan* pq = WITH_LOCK(pwallet->cs_wallet, return pwallet->GetPQScriptPubKeyMan());
+        if (pq && pq->RescanRecommended()) {
+            throw JSONRPCError(RPC_WALLET_ERROR, "The secret was imported, but the wallet was locked before the rescan finished and the key pool could not follow the addresses in use. Unlock the wallet and run rescanblockchain.");
+        }
     }
     return NullUniValue;
 },

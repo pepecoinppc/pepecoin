@@ -13,6 +13,7 @@ import shutil
 import sqlite3
 import struct
 
+from test_framework.segwit_addr import encode_segwit_address
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import assert_equal, assert_raises_rpc_error
 
@@ -49,7 +50,13 @@ class PQEdgeTest(BitcoinTestFramework):
     def run_test(self):
         node = self.nodes[0]
         legacy = node.getnewaddress()
-        node.generatetoaddress(PQ_HEIGHT - 1, legacy)  # 299: the next block is the first post-quantum one
+        node.generatetoaddress(PQ_HEIGHT - 2, legacy)  # 298
+        self.log.info("Guard window: a block below PQHeight cannot create a P2MR output")
+        early = self.spend(node, node.listunspent()[0], encode_segwit_address("rpep", 2, bytes(range(32))))
+        assert_raises_rpc_error(-26, "p2mr-not-active", node.sendrawtransaction, early)
+        assert_raises_rpc_error(-25, "pq-output-premature", node.generateblock, legacy, [early])
+        assert_equal(node.getblockcount(), PQ_HEIGHT - 2)
+        node.generatetoaddress(1, legacy)  # 299: the next block is the first post-quantum one
         pq = node.getnewaddress()
         assert pq.startswith(P2MR_PREFIX)
         self.log.info("getblockchaininfo reports the three stages, each active once the next block is under its rule")
@@ -96,6 +103,9 @@ class PQEdgeTest(BitcoinTestFramework):
         node.generateblock(mining, [])  # 304, empty: the next block is Phase A
         assert_equal(node.getrawmempool(), [])
         assert_raises_rpc_error(-26, "pq-output-not-p2mr", node.sendrawtransaction, to_legacy_hex)
+        self.log.info("The wallet abandoned it, so its input can be spent again")
+        assert any(d.get("abandoned") for d in node.gettransaction(to_legacy)["details"])
+        assert any(u["txid"] == utxos[0]["txid"] and u["vout"] == utxos[0]["vout"] for u in node.listunspent())
         self.log.info("Reorganised below Phase A, the transaction is valid again")
         node.invalidateblock(node.getblockhash(PHASE_A - 1))
         assert_equal(node.sendrawtransaction(to_legacy_hex), to_legacy)
@@ -110,6 +120,7 @@ class PQEdgeTest(BitcoinTestFramework):
         node.generateblock(mining, [])  # 311, empty: the next block has EC switched off
         assert_equal(node.getrawmempool(), [])
         assert_raises_rpc_error(-26, "secp256k1 signatures are disabled", node.sendrawtransaction, migrate_hex)
+        assert any(d.get("abandoned") for d in node.gettransaction(migrate)["details"])
         self.log.info("A block past the switch-off that contains it is invalid")
         assert_raises_rpc_error(-25, "", node.generateblock, mining, [migrate_hex])
         assert_equal(node.getblockcount(), EC_OFF - 1)
@@ -203,6 +214,34 @@ class PQEdgeTest(BitcoinTestFramework):
         assert bad.getaddressinfo(addresses[0])["ismine"]
         assert_raises_rpc_error(-12, "does not match its keys", bad.getnewaddress)
         node.unloadwallet("bad_secret")
+
+        self.log.info("  encrypted and locked: an address is handed out only if the stored keys match their checksum")
+        node.createwallet(wallet_name="pqenc", passphrase="pass", descriptors=True)
+        enc = node.get_wallet_rpc("pqenc")
+        enc.walletpassphrase("pass", 600)
+        enc.getnewaddress()
+        node.unloadwallet("pqenc")
+        enc_source = os.path.join(wallets, "pqenc", "wallet.dat")
+        os.makedirs(os.path.join(wallets, "enc_bad"))
+        enc_bad_path = os.path.join(wallets, "enc_bad", "wallet.dat")
+        shutil.copyfile(enc_source, enc_bad_path)
+        conn = sqlite3.connect(enc_bad_path)
+        key = db_key("pqkey", 0, 2)
+        v = bytearray(conn.execute("SELECT value FROM main WHERE key = ?", (key,)).fetchone()[0])
+        v[-1] ^= 0x01
+        assert_equal(conn.execute(update, (bytes(v), key)).rowcount, 1)
+        conn.commit()
+        conn.close()
+        node.loadwallet("pqenc")
+        enc = node.get_wallet_rpc("pqenc")
+        enc_expected = [enc.getnewaddress() for _ in range(3)]  # locked: indexes 1, 2, 3
+        node.loadwallet("enc_bad")
+        enc_bad = node.get_wallet_rpc("enc_bad")
+        assert_raises_rpc_error(-12, "Unlock the wallet once", enc_bad.getnewaddress)
+        enc_bad.walletpassphrase("pass", 600)
+        assert_equal([enc_bad.getnewaddress() for _ in range(3)], enc_expected)
+        node.unloadwallet("pqenc")
+        node.unloadwallet("enc_bad")
 
         self.log.info("  a damaged key that was not handed out yet is repaired from the secret")
         variant("bad_unissued", update, (flipped(db_key("pqkey", 0, 2)), db_key("pqkey", 0, 2)))

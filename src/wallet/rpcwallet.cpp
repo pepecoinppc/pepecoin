@@ -34,6 +34,7 @@
 #include <wallet/feebumper.h>
 #include <wallet/load.h>
 #include <wallet/rpcwallet.h>
+#include <wallet/pqscriptpubkeyman.h>
 #include <wallet/wallet.h>
 #include <wallet/walletdb.h>
 #include <wallet/walletutil.h>
@@ -2166,7 +2167,11 @@ static RPCHelpMan encryptwallet()
         throw JSONRPCError(RPC_WALLET_ENCRYPTION_FAILED, "Error: Failed to encrypt the wallet.");
     }
 
-    return "wallet encrypted; The keypool has been flushed and a new HD seed was generated (if you are using HD). You need to make a new backup.";
+    std::string result = "wallet encrypted; The keypool has been flushed and a new HD seed was generated (if you are using HD). You need to make a new backup.";
+    if (pwallet->IsWalletFlagSet(WALLET_FLAG_PQ_KEYS)) {
+        result += " WARNING: the post-quantum keys were NOT replaced. An unencrypted backup made after they were created can still spend every post-quantum coin of this wallet, also future ones: destroy such backups, or move the coins to a new wallet.";
+    }
+    return result;
 },
     };
 }
@@ -2504,6 +2509,7 @@ static RPCHelpMan getwalletinfo()
                             {RPCResult::Type::NUM, "progress", "scanning progress percentage [0.0, 1.0]"},
                         }},
                         {RPCResult::Type::BOOL, "descriptors", "whether this wallet uses descriptors for scriptPubKey management"},
+                        {RPCResult::Type::BOOL, "pq_rescan_needed", /* optional */ true, "(only present when true) used post-quantum addresses were found while the wallet was locked and its key pool could not be extended: unlock the wallet and run rescanblockchain, or coins on later addresses may be missing"},
                         {RPCResult::Type::BOOL, "pq_keys", "whether this wallet holds post-quantum (P2MR) keys. These are NOT recoverable from the wallet's HD seed: the wallet file must be backed up again after they are created"},
                     }},
                 },
@@ -2567,6 +2573,9 @@ static RPCHelpMan getwalletinfo()
     }
     obj.pushKV("descriptors", pwallet->IsWalletFlagSet(WALLET_FLAG_DESCRIPTORS));
     obj.pushKV("pq_keys", pwallet->IsWalletFlagSet(WALLET_FLAG_PQ_KEYS));
+    if (const PQScriptPubKeyMan* pq = pwallet->GetPQScriptPubKeyMan()) {
+        if (pq->RescanRecommended()) obj.pushKV("pq_rescan_needed", true);
+    }
     return obj;
 },
     };
@@ -4634,7 +4643,7 @@ static const CRPCCommand commands[] =
     { "wallet",             "importmulti",                      &importmulti,                   {"requests","options"} },
     { "wallet",             "importprivkey",                    &importprivkey,                 {"privkey","label","rescan"} },
     { "wallet",             "exportpqsecret",                   &exportpqsecret,                {} },
-    { "wallet",             "importpqsecret",                   &importpqsecret,                {"secret","keys","rescan"} },
+    { "wallet",             "importpqsecret",                   &importpqsecret,                {"secret","next_receive","next_change","fingerprint","rescan"} },
     { "wallet",             "importprunedfunds",                &importprunedfunds,             {"rawtransaction","txoutproof"} },
     { "wallet",             "importpubkey",                     &importpubkey,                  {"pubkey","label","rescan"} },
     { "wallet",             "importwallet",                     &importwallet,                  {"filename"} },

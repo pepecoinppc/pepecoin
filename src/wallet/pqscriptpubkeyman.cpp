@@ -12,6 +12,7 @@
 #include <script/standard.h>
 #include <support/cleanse.h>
 #include <util/memory.h>
+#include <util/strencodings.h>
 #include <util/system.h>
 #include <util/translation.h>
 #include <wallet/crypter.h>
@@ -22,6 +23,7 @@
 
 const uint32_t PQScriptPubKeyMan::DEFAULT_LOOKAHEAD = 100;
 const uint32_t PQScriptPubKeyMan::MAX_LOOKAHEAD = 10000;
+const uint32_t PQScriptPubKeyMan::MAX_IMPORT_INDEX = 100000;
 const uint32_t PQScriptPubKeyMan::ACCOUNT_RECEIVE = 0;
 const uint32_t PQScriptPubKeyMan::ACCOUNT_CHANGE = 1;
 
@@ -97,6 +99,8 @@ std::string PQScriptPubKeyMan::ValidateLoadedState() const
     if (first != m_keys.end() && first->second != m_check_pubkey) return "the first post-quantum key does not match the check key";
     for (uint32_t account : {ACCOUNT_RECEIVE, ACCOUNT_CHANGE}) {
         // Every index that was handed out must have its public key, or its coins would not be recognised.
+        // (A next index beyond the number of stored keys cannot be complete: do not walk a corrupt value.)
+        if (m_next[account] > m_keys.size()) return "the public key of a post-quantum address that was handed out is missing";
         for (uint32_t index = 0; index < m_next[account]; ++index) {
             if (!m_keys.count(KeyId(account, index))) return "the public key of a post-quantum address that was handed out is missing";
         }
@@ -121,21 +125,75 @@ bool PQScriptPubKeyMan::SetupGeneration(bool)
 bool PQScriptPubKeyMan::ExportSecret(CKeyingMaterial& secret) const
 {
     LOCK(cs_pq);
-    return IsSetUp() && GetSecret(secret);
+    if (!IsSetUp() || !GetSecret(secret)) return false;
+    slhdsa::SecretKey sk;
+    slhdsa::PublicKey pk;
+    const bool ok = p2mr::DeriveKey(secret, ACCOUNT_RECEIVE, 0, sk, pk) && pk == m_check_pubkey;
+    memory_cleanse(sk.data(), sk.size());
+    if (!ok) {
+        LogPrintf("ERROR: the post-quantum secret does not match its check key; it is not exported. The wallet file may be corrupt.\n");
+        CKeyingMaterial().swap(secret);
+    }
+    return ok;
 }
 
-bool PQScriptPubKeyMan::SetupWithSecret(const CKeyingMaterial& secret, uint32_t n_keys)
+bool PQScriptPubKeyMan::Fingerprint(const CKeyingMaterial& secret, std::string& fingerprint)
+{
+    if (secret.size() != SECRET_SIZE) return false;
+    slhdsa::SecretKey sk;
+    slhdsa::PublicKey pk;
+    const bool ok = p2mr::DeriveKey(secret, ACCOUNT_RECEIVE, 0, sk, pk);
+    memory_cleanse(sk.data(), sk.size());
+    if (!ok) return false;
+    const uint256 hash = Hash(pk);
+    fingerprint = HexStr(Span<const unsigned char>(hash.begin(), 4));
+    return true;
+}
+
+uint256 PQScriptPubKeyMan::ComputeKeysHash() const
+{
+    CHashWriter hasher(SER_GETHASH, 0);
+    hasher << std::string{"Pepecoin post-quantum key records"};
+    hasher.write((const char*)m_check_pubkey.data(), m_check_pubkey.size());
+    for (const auto& key : m_keys) { // ordered by (account, index)
+        hasher << key.first.first << key.first.second;
+        hasher.write((const char*)key.second.data(), key.second.size());
+    }
+    return hasher.GetSHA256();
+}
+
+bool PQScriptPubKeyMan::WriteKeysHash(WalletBatch& batch)
+{
+    const uint256 hash = ComputeKeysHash();
+    if (m_keys_authentic && m_have_keys_hash && hash == m_loaded_keys_hash) return true;
+    if (!batch.WritePQKeysHash(hash)) return false;
+    m_loaded_keys_hash = hash;
+    m_have_keys_hash = true;
+    m_keys_authentic = true;
+    return true;
+}
+
+void PQScriptPubKeyMan::LoadKeysHash(const uint256& hash)
+{
+    LOCK(cs_pq);
+    m_loaded_keys_hash = hash;
+    m_have_keys_hash = true;
+}
+
+bool PQScriptPubKeyMan::SetupWithSecret(const CKeyingMaterial& secret, uint32_t next_receive, uint32_t next_change)
 {
     LOCK(cs_pq);
     if (secret.size() != SECRET_SIZE) return false;
     if (HasAnyState()) return false;
     if (m_storage.IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS)) return false;
     if (m_storage.HasEncryptionKeys() && m_storage.IsLocked()) return false;
-    const uint32_t lookahead = n_keys > 0 ? std::min(n_keys, MAX_LOOKAHEAD) : LookAhead();
+    if (next_receive > MAX_IMPORT_INDEX || next_change > MAX_IMPORT_INDEX) return false;
+    const uint32_t lookahead = LookAhead();
+    const uint32_t next[2] = {next_receive, next_change};
     slhdsa::PublicKey check{};
     std::vector<std::pair<KeyId, slhdsa::PublicKey>> keys;
     for (uint32_t account : {ACCOUNT_RECEIVE, ACCOUNT_CHANGE}) {
-        for (uint32_t index = 0; index < lookahead; ++index) {
+        for (uint32_t index = 0; index < next[account] + lookahead; ++index) {
             slhdsa::SecretKey sk;
             slhdsa::PublicKey pk;
             if (!p2mr::DeriveKey(secret, account, index, sk, pk)) return false;
@@ -156,7 +214,7 @@ bool PQScriptPubKeyMan::SetupWithSecret(const CKeyingMaterial& secret, uint32_t 
     for (const auto& key : keys) {
         ok = ok && batch.WritePQKey(key.first.first, key.first.second, ToBytes(key.second));
     }
-    ok = ok && batch.WritePQNextIndex(ACCOUNT_RECEIVE, 0) && batch.WritePQNextIndex(ACCOUNT_CHANGE, 0);
+    ok = ok && batch.WritePQNextIndex(ACCOUNT_RECEIVE, next_receive) && batch.WritePQNextIndex(ACCOUNT_CHANGE, next_change);
     if (!ok) {
         batch.TxnAbort();
         return false;
@@ -172,7 +230,11 @@ bool PQScriptPubKeyMan::SetupWithSecret(const CKeyingMaterial& secret, uint32_t 
         m_decryption_checked = true;
     }
     for (const auto& key : keys) AddKey(key.first.first, key.first.second, key.second);
+    m_next[ACCOUNT_RECEIVE] = next_receive;
+    m_next[ACCOUNT_CHANGE] = next_change;
     m_unissued_keys_verified = true;
+    WalletBatch hash_batch(m_storage.GetDatabase());
+    WriteKeysHash(hash_batch); // best effort: without it a locked wallet asks to be unlocked once
     return true;
 }
 
@@ -227,6 +289,8 @@ bool PQScriptPubKeyMan::TopUp(unsigned int size)
             AddKey(account, index, pk);
         }
     }
+    // Every stored key that can still be handed out is now known to come from the secret.
+    WriteKeysHash(batch);
     return true;
 }
 
@@ -245,6 +309,14 @@ bool PQScriptPubKeyMan::NextDestination(uint32_t account, CTxDestination& dest, 
             WalletBatch batch(m_storage.GetDatabase());
             if (!VerifyUnissuedKeys(secret, batch)) {
                 error = _("Error: the post-quantum secret of this wallet does not match its keys. The wallet file may be corrupt: restore a backup.").translated;
+                return false;
+            }
+        } else {
+            // Locked: the keys cannot be re-derived. Hand one out only if the stored keys still match
+            // the commitment written when they were derived; coins sent to a damaged key would be lost.
+            if (!m_keys_authentic) m_keys_authentic = m_have_keys_hash && ComputeKeysHash() == m_loaded_keys_hash;
+            if (!m_keys_authentic) {
+                error = _("Error: the post-quantum keys of this wallet have to be checked before a new address is handed out. Unlock the wallet once.").translated;
                 return false;
             }
         }
@@ -319,8 +391,25 @@ void PQScriptPubKeyMan::MarkUnusedAddresses(const CScript& script)
             LogPrintf("ERROR: could not record that post-quantum address %u/%u was used.\n", account, index);
         }
         m_next[account] = index + 1;
-        TopUp();
+        if (!TopUp() && !m_topup_missed) {
+            // Locked: the pool cannot follow the addresses that are being found in use. Coins on
+            // addresses beyond the stored keys are not seen until the wallet is unlocked and rescanned.
+            m_topup_missed = true;
+            LogPrintf("WARNING: a used post-quantum address was found while the wallet is locked, and the key pool could not be extended. Unlock the wallet and run rescanblockchain: coins on later addresses may be missing.\n");
+        }
     }
+}
+
+bool PQScriptPubKeyMan::RescanRecommended() const
+{
+    LOCK(cs_pq);
+    return m_topup_missed;
+}
+
+void PQScriptPubKeyMan::ClearRescanRecommended()
+{
+    LOCK(cs_pq);
+    m_topup_missed = false;
 }
 
 bool PQScriptPubKeyMan::CanGetAddresses(bool internal) const

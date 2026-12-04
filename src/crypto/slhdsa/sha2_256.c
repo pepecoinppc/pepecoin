@@ -185,6 +185,9 @@ void sha2_256_update(sha2_256_t *sha, const uint8_t *m, size_t m_sz)
   size_t l;
   uint8_t *mp = (uint8_t *)&sha->s[8];
 
+  if (m_sz == 0) /* Pepecoin: m may be NULL for an empty message; memcpy would be undefined */
+    return;
+
   sha->len += m_sz;
   l = 64 - sha->i;
 

@@ -167,7 +167,13 @@ class PQWalletTest(BitcoinTestFramework):
         mining_addr = node.getnewaddress()
         node.generatetoaddress(1, mining_addr)  # 305
         self.log.info("getauxblock keeps working, with a new P2MR address after each block it found")
+        self.log.info("...and its block includes a pending P2MR spend (a SegWit transaction)")
+        pq_coin = next(u for u in node.listunspent() if self.is_p2mr(node, u["txid"], u["vout"]) and u["amount"] >= 1)
+        raw_aux = node.createrawtransaction([{"txid": pq_coin["txid"], "vout": pq_coin["vout"]}], [{node.getnewaddress(): pq_coin["amount"] - RAW_FEE}])
+        in_aux = node.sendrawtransaction(node.signrawtransactionwithwallet(raw_aux)["hex"])
         aux_spk2 = self.mine_aux(node)  # 306
+        assert_equal(node.gettransaction(in_aux)["confirmations"], 1)
+        assert_equal(node.getrawmempool(), [])
         assert_equal(aux_spk2["type"], "witness_v2_p2mr")
         assert aux_spk2["hex"] != aux_spk1["hex"]
         assert node.getaddressinfo(aux_spk2["addresses"][0])["ismine"]
@@ -246,7 +252,16 @@ class PQWalletTest(BitcoinTestFramework):
         imported = other.get_wallet_rpc("imported")
         assert_raises_rpc_error(-4, "has no post-quantum keys", imported.exportpqsecret)
         assert_raises_rpc_error(-8, "64 hexadecimal characters", imported.importpqsecret, "abcd")
-        imported.importpqsecret(exported["secret"], exported["next_receive"] + 5)
+        assert_equal(len(exported["fingerprint"]), 8)
+        wrong = "%08x" % (int(exported["fingerprint"], 16) ^ 1)
+        assert_raises_rpc_error(-4, "does not have the given fingerprint", imported.importpqsecret, exported["secret"], 0, 0, wrong)
+        assert_equal(imported.getwalletinfo()["pq_keys"], False)
+        imported.importpqsecret(exported["secret"], exported["next_receive"], exported["next_change"], exported["fingerprint"])
+        self.log.info("With the counters, the imported wallet does not hand out an address that was already given")
+        again = imported.exportpqsecret()
+        assert_equal((again["next_receive"], again["next_change"], again["fingerprint"]),
+                     (exported["next_receive"], exported["next_change"], exported["fingerprint"]))
+        assert_equal(imported.getnewaddress(), node.getnewaddress())
         assert_equal(imported.getwalletinfo()["pq_keys"], True)
         assert imported.getaddressinfo(pq1)["ismine"] and imported.getaddressinfo(far)["ismine"]
         def p2mr_coins(w):
@@ -297,6 +312,8 @@ class PQWalletTest(BitcoinTestFramework):
         assert not frozen["complete"]  # signed, but not spendable any more: the wallet says so
         assert "disabled" in frozen["errors"][0]["error"]
         assert_raises_rpc_error(-26, "secp256k1 signatures are disabled", node.sendrawtransaction, frozen["hex"])
+        self.log.info("The same through PSBT: not complete")
+        assert not node.walletprocesspsbt(node.converttopsbt(raw))["complete"]
         final = node.sendtoaddress(other.getnewaddress(), 3)  # coin selection uses P2MR coins only
         for vin in node.getrawtransaction(final, True)["vin"]:
             assert self.is_p2mr(node, vin["txid"], vin["vout"])

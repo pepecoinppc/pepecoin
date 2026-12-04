@@ -45,6 +45,7 @@ class PQPSBTTest(BitcoinTestFramework):
         self.legacy = node.getnewaddress()
         node.generatetoaddress(PQ_HEIGHT - 1, self.legacy)
         legacy_utxo = node.listunspent()[0]
+        node.lockunspent(False, [{"txid": legacy_utxo["txid"], "vout": legacy_utxo["vout"]}])  # kept for the mixed PSBT below
         pq = node.getnewaddress()
         assert pq.startswith(P2MR_PREFIX)
         funding = [node.sendtoaddress(pq, 10) for _ in range(4)]

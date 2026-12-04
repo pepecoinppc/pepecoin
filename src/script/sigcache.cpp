@@ -25,6 +25,7 @@ private:
      //! Entries are SHA256(nonce || 'E' or 'S' || 31 zero bytes || signature hash || public key || signature):
     CSHA256 m_salted_hasher_ecdsa;
     CSHA256 m_salted_hasher_schnorr;
+    CSHA256 m_salted_hasher_pq; //!< 'P': post-quantum (SLH-DSA) signatures
     typedef CuckooCache::cache<uint256, SignatureCacheHasher> map_type;
     map_type setValid;
     boost::shared_mutex cs_sigcache;
@@ -43,6 +44,17 @@ public:
         m_salted_hasher_ecdsa.Write(PADDING_ECDSA, 32);
         m_salted_hasher_schnorr.Write(nonce.begin(), 32);
         m_salted_hasher_schnorr.Write(PADDING_SCHNORR, 32);
+        static constexpr unsigned char PADDING_PQ[32] = {'P'};
+        m_salted_hasher_pq.Write(nonce.begin(), 32);
+        m_salted_hasher_pq.Write(PADDING_PQ, 32);
+    }
+
+    void
+    ComputeEntryPQ(uint256& entry, const uint256 &hash, Span<const unsigned char> sig, Span<const unsigned char> pubkey) const
+    {
+        // Both lengths are fixed by the caller's size checks, so the concatenation is unambiguous.
+        CSHA256 hasher = m_salted_hasher_pq;
+        hasher.Write(hash.begin(), 32).Write(pubkey.data(), pubkey.size()).Write(sig.data(), sig.size()).Finalize(entry.begin());
     }
 
     void
@@ -108,6 +120,16 @@ bool CachingTransactionSignatureChecker::VerifyECDSASignature(const std::vector<
         return false;
     if (store)
         signatureCache.Set(entry);
+    return true;
+}
+
+bool CachingTransactionSignatureChecker::VerifyPQSignature(Span<const unsigned char> sig, Span<const unsigned char> pubkey, const uint256& sighash) const
+{
+    uint256 entry;
+    signatureCache.ComputeEntryPQ(entry, sighash, sig, pubkey);
+    if (signatureCache.Get(entry, !store)) return true;
+    if (!TransactionSignatureChecker::VerifyPQSignature(sig, pubkey, sighash)) return false;
+    if (store) signatureCache.Set(entry);
     return true;
 }
 

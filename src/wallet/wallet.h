@@ -1265,13 +1265,17 @@ public:
     bool IsPQPhaseA() const EXCLUSIVE_LOCKS_REQUIRED(cs_wallet);
     //! True if the next block is at or after PQECOffHeight: only P2MR outputs can still be spent.
     bool IsPQECOff() const EXCLUSIVE_LOCKS_REQUIRED(cs_wallet);
+    //! Abandon the wallet's unconfirmed transactions that the stage starting at next_height forbids.
+    void AbandonTransactionsInvalidAfterPQStage(int next_height) EXCLUSIVE_LOCKS_REQUIRED(cs_wallet);
     //! Creates the post-quantum keys if the wallet has none and tops them up, without handing out an
     //! address. Lets an operator prepare a wallet (which may be locked later) before the upgrade activates.
     bool PreparePQKeys(unsigned int size, std::string& error);
     //! The secret of the post-quantum keys, for a backup outside the wallet file. Needs an unlocked wallet.
     bool ExportPQSecret(CKeyingMaterial& secret, uint32_t& next_receive, uint32_t& next_change, std::string& error);
     //! Set up the post-quantum keys from an exported secret. Only for a wallet that has none.
-    bool ImportPQSecret(const CKeyingMaterial& secret, unsigned int keys, std::string& error);
+    //! next_receive / next_change: the address counters that the export reported. fingerprint: if not
+    //! empty, the secret must have it.
+    bool ImportPQSecret(const CKeyingMaterial& secret, uint32_t next_receive, uint32_t next_change, const std::string& fingerprint, std::string& error);
     //! A new post-quantum (P2MR) receiving address. Refused until the upgrade is active for the next
     //! block: before that, anyone could spend coins sent to such an address.
     bool GetNewPQDestination(const std::string& label, CTxDestination& dest, std::string& error);

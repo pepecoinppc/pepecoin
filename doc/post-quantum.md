@@ -49,6 +49,20 @@ not respect this. The last classical block reward is the one just before
 Phase A, so every mined coin matures and can be migrated before the
 switch-off.
 
+**Guard window.** In the 1,440 blocks before activation no post-quantum
+output may be created at all (`pq-output-premature`). Below the activation
+height such an output could be spent by anyone, and wallets start paying to
+post-quantum addresses as soon as the next block is the activation block.
+Without the guard, a miner able to replace the last blocks before activation
+could confirm one of those payments early and take it in the same block; with
+it, the miner would have to replace more than 1,440 blocks. This is a consensus
+rule and part of the same soft fork.
+
+**Upgrade before the guard window starts** (activation height minus 1,440). A
+node that is upgraded later did not check the blocks it accepted in the
+meantime against these rules. It refuses to start and asks for the block
+database to be rebuilt (`-reindex`).
+
 `getblockchaininfo` reports the three stages under `softforks` (`pq`,
 `pq_phase_a`, `pq_ec_off`) with their heights and whether each is active, once
 heights are set.
@@ -73,10 +87,22 @@ what is still valid.
   recover post-quantum coins. `getwalletinfo` reports `pq_keys: true` once the
   wallet holds such keys.
 - `exportpqsecret` reveals the secret the post-quantum keys are derived from
-  (32 bytes, hex), for a backup outside the wallet file. `importpqsecret`
-  restores the keys from it in a wallet that has none, and rescans. Anyone
-  who learns the secret can spend the wallet's post-quantum coins: keep it
-  offline, like a seed phrase.
+  (32 bytes, hex), for a backup outside the wallet file, together with a
+  short `fingerprint` and the counters `next_receive` and `next_change`.
+  `importpqsecret "secret" next_receive next_change "fingerprint"` restores
+  the keys in a wallet that has none, and rescans. Write the three values
+  down with the secret: the fingerprint catches a mistyped secret, and
+  without the counters the restored wallet would hand out addresses that were
+  already given to someone and might not see coins on later ones. Counters
+  from an old export are a lower bound; if more addresses were handed out
+  since, give larger numbers. Anyone who learns the secret can spend the
+  wallet's post-quantum coins: keep it offline, like a seed phrase.
+- **Encrypting a wallet does not replace its post-quantum keys.** If the
+  wallet held post-quantum keys while it was unencrypted, any copy of the
+  unencrypted file (or of an exported secret) can still spend every
+  post-quantum coin the wallet receives later. If such a copy may exist
+  somewhere you do not control, create a new wallet, encrypt it first, and
+  move the coins to it.
 - An encrypted wallet has to be unlocked to derive post-quantum keys. It
   keeps a pool of unused keys (`-pqkeypool`, 100 by default, per receive and
   change chain), so it asks only when the pool is empty. `keypoolrefill <n>`
@@ -86,7 +112,21 @@ what is still valid.
   was made plus the pool. If more than that many addresses were handed out
   after the backup, run `keypoolrefill` with a larger number and then
   `rescanblockchain`; coins on addresses beyond the pool are not seen until
-  then.
+  then. `getwalletinfo` reports `pq_rescan_needed: true` when a locked wallet
+  saw payments near the end of its pool during a rescan and could not derive
+  more keys: unlock it and rescan again.
+- After a restart, a locked encrypted wallet hands out post-quantum addresses
+  only if its stored public keys match a checksum written the last time it
+  was unlocked. If they do not (a damaged or altered file), it asks to be
+  unlocked once, so that the keys are derived again from the secret.
+- A wallet transaction that a stage makes invalid (a payment to a classical
+  address still unconfirmed at Phase A, or a classical spend still unconfirmed
+  at the switch-off) is marked abandoned automatically, so its inputs can be
+  spent again where the rules still allow it.
+- Coins locked by a classical script with a time lock that expires after the
+  switch-off (for example a pre-signed `OP_CHECKLOCKTIMEVERIFY` contract)
+  cannot be migrated by a signature made later. Close such contracts and move
+  the coins before the switch-off.
 - `getbalances` reports, under `mine`, once the upgrade is active:
   `classical` (still to migrate), `classical_immature` (the part that is newly
   mined and cannot be moved yet), `frozen` (after the switch-off),
@@ -118,6 +158,8 @@ what is still valid.
   the last address (and logs a warning) instead of stopping. Unlock and run
   `keypoolrefill` to get new addresses, and back up the wallet file after the
   keys are created.
+- Blocks built by `getauxblock` / `createauxblock` include SegWit and
+  post-quantum transactions.
 - Merge mining (AuxPoW, chain ID 74) is unchanged. The parent chain's coinbase
   is not affected by these rules.
 - Block weight limits are unchanged. Post-quantum witnesses are large, so a
@@ -135,6 +177,13 @@ what is still valid.
 - Back up wallet files again after post-quantum keys are created.
 - PSBT workflows are supported for post-quantum inputs when the wallet that
   signs holds the key and the PSBT carries the UTXO of every input.
+- After the switch-off, the wallet RPCs do not report a transaction or PSBT
+  as complete while it spends a classical input, even if it is fully signed.
+- The script-verification library (`libbitcoinconsensus`,
+  `bitcoinconsensus_verify_script`) does not validate post-quantum spends: its
+  interface carries no previous outputs, which the signature hash needs.
+  Services that verify scripts through it must use a full node for
+  post-quantum inputs.
 - `decodescript` and `decoderawtransaction` report the output type
   `witness_v2_p2mr`.
 
@@ -154,7 +203,8 @@ pepecoind -regtest -pqheight=300 -pqphaseadelay=20 -pqecoffdelay=300
 
 `-pqphaseadelay` and `-pqecoffdelay` are counted from `-pqheight` and default
 to 40,320 and 129,600 blocks (four weeks and about three months of one-minute
-blocks).
+blocks). The guard window applies on regtest too: a block at a height in
+`[pqheight - 1440, pqheight)` cannot contain a post-quantum output.
 The functional tests `feature_pq_wallet.py`, `feature_pq_edge.py` and
 `feature_pq_psbt.py` exercise the full life cycle.
 

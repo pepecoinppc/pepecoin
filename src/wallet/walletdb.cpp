@@ -48,6 +48,7 @@ const std::string POOL{"pool"};
 const std::string PQ_CHECK{"pqcheck"};
 const std::string PQ_CSECRET{"pqcsecret"};
 const std::string PQ_KEY{"pqkey"};
+const std::string PQ_KEYSHASH{"pqkeyshash"};
 const std::string PQ_NEXT{"pqnext"};
 const std::string PQ_SECRET{"pqsecret"};
 const std::string PURPOSE{"purpose"};
@@ -281,6 +282,11 @@ bool WalletBatch::WritePQKey(uint32_t account, uint32_t index, const std::vector
 bool WalletBatch::WritePQNextIndex(uint32_t account, uint32_t next)
 {
     return WriteIC(std::make_pair(DBKeys::PQ_NEXT, account), next);
+}
+
+bool WalletBatch::WritePQKeysHash(const uint256& hash)
+{
+    return WriteIC(DBKeys::PQ_KEYSHASH, hash);
 }
 
 class CWalletScanState {
@@ -716,6 +722,10 @@ ReadKeyValue(CWallet* pwallet, CDataStream& ssKey, CDataStream& ssValue,
                 strErr = "Error reading wallet database: invalid post-quantum public key record";
                 return false;
             }
+        } else if (strType == DBKeys::PQ_KEYSHASH) {
+            uint256 hash;
+            ssValue >> hash;
+            pwallet->LoadPQScriptPubKeyMan().LoadKeysHash(hash);
         } else if (strType == DBKeys::PQ_NEXT) {
             uint32_t account, next;
             ssKey >> account;
@@ -755,7 +765,7 @@ bool WalletBatch::IsKeyType(const std::string& strType)
     return (strType == DBKeys::KEY ||
             strType == DBKeys::MASTER_KEY || strType == DBKeys::CRYPTED_KEY ||
             strType == DBKeys::PQ_SECRET || strType == DBKeys::PQ_CSECRET || strType == DBKeys::PQ_CHECK ||
-            strType == DBKeys::PQ_KEY || strType == DBKeys::PQ_NEXT);
+            strType == DBKeys::PQ_KEY || strType == DBKeys::PQ_NEXT || strType == DBKeys::PQ_KEYSHASH);
 }
 
 DBErrors WalletBatch::LoadWallet(CWallet* pwallet)

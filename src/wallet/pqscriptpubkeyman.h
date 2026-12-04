@@ -52,9 +52,16 @@ public:
     bool SetupGeneration(bool force = false) override;
     //! Set the manager up from a given secret (an exported one), deriving `keys` keys per account
     //! (0: the configured pool). Same conditions as SetupGeneration.
-    bool SetupWithSecret(const CKeyingMaterial& secret, uint32_t keys = 0);
-    //! The secret all post-quantum keys are derived from. Fails while the wallet is locked.
+    //! next_receive / next_change restore how many addresses were already handed out, so that none is
+    //! handed out twice; keys are derived up to those indexes plus the pool.
+    bool SetupWithSecret(const CKeyingMaterial& secret, uint32_t next_receive = 0, uint32_t next_change = 0);
+    //! The secret all post-quantum keys are derived from. Fails while the wallet is locked, and if the
+    //! secret does not derive this wallet's first key (a damaged record must not pass as a backup).
     bool ExportSecret(CKeyingMaterial& secret) const;
+    //! Short identifier of a secret (from its first public key), to detect a mistyped or wrong secret.
+    static bool Fingerprint(const CKeyingMaterial& secret, std::string& fingerprint);
+    //! Upper bound for the address counters accepted by an import (each key takes tens of milliseconds).
+    static const uint32_t MAX_IMPORT_INDEX;
     bool IsSetUp() const;
     //! True if any post-quantum record was loaded or created (complete or not).
     bool HasAnyState() const;
@@ -92,6 +99,11 @@ public:
      *  output of every input. Returns the number of inputs signed; failures are reported in input_errors. */
     int SignInputs(CMutableTransaction& tx, const std::vector<CTxOut>& spent_outputs, std::map<int, std::string>& input_errors) const;
 
+    //! True if a used address was seen while the wallet was locked and the pool could not be extended:
+    //! a rescan with the wallet unlocked is needed to be sure no coin is missed.
+    bool RescanRecommended() const;
+    void ClearRescanRecommended();
+
     //! Next index that will be handed out for an account.
     uint32_t GetNextIndex(uint32_t account) const;
 
@@ -101,6 +113,7 @@ public:
     bool LoadCheckPubKey(const std::vector<unsigned char>& pubkey);
     bool LoadKey(uint32_t account, uint32_t index, const std::vector<unsigned char>& pubkey);
     bool LoadNextIndex(uint32_t account, uint32_t next);
+    void LoadKeysHash(const uint256& hash);
 
 private:
     typedef std::pair<uint32_t, uint32_t> KeyId; //!< (account, index)
@@ -116,6 +129,14 @@ private:
     std::map<KeyId, slhdsa::PublicKey> m_keys GUARDED_BY(cs_pq);
     std::map<CScript, KeyId> m_scripts GUARDED_BY(cs_pq);
     uint32_t m_next[2] GUARDED_BY(cs_pq){0, 0};
+    bool m_topup_missed GUARDED_BY(cs_pq){false};
+    //! Commitment to the stored public keys, written whenever they were derived from the secret. It
+    //! lets a locked wallet tell that the keys it hands out are the ones that were derived.
+    uint256 m_loaded_keys_hash GUARDED_BY(cs_pq);
+    bool m_have_keys_hash GUARDED_BY(cs_pq){false};
+    bool m_keys_authentic GUARDED_BY(cs_pq){false};
+    uint256 ComputeKeysHash() const EXCLUSIVE_LOCKS_REQUIRED(cs_pq);
+    bool WriteKeysHash(WalletBatch& batch) EXCLUSIVE_LOCKS_REQUIRED(cs_pq);
 
     uint256 SecretIV() const EXCLUSIVE_LOCKS_REQUIRED(cs_pq);
     bool GetSecret(CKeyingMaterial& secret) const EXCLUSIVE_LOCKS_REQUIRED(cs_pq);

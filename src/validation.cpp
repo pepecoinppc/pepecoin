@@ -340,6 +340,16 @@ static unsigned int GetPQScriptFlags(int height, const Consensus::Params& params
 
 bool CheckPQTransactionRules(const CTransaction& tx, int height, const Consensus::Params& params, std::string& reason)
 {
+    if (params.IsPQPreActivationGuard(height)) {
+        // Just before activation no P2MR output may be created: it could be spent by anyone in a block
+        // below PQHeight (see Consensus::Params::PQ_PRE_ACTIVATION_GUARD).
+        for (const CTxOut& txout : tx.vout) {
+            if (!txout.scriptPubKey.IsPayToMerkleRoot()) continue;
+            reason = "pq-output-premature";
+            return false;
+        }
+        return true;
+    }
     if (!params.IsPQPhaseA(height)) return true;
     // Phase A: every new output must be P2MR. Unspendable outputs (OP_RETURN, including the witness
     // commitment) are the only exception.
@@ -354,7 +364,7 @@ bool CheckPQTransactionRules(const CTransaction& tx, int height, const Consensus
 
 bool CheckPQBlockRules(const CBlock& block, int height, const Consensus::Params& params, BlockValidationState& state)
 {
-    if (!params.IsPQPhaseA(height)) return true;
+    if (!params.IsPQPhaseA(height) && !params.IsPQPreActivationGuard(height)) return true;
     std::string reason;
     for (const CTransactionRef& tx : block.vtx) {
         if (!CheckPQTransactionRules(*tx, height, params, reason)) {
@@ -650,14 +660,14 @@ bool MemPoolAccept::PreChecks(ATMPArgs& args, Workspace& ws)
         const Consensus::Params& pq_params = args.m_chainparams.GetConsensus();
         const int next_height = ::ChainActive().Height() + 1;
         std::string pq_reason;
-        if (!CheckPQTransactionRules(tx, next_height, pq_params, pq_reason)) {
-            // Not TX_CONSENSUS: a peer that is one block behind a stage boundary relays these honestly.
-            return state.Invalid(TxValidationResult::TX_RECENT_CONSENSUS_CHANGE, pq_reason);
-        }
         if (!pq_params.IsPQActive(next_height)) {
             // Before activation a witness v2 output is spendable by anyone once mined: never relay one.
             const bool pays_p2mr = std::any_of(tx.vout.begin(), tx.vout.end(), [](const CTxOut& o) { return o.scriptPubKey.IsPayToMerkleRoot(); });
             if (pays_p2mr) return state.Invalid(TxValidationResult::TX_PREMATURE_SPEND, "p2mr-not-active");
+        }
+        if (!CheckPQTransactionRules(tx, next_height, pq_params, pq_reason)) {
+            // Not TX_CONSENSUS: a peer that is one block behind a stage boundary relays these honestly.
+            return state.Invalid(TxValidationResult::TX_RECENT_CONSENSUS_CHANGE, pq_reason);
         }
     }
 

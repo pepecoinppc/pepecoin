@@ -74,6 +74,11 @@ RPC changes
   option `-pqkeypool` (default 100).
 - `signrawtransactionwithwallet` reports `complete: false` for classical
   inputs after the switch-off.
+- `importpqsecret` takes the address counters and the fingerprint that
+  `exportpqsecret` reports; `getwalletinfo` reports `pq_rescan_needed`.
+- No post-quantum output may be created in the 1,440 blocks before activation
+  (`pq-output-premature`). Nodes must be upgraded before that window starts;
+  a node upgraded later asks for a reindex.
 - `getauxblock` and `createauxblock` pay to a post-quantum address when the
   stage of the block being built requires it; `createauxblock` refuses a
   payout address of the wrong kind for that stage.

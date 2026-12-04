@@ -42,6 +42,7 @@
 #include <warnings.h>
 #ifdef ENABLE_WALLET
 #include <wallet/rpcwallet.h>
+#include <wallet/pqscriptpubkeyman.h>
 #include <wallet/wallet.h>
 #include <wallet/scriptpubkeyman.h>
 #endif
@@ -991,7 +992,16 @@ static UniValue AuxRPCCreate(const JSONRPCRequest& request, const CScript& payou
     auto found = cache.payouts.find(payout);
     if (found == cache.payouts.end() || cache.tip != tip ||
         (cache.updated != pool.GetTransactionsUpdated() && GetTime() - cache.started > 60)) {
-        auto tmpl = BlockAssembler(pool, Params()).CreateNewBlock(payout, false);
+        // The payout must fit the stage of this very template (the caller's check ran under another lock).
+        const int template_height = tip->nHeight + 1;
+        const Consensus::Params& consensus = Params().GetConsensus();
+        if (payout.IsPayToMerkleRoot() ? !consensus.IsPQActive(template_height) : consensus.IsPQPhaseA(template_height)) {
+            throw JSONRPCError(RPC_INVALID_PARAMETER, "The coinbase payout address does not fit the post-quantum stage of the next block; request a new template");
+        }
+        // Witness transactions are included once segwit is active (CreateNewBlock checks that). After
+        // the classical switch-off every transaction carries a post-quantum witness: a template
+        // without them would be empty.
+        auto tmpl = BlockAssembler(pool, Params()).CreateNewBlock(payout);
         if (!tmpl) throw JSONRPCError(RPC_OUT_OF_MEMORY, "out of memory");
         IncrementExtraNonce(&tmpl->block, tip, cache.extra_nonce);
         tmpl->block.SetAuxpowFlag(true);
@@ -1104,7 +1114,9 @@ static UniValue getauxblock(const JSONRPCRequest& request)
                 auto it = auxrpc_pq_payouts.find(wallet->GetName());
                 // Never a script of the wrong kind, and never one of another wallet that was loaded
                 // under the same name before.
-                if (it != auxrpc_pq_payouts.end() && (!it->second.IsPayToMerkleRoot() || wallet->IsMine(it->second) == ISMINE_NO)) {
+                // (Owned by this wallet's post-quantum keys: watching the script is not enough.)
+                const PQScriptPubKeyMan* pq_man = wallet->GetPQScriptPubKeyMan();
+                if (it != auxrpc_pq_payouts.end() && (!it->second.IsPayToMerkleRoot() || !pq_man || pq_man->IsMine(it->second) == ISMINE_NO)) {
                     auxrpc_pq_payouts.erase(it);
                     it = auxrpc_pq_payouts.end();
                 }

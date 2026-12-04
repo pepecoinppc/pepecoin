@@ -281,7 +281,8 @@ class SignRawTransactionsTest(BitcoinTestFramework):
         getcontext().prec = 8
 
         # Make sure CSV is active
-        self.nodes[0].generate(1500)
+        for _ in range(6):  # in parts: one call of 1500 blocks can exceed the RPC timeout on a loaded machine
+            self.nodes[0].generate(250)
 
         # Create a P2WSH script with CLTV
         script = CScript([1000, OP_CHECKLOCKTIMEVERIFY, OP_DROP])

@@ -1223,6 +1223,47 @@ void CWallet::blockConnected(const CBlock& block, int height)
         SyncTransaction(block.vtx[index], {CWalletTx::Status::CONFIRMED, height, block_hash, (int)index});
         transactionRemovedFromMempool(block.vtx[index], MemPoolRemovalReason::BLOCK, 0 /* mempool_sequence */);
     }
+    AbandonTransactionsInvalidAfterPQStage(height + 1);
+}
+
+void CWallet::AbandonTransactionsInvalidAfterPQStage(int next_height)
+{
+    AssertLockHeld(cs_wallet);
+    const Consensus::Params& params = Params().GetConsensus();
+    const bool phase_a_starts = next_height == params.PQPhaseAHeight;
+    const bool ec_off_starts = next_height == params.PQECOffHeight;
+    if (!phase_a_starts && !ec_off_starts) return;
+    // The node emptied its mempool at this stage boundary. An unconfirmed wallet transaction that the
+    // new rules forbid can never confirm, but it would keep its inputs marked as spent: the coins would
+    // be out of every balance, out of the migration figures, and unspendable until someone ran
+    // abandontransaction. Release them now. (After a reorganisation back below the boundary the
+    // transaction stays abandoned; its coins are simply available again.)
+    std::vector<uint256> invalid;
+    for (const auto& entry : mapWallet) {
+        const CWalletTx& wtx = entry.second;
+        if (wtx.IsCoinBase() || wtx.isAbandoned() || wtx.GetDepthInMainChain() != 0) continue;
+        bool bad = false;
+        if (params.IsPQPhaseA(next_height)) {
+            for (const CTxOut& out : wtx.tx->vout) {
+                if (!out.scriptPubKey.IsPayToMerkleRoot() && !out.scriptPubKey.IsUnspendable()) bad = true;
+            }
+        }
+        if (!bad && params.IsPQECOff(next_height)) {
+            for (const CTxIn& txin : wtx.tx->vin) {
+                const auto prev = mapWallet.find(txin.prevout.hash);
+                if (prev == mapWallet.end() || txin.prevout.n >= prev->second.tx->vout.size()) continue;
+                if (!prev->second.tx->vout[txin.prevout.n].scriptPubKey.IsPayToMerkleRoot()) bad = true;
+            }
+        }
+        if (bad) invalid.push_back(entry.first);
+    }
+    for (const uint256& hash : invalid) {
+        const auto it = mapWallet.find(hash);
+        if (it == mapWallet.end() || it->second.isAbandoned() || it->second.InMempool()) continue;
+        if (AbandonTransaction(hash)) {
+            WalletLogPrintf("Transaction %s can no longer confirm under the post-quantum rules that start at block %d: abandoned, its coins are available again.\n", hash.ToString(), next_height);
+        }
+    }
 }
 
 void CWallet::blockDisconnected(const CBlock& block, int height)
@@ -1763,6 +1804,11 @@ CWallet::ScanResult CWallet::ScanForWalletTransactions(const uint256& start_bloc
     WalletLogPrintf("Rescan started from block %s...\n", start_block.ToString());
 
     fAbortRescan = false;
+    // A rescan with the wallet unlocked can extend the post-quantum key pool as it finds used addresses.
+    // If it is (or becomes) locked, the key manager records that again.
+    if (PQScriptPubKeyMan* pq = WITH_LOCK(cs_wallet, return GetPQScriptPubKeyMan())) {
+        if (!IsLocked()) pq->ClearRescanRecommended();
+    }
     ShowProgress(strprintf("%s " + _("Rescanning...").translated, GetDisplayName()), 0); // show rescan progress in GUI as dialog or on splashscreen, if -rescan on startup
     uint256 tip_hash = WITH_LOCK(cs_wallet, return GetLastBlockHash());
     uint256 end_hash = tip_hash;
@@ -2176,12 +2222,14 @@ CWallet::Balance CWallet::GetBalance(const int min_depth, bool avoid_reuse) cons
             CAmount classical_trusted{0}, classical_immature{0};
             for (const auto& entry : mapWallet) {
                 const CWalletTx& wtx = entry.second;
-                if (wtx.GetDepthInMainChain() < 1) continue;
+                if (wtx.GetDepthInMainChain() < std::max(1, min_depth)) continue;
                 const bool immature = wtx.IsImmatureCoinBase();
                 for (unsigned int i = 0; i < wtx.tx->vout.size(); ++i) {
                     const CTxOut& out = wtx.tx->vout[i];
                     if (out.scriptPubKey.IsPayToMerkleRoot()) continue;
                     if (!(IsMine(out) & ISMINE_SPENDABLE) || IsSpent(entry.first, i)) continue;
+                    // The balances above leave out reused addresses when asked to: so must this.
+                    if (avoid_reuse && IsSpentKey(entry.first, i)) continue;
                     (immature ? classical_immature : classical_trusted) += out.nValue;
                 }
             }
@@ -2680,6 +2728,13 @@ TransactionError CWallet::FillPSBT(PartiallySignedTransaction& psbtx, bool& comp
     complete = true;
     for (const auto& input : psbtx.inputs) {
         complete &= PSBTInputSigned(input);
+    }
+    // After the classical switch-off a classical input cannot be spent, however well it is signed.
+    if (complete && IsPQECOff()) {
+        for (unsigned int i = 0; i < psbtx.tx->vin.size(); ++i) {
+            CTxOut utxo;
+            if (psbtx.GetInputUTXO(utxo, i) && !utxo.scriptPubKey.IsPayToMerkleRoot()) complete = false;
+        }
     }
 
     return TransactionError::OK;
@@ -3585,7 +3640,7 @@ bool CWallet::ExportPQSecret(CKeyingMaterial& secret, uint32_t& next_receive, ui
     return true;
 }
 
-bool CWallet::ImportPQSecret(const CKeyingMaterial& secret, unsigned int keys, std::string& error)
+bool CWallet::ImportPQSecret(const CKeyingMaterial& secret, uint32_t next_receive, uint32_t next_change, const std::string& fingerprint, std::string& error)
 {
     LOCK(cs_wallet);
     PQScriptPubKeyMan* pq = GetPQScriptPubKeyMan();
@@ -3601,9 +3656,22 @@ bool CWallet::ImportPQSecret(const CKeyingMaterial& secret, unsigned int keys, s
         error = _("Error: unlock the wallet first so that the post-quantum keys can be created.").translated;
         return false;
     }
+    std::string actual;
+    if (!PQScriptPubKeyMan::Fingerprint(secret, actual)) {
+        error = _("Error: could not create the post-quantum keys.").translated;
+        return false;
+    }
+    if (!fingerprint.empty() && fingerprint != actual) {
+        error = _("Error: the secret does not have the given fingerprint. It may be mistyped, or belong to another wallet. Nothing was imported.").translated;
+        return false;
+    }
+    if (next_receive > PQScriptPubKeyMan::MAX_IMPORT_INDEX || next_change > PQScriptPubKeyMan::MAX_IMPORT_INDEX) {
+        error = strprintf(_("Error: the address counters must not be larger than %u.").translated, PQScriptPubKeyMan::MAX_IMPORT_INDEX);
+        return false;
+    }
     SetWalletFlag(WALLET_FLAG_PQ_KEYS);
     pq = &LoadPQScriptPubKeyMan();
-    if (!pq->SetupWithSecret(secret, keys)) {
+    if (!pq->SetupWithSecret(secret, next_receive, next_change)) {
         error = _("Error: could not create the post-quantum keys.").translated;
         return false;
     }

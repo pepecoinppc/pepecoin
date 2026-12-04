@@ -1738,6 +1738,29 @@ bool AppInitMain(const util::Ref& context, NodeContext& node, interfaces::BlockA
                     }
                 }
 
+                // Post-quantum rules: blocks from the first height with a post-quantum rule on must have
+                // been validated by software that knows the rules. A marker in the block database records
+                // that this node has enforced them since before that height (or since a reindex). A node
+                // that is upgraded only after that height may have accepted blocks the rules forbid.
+                const Consensus::Params& pq_consensus = chainparams.GetConsensus();
+                if (!failed_chainstate_init && pq_consensus.PQHeight != std::numeric_limits<int>::max()) {
+                    bool pq_rules_enforced{false};
+                    pblocktree->ReadFlag("pqrules", pq_rules_enforced);
+                    if (!pq_rules_enforced) {
+                        const CBlockIndex* pq_tip = ::ChainActive().Tip();
+                        const int first_rule_height = std::max(1, pq_consensus.PQHeight - Consensus::Params::PQ_PRE_ACTIVATION_GUARD);
+                        if (pq_tip && pq_tip->nHeight >= first_rule_height && !fReset && !fReindexChainState) {
+                            if (chainparams.MineBlocksOnDemand()) {
+                                LogPrintf("Warning: this regtest chain already has blocks at heights where post-quantum rules apply; they were not re-validated.\n");
+                            } else {
+                                strLoadError = _("This node was upgraded after the post-quantum rules started to apply. The blocks it accepted since then were not checked against them. Rebuild the block database to validate them.");
+                                failed_chainstate_init = true;
+                            }
+                        }
+                        if (!failed_chainstate_init) pblocktree->WriteFlag("pqrules", true);
+                    }
+                }
+
                 if (failed_chainstate_init) {
                     break; // out of the chainstate activation do-while
                 }
