@@ -255,6 +255,9 @@ public:
     // Return whether private keys enabled.
     virtual bool privateKeysDisabled() = 0;
 
+    //! Return whether the wallet holds post-quantum (P2MR) keys.
+    virtual bool hasPQKeys() = 0;
+
     // Get default address type.
     virtual OutputType getDefaultAddressType() = 0;
 

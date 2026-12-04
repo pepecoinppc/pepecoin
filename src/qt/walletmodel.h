@@ -188,6 +188,8 @@ private:
 
     // Block hash denoting when the last balance update was done.
     uint256 m_cached_last_update_tip{};
+    //! Whether the wallet already held post-quantum keys the last time we looked.
+    bool m_cached_pq_keys{false};
 
     void subscribeToCoreSignals();
     void unsubscribeFromCoreSignals();

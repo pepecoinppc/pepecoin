@@ -49,6 +49,7 @@ WalletModel::WalletModel(std::unique_ptr<interfaces::Wallet> wallet, ClientModel
     timer(new QTimer(this))
 {
     fHaveWatchOnly = m_wallet->haveWatchOnly();
+    m_cached_pq_keys = m_wallet->hasPQKeys(); // warn only when they appear, not at every start
     addressTableModel = new AddressTableModel(this);
     transactionTableModel = new TransactionTableModel(platformStyle, this);
     recentRequestsTableModel = new RecentRequestsTableModel(this);
@@ -85,6 +86,18 @@ void WalletModel::updateStatus()
 
 void WalletModel::pollBalanceChanged()
 {
+    // Post-quantum keys do not come from the HD seed. The moment a wallet gets them, whichever action
+    // created them (a new receiving address, change of a payment, mining), an older backup is incomplete.
+    if (!m_cached_pq_keys && m_wallet->hasPQKeys()) {
+        m_cached_pq_keys = true;
+        Q_EMIT message(tr("Back up your wallet again"),
+            tr("This wallet now holds post-quantum keys. They cannot be recovered from the wallet seed or from "
+               "an earlier backup: coins sent to post-quantum addresses can only be restored from a copy of "
+               "the wallet file made from now on.\n\nMake a new backup now (File > Backup Wallet) and keep "
+               "it safe. Backups made before this moment do not protect these coins."),
+            CClientUIInterface::MSG_WARNING);
+    }
+
     // Avoid recomputing wallet balances unless a TransactionChanged or
     // BlockTip notification was received.
     if (!fForceCheckBalanceChanged && m_cached_last_update_tip == getLastBlockProcessed()) return;
