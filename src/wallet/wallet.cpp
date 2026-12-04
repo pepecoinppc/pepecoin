@@ -2612,6 +2612,35 @@ TransactionError CWallet::FillPSBT(PartiallySignedTransaction& psbtx, bool& comp
         }
     }
 
+    // Post-quantum (P2MR) inputs. Their signature commits to the amount and script of every input, so
+    // nothing can be signed until the PSBT carries the previous output of each one (utxoupdatepsbt adds
+    // those of other wallets). A P2MR input has a single signer, so its final witness is written directly.
+    if (const PQScriptPubKeyMan* pq = sign ? GetPQScriptPubKeyMan() : nullptr) {
+        std::vector<CTxOut> spent_outputs(psbtx.tx->vin.size());
+        std::vector<unsigned int> to_sign;
+        bool have_all_utxos = true;
+        for (unsigned int i = 0; i < psbtx.tx->vin.size(); ++i) {
+            if (!psbtx.GetInputUTXO(spent_outputs[i], i)) {
+                have_all_utxos = false;
+            } else if (!PSBTInputSigned(psbtx.inputs[i]) && pq->IsMine(spent_outputs[i].scriptPubKey) != ISMINE_NO) {
+                to_sign.push_back(i);
+            }
+        }
+        // The post-quantum leaf only knows SIGHASH_DEFAULT, which signs what SIGHASH_ALL signs.
+        if (!to_sign.empty() && have_all_utxos && (sighash_type == SIGHASH_DEFAULT || sighash_type == SIGHASH_ALL)) {
+            CMutableTransaction mtx(*psbtx.tx);
+            std::map<int, std::string> input_errors;
+            pq->SignInputs(mtx, spent_outputs, input_errors);
+            for (unsigned int i : to_sign) {
+                if (mtx.vin[i].scriptWitness.IsNull()) continue;
+                PSBTInput& input = psbtx.inputs[i];
+                input.final_script_witness = mtx.vin[i].scriptWitness;
+                if (input.witness_utxo.IsNull()) input.witness_utxo = spent_outputs[i];
+                if (n_signed) ++(*n_signed);
+            }
+        }
+    }
+
     // Complete if every input is now signed
     complete = true;
     for (const auto& input : psbtx.inputs) {

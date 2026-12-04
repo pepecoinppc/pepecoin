@@ -66,8 +66,9 @@ public:
     int64_t GetTimeFirstKey() const override;
     std::unique_ptr<SigningProvider> GetSolvingProvider(const CScript& script) const override;
     bool CanProvide(const CScript& script, SignatureData& sigdata) override;
-    //! PSBT signing of P2MR inputs is not implemented. Contribute nothing, and do not fail: the wallet asks
-    //! every manager, also for transactions that have no post-quantum input.
+    //! P2MR inputs of a PSBT are signed in CWallet::FillPSBT, which sees the previous output of every input.
+    //! Contribute nothing here, and do not fail: the wallet asks every manager, also for transactions that
+    //! have no post-quantum input.
     TransactionError FillPSBT(PartiallySignedTransaction&, int = 1 /* SIGHASH_ALL */, bool = true, bool = false, int* n_signed = nullptr) const override
     {
         if (n_signed) *n_signed = 0;

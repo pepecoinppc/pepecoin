@@ -112,6 +112,8 @@ BASE_SCRIPTS = [
     'feature_pq_wallet.py --descriptors',
     'feature_pq_edge.py',
     'feature_pq_edge.py --descriptors',
+    'feature_pq_psbt.py',
+    'feature_pq_psbt.py --descriptors',
     # Scripts that are run by default.
     # Longest test should go first, to favor running tests in parallel
     'wallet_hd.py',
