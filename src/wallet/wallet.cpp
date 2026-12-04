@@ -2163,6 +2163,36 @@ CWallet::Balance CWallet::GetBalance(const int min_depth, bool avoid_reuse) cons
             ret.m_mine_immature += wtx.GetImmatureCredit();
             ret.m_watchonly_immature += wtx.GetImmatureWatchOnlyCredit();
         }
+
+        // Post-quantum upgrade: classical coins have to be migrated before the EC switch-off and are frozen
+        // by it. Nothing to do (and nothing to pay for) before the upgrade is active.
+        if (IsPQActive()) {
+            const Consensus::Params& params = Params().GetConsensus();
+            const bool ec_off = IsPQECOff();
+            if (params.PQECOffHeight != std::numeric_limits<int>::max()) {
+                ret.m_pq_ec_off_height = params.PQECOffHeight;
+                ret.m_pq_blocks_left = ec_off ? 0 : params.PQECOffHeight - (m_last_block_processed_height + 1);
+            }
+            CAmount classical_trusted{0}, classical_immature{0};
+            for (const auto& entry : mapWallet) {
+                const CWalletTx& wtx = entry.second;
+                if (wtx.GetDepthInMainChain() < 1) continue;
+                const bool immature = wtx.IsImmatureCoinBase();
+                for (unsigned int i = 0; i < wtx.tx->vout.size(); ++i) {
+                    const CTxOut& out = wtx.tx->vout[i];
+                    if (out.scriptPubKey.IsPayToMerkleRoot()) continue;
+                    if (!(IsMine(out) & ISMINE_SPENDABLE) || IsSpent(entry.first, i)) continue;
+                    (immature ? classical_immature : classical_trusted) += out.nValue;
+                }
+            }
+            if (ec_off) {
+                ret.m_mine_frozen = classical_trusted + classical_immature;
+                ret.m_mine_trusted -= std::min(ret.m_mine_trusted, classical_trusted);
+                ret.m_mine_immature -= std::min(ret.m_mine_immature, classical_immature);
+            } else {
+                ret.m_mine_classical = classical_trusted + classical_immature;
+            }
+        }
     }
     return ret;
 }
@@ -3008,6 +3038,12 @@ bool CWallet::CreateTransactionInternal(
                         }
                         else {
                             error = _("Insufficient funds");
+                            if (IsPQECOff()) {
+                                const CAmount frozen = GetBalance().m_mine_frozen;
+                                if (frozen > 0) {
+                                    error = strprintf(_("Insufficient funds. %s %s of this wallet is held in classical addresses, which were frozen by the post-quantum upgrade and cannot be spent."), FormatMoney(frozen), CURRENCY_UNIT);
+                                }
+                            }
                             return false;
                         }
                     }

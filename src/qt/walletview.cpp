@@ -19,7 +19,9 @@
 #include <qt/transactionview.h>
 #include <qt/walletmodel.h>
 
+#include <chainparams.h>
 #include <interfaces/node.h>
+#include <qt/addresstablemodel.h>
 #include <node/ui_interface.h>
 #include <psbt.h>
 #include <util/strencodings.h>
@@ -30,6 +32,7 @@
 #include <QClipboard>
 #include <QFileDialog>
 #include <QHBoxLayout>
+#include <QMessageBox>
 #include <QProgressDialog>
 #include <QPushButton>
 #include <QVBoxLayout>
@@ -74,6 +77,7 @@ WalletView::WalletView(const PlatformStyle *_platformStyle, QWidget *parent):
     connect(overviewPage, &OverviewPage::transactionClicked, transactionView, static_cast<void (TransactionView::*)(const QModelIndex&)>(&TransactionView::focusTransaction));
 
     connect(overviewPage, &OverviewPage::outOfSyncWarningClicked, this, &WalletView::requestedSyncWarningInfo);
+    connect(overviewPage, &OverviewPage::migrateClicked, this, &WalletView::migrateToPostQuantum);
 
     connect(sendCoinsPage, &SendCoinsDialog::coinsSent, this, &WalletView::coinsSent);
     // Highlight transaction after send
@@ -179,6 +183,31 @@ void WalletView::gotoSendCoinsPage(QString addr)
 
     if (!addr.isEmpty())
         sendCoinsPage->setAddress(addr);
+}
+
+void WalletView::migrateToPostQuantum()
+{
+    if (!walletModel) return;
+    const auto answer = QMessageBox::question(this, tr("Migrate to post-quantum addresses"),
+        tr("This prepares a payment of this wallet's classical coins to a new post-quantum address of this same wallet. "
+           "You can review it on the Send page before anything is sent, and you pay only the network fee.\n\n"
+           "Post-quantum keys are not covered by the wallet seed or by older backups: make a new backup of the wallet file afterwards.\n\n"
+           "Prepare the payment now?"),
+        QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Yes);
+    if (answer != QMessageBox::Yes) return;
+
+    const QString address = walletModel->getAddressTableModel()->addRow(AddressTableModel::Receive, tr("Post-quantum migration"), "", walletModel->wallet().getDefaultAddressType());
+    if (address.isEmpty() || !address.startsWith(QString::fromStdString(Params().Bech32HRP()) + "1z")) {
+        Q_EMIT message(tr("Migrate to post-quantum addresses"), tr("Could not get a post-quantum address from this wallet. If the wallet is locked, unlock it and try again."), CClientUIInterface::MSG_ERROR);
+        return;
+    }
+    const int left = sendCoinsPage->prepareMigration(address);
+    Q_EMIT sendPageRequested();
+    if (left > 0) {
+        Q_EMIT message(tr("Migrate to post-quantum addresses"),
+            tr("This wallet has more classical coins than fit in one payment. This payment moves the largest ones; %n coin(s) are left. Send it, then use \"Migrate now\" again until none are left.", "", left),
+            CClientUIInterface::MSG_INFORMATION);
+    }
 }
 
 void WalletView::gotoSignMessageTab(QString addr)

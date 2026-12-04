@@ -86,7 +86,14 @@ class PQWalletTest(BitcoinTestFramework):
         assert_equal(node.getblockcount(), 296)
 
         self.log.info("At PQHeight new addresses and change are P2MR")
+        assert "classical" not in node.getbalances()["mine"]  # nothing to report before the upgrade
         node.generatetoaddress(PQ_HEIGHT - 1 - node.getblockcount(), legacy)
+        self.log.info("The wallet reports what is still to migrate, and how long is left")
+        mine = node.getbalances()["mine"]
+        assert_equal(mine["classical"], mine["trusted"] + mine["immature"])
+        assert_equal(mine["frozen"], 0)
+        assert_equal(mine["classical_switchoff_height"], EC_OFF)
+        assert_equal(mine["classical_blocks_left"], EC_OFF - PQ_HEIGHT)
         pq1 = node.getnewaddress()
         assert pq1.startswith(P2MR_PREFIX)
         assert node.getnewaddress("", "legacy").startswith(P2MR_PREFIX)  # whatever type is asked for
@@ -245,6 +252,18 @@ class PQWalletTest(BitcoinTestFramework):
         node.generatetoaddress(2, mining_addr)  # 312, 313
         self.sync_all()
         assert_equal(node.gettransaction(final)["confirmations"], 2)
+        self.log.info("Frozen coins are reported on their own and are in no other balance")
+        mine = node.getbalances()["mine"]
+        assert_greater_than(mine["frozen"], 0)
+        assert_equal(mine["classical"], 0)
+        assert_equal(mine["classical_blocks_left"], 0)
+        spendable = [u for u in node.listunspent() if u["spendable"]]
+        assert all(self.is_p2mr(node, u["txid"], u["vout"]) for u in spendable)
+        assert_equal(mine["trusted"], sum(u["amount"] for u in spendable))
+        assert_equal(node.getbalance(), mine["trusted"])
+        frozen_utxos = [u for u in node.listunspent() if not u["spendable"]]
+        assert_greater_than(mine["frozen"] + Decimal("0.00000001"), sum(u["amount"] for u in frozen_utxos))
+        assert_raises_rpc_error(-6, "frozen by the post-quantum upgrade", node.sendtoaddress, pq1, mine["trusted"] + 1)
         assert_equal(other.getblockcount(), EC_OFF + 1)
 
 

@@ -955,6 +955,16 @@ public:
         CAmount m_watchonly_trusted{0};
         CAmount m_watchonly_untrusted_pending{0};
         CAmount m_watchonly_immature{0};
+        //! Confirmed coins of this wallet held in classical (not P2MR) outputs while they can still be
+        //! spent: what has to be migrated before the EC switch-off. Counted in the balances above too.
+        CAmount m_mine_classical{0};
+        //! The same coins once the EC switch-off is in force: they cannot be spent any more and are in
+        //! none of the balances above.
+        CAmount m_mine_frozen{0};
+        //! Height of the EC switch-off, or -1 before the post-quantum upgrade is active or if none is set.
+        int m_pq_ec_off_height{-1};
+        //! Blocks that can still include a classical spend (0 once the switch-off is in force).
+        int m_pq_blocks_left{0};
     };
     Balance GetBalance(int min_depth = 0, bool avoid_reuse = true) const;
     CAmount GetAvailableBalance(const CCoinControl* coinControl = nullptr) const;

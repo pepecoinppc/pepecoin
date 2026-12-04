@@ -356,6 +356,10 @@ public:
         result.balance = bal.m_mine_trusted;
         result.unconfirmed_balance = bal.m_mine_untrusted_pending;
         result.immature_balance = bal.m_mine_immature;
+        result.classical_balance = bal.m_mine_classical;
+        result.frozen_balance = bal.m_mine_frozen;
+        result.pq_ec_off_height = bal.m_pq_ec_off_height;
+        result.pq_blocks_left = bal.m_pq_blocks_left;
         result.have_watch_only = haveWatchOnly();
         if (result.have_watch_only) {
             result.watch_only_balance = bal.m_watchonly_trusted;

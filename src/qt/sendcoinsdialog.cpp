@@ -591,6 +591,41 @@ void SendCoinsDialog::pasteEntry(const SendCoinsRecipient &rv)
     updateTabsAndLabels();
 }
 
+int SendCoinsDialog::prepareMigration(const QString& address, int max_inputs)
+{
+    if (!model) return 0;
+    clear();
+
+    std::vector<std::pair<CAmount, COutPoint>> classical;
+    for (const auto& group : model->wallet().listCoins()) {
+        for (const auto& coin : group.second) {
+            const interfaces::WalletTxOut& out = std::get<1>(coin);
+            if (out.is_spent || out.txout.scriptPubKey.IsPayToMerkleRoot()) continue;
+            classical.emplace_back(out.txout.nValue, std::get<0>(coin));
+        }
+    }
+    // Largest first: if they do not all fit, the first payment moves the most value.
+    std::sort(classical.begin(), classical.end(), [](const std::pair<CAmount, COutPoint>& a, const std::pair<CAmount, COutPoint>& b) { return a.first > b.first; });
+
+    CAmount total{0};
+    int selected{0};
+    for (const auto& coin : classical) {
+        if (selected == max_inputs) break;
+        m_coin_control->Select(coin.second);
+        total += coin.first;
+        ++selected;
+    }
+    if (selected == 0) return 0;
+
+    SendCoinsRecipient recipient(address, tr("Post-quantum migration"), total, "");
+    pasteEntry(recipient);
+    if (SendCoinsEntry* entry = qobject_cast<SendCoinsEntry*>(ui->entries->itemAt(0)->widget())) {
+        entry->checkSubtractFeeFromAmount(); // the whole amount moves; the fee comes out of it
+    }
+    coinControlUpdateLabels();
+    return static_cast<int>(classical.size()) - selected;
+}
+
 bool SendCoinsDialog::handlePaymentRequest(const SendCoinsRecipient &rv)
 {
     // Just paste the entry, all pre-checks
@@ -625,6 +660,16 @@ void SendCoinsDialog::processSendCoinsReturn(const WalletModel::SendCoinsReturn 
     // Default to a warning message, override if error message is needed
     msgParams.second = CClientUIInterface::MSG_WARNING;
 
+    // Post-quantum upgrade: say why a balance the user remembers cannot be spent.
+    QString frozen_note;
+    if (model) {
+        const CAmount frozen = model->wallet().getBalances().frozen_balance;
+        if (frozen > 0) {
+            frozen_note = " " + tr("%1 of this wallet is in classical addresses that were frozen by the post-quantum upgrade and cannot be spent (see the Overview page).")
+                .arg(BitcoinUnits::formatWithUnit(model->getOptionsModel()->getDisplayUnit(), frozen));
+        }
+    }
+
     // This comment is specific to SendCoinsDialog usage of WalletModel::SendCoinsReturn.
     // All status values are used only in WalletModel::prepareTransaction()
     switch(sendCoinsReturn.status)
@@ -636,10 +681,10 @@ void SendCoinsDialog::processSendCoinsReturn(const WalletModel::SendCoinsReturn 
         msgParams.first = tr("The amount to pay must be larger than 0.");
         break;
     case WalletModel::AmountExceedsBalance:
-        msgParams.first = tr("The amount exceeds your balance.");
+        msgParams.first = tr("The amount exceeds your balance.") + frozen_note;
         break;
     case WalletModel::AmountWithFeeExceedsBalance:
-        msgParams.first = tr("The total exceeds your balance when the %1 transaction fee is included.").arg(msgArg);
+        msgParams.first = tr("The total exceeds your balance when the %1 transaction fee is included.").arg(msgArg) + frozen_note;
         break;
     case WalletModel::DuplicateAddress:
         msgParams.first = tr("Duplicate address found: addresses should only be used once each.");

@@ -21,6 +21,7 @@ namespace Ui {
 }
 
 QT_BEGIN_NAMESPACE
+class QLabel;
 class QModelIndex;
 QT_END_NAMESPACE
 
@@ -44,8 +45,15 @@ public Q_SLOTS:
 Q_SIGNALS:
     void transactionClicked(const QModelIndex &index);
     void outOfSyncWarningClicked();
+    //! The user asked to move the classical coins to a post-quantum address.
+    void migrateClicked();
 
 private:
+    //! Post-quantum upgrade: coins still to migrate, or coins frozen by the switch-off.
+    QLabel* m_pq_notice{nullptr};
+    void updatePQNotice();
+    void showPQExplanation(bool frozen);
+
     Ui::OverviewPage *ui;
     ClientModel *clientModel;
     WalletModel *walletModel;
