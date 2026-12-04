@@ -636,11 +636,12 @@ void CDogecoinRegTestParams::UpdateActivationParametersFromArgs(const ArgsManage
     }
 
     if (args.IsArgSet("-pqheight")) {
-        // Defaults mirror the intended plan: Phase A one week (10,080 one-minute blocks) and the EC
-        // switch-off four weeks (40,320 blocks) after PQHeight.
+        // Defaults mirror the intended plan: Phase A four weeks (40,320 one-minute blocks) and the EC
+        // switch-off about three months (129,600 blocks) after PQHeight. The window is long on
+        // purpose: shortening it later is a soft fork, lengthening it after release is a hard fork.
         const int64_t pq_height = args.GetArg("-pqheight", 0);
-        const int64_t phase_a_delay = args.GetArg("-pqphaseadelay", 10080);
-        const int64_t ec_off_delay = args.GetArg("-pqecoffdelay", 40320);
+        const int64_t phase_a_delay = args.GetArg("-pqphaseadelay", 40320);
+        const int64_t ec_off_delay = args.GetArg("-pqecoffdelay", 129600);
         for (const int64_t n : {pq_height, phase_a_delay, ec_off_delay}) {
             if (n < 0 || n >= 100000000) throw std::runtime_error("Invalid value for -pqheight, -pqphaseadelay or -pqecoffdelay.");
         }

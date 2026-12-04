@@ -239,8 +239,7 @@ void OverviewPage::showPQExplanation(bool frozen)
         text = tr("<p><b>Frozen: %1</b></p>"
                   "<p>These coins are held in classical (pre-quantum) addresses. The window to move them to post-quantum addresses closed at block %2, and since then the network no longer accepts classical signatures.</p>"
                   "<p>This was done to protect them: a quantum computer could forge a classical signature and steal the coins, and the network cannot tell the owner from a thief.</p>"
-                  "<p>Your coins have not been destroyed or moved. They remain at your addresses, and this wallet still holds their keys. <b>Keep your wallet file and its backups safe.</b></p>"
-                  "<p>If a method that safely proves ownership becomes available, a future network upgrade could allow these coins to be recovered. There is no guarantee and no date.</p>")
+                  "<p>Your coins have not been destroyed or moved. They remain at your addresses, and this wallet still holds their keys. <b>Keep your wallet file and its backups safe.</b></p>")
                    .arg(BitcoinUnits::formatWithUnit(unit, m_balances.frozen_balance, false, BitcoinUnits::SeparatorStyle::ALWAYS))
                    .arg(m_balances.pq_ec_off_height);
     } else {

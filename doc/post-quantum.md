@@ -129,7 +129,8 @@ pepecoind -regtest -pqheight=300 -pqphaseadelay=20 -pqecoffdelay=300
 ```
 
 `-pqphaseadelay` and `-pqecoffdelay` are counted from `-pqheight` and default
-to 10,080 and 40,320 blocks (one week and four weeks of one-minute blocks).
+to 40,320 and 129,600 blocks (four weeks and about three months of one-minute
+blocks).
 The functional tests `feature_pq_wallet.py`, `feature_pq_edge.py` and
 `feature_pq_psbt.py` exercise the full life cycle.
 
@@ -143,5 +144,9 @@ the code alone.
 - A public testnet run through all three stages.
 - An independent review of the consensus and cryptography code.
 - Activation heights announced with enough notice for exchanges, pools and
-  holders of cold storage. The stage delays above are the minimum the node
-  accepts, not a recommendation.
+  holders of cold storage. The minimum the node accepts between Phase A and
+  the switch-off is not a recommendation: the intended window is about three
+  months from activation to the switch-off, with Phase A no sooner than four
+  weeks after activation so that pools can change their payout address.
+  Shortening a window later is a soft fork; lengthening it after release is a
+  hard fork.
