@@ -253,6 +253,10 @@ static RPCHelpMan getnewaddress()
     if (!wallet) return NullUniValue;
     CWallet* const pwallet = wallet.get();
 
+    // The address type depends on the height of the next block, so the wallet must have processed the
+    // current tip before it chooses one.
+    pwallet->BlockUntilSyncedToCurrentChain();
+
     LOCK(pwallet->cs_wallet);
 
     if (!pwallet->CanGetAddresses()) {
@@ -263,6 +267,17 @@ static RPCHelpMan getnewaddress()
     std::string label;
     if (!request.params[0].isNull())
         label = LabelFromValue(request.params[0]);
+
+    if (!request.params[1].isNull() && request.params[1].get_str() == "p2mr") {
+        // A post-quantum address, available at any height. Coins must not be sent to it before the
+        // upgrade activates (nodes do not relay such payments).
+        CTxDestination pq_dest;
+        std::string pq_error;
+        if (!pwallet->GetNewPQDestination(label, pq_dest, pq_error)) {
+            throw JSONRPCError(RPC_WALLET_ERROR, pq_error);
+        }
+        return EncodeDestination(pq_dest);
+    }
 
     OutputType output_type = pwallet->m_default_address_type;
     if (!request.params[1].isNull()) {
@@ -305,6 +320,10 @@ static RPCHelpMan getrawchangeaddress()
     std::shared_ptr<CWallet> const wallet = GetWalletForJSONRPCRequest(request);
     if (!wallet) return NullUniValue;
     CWallet* const pwallet = wallet.get();
+
+    // The address type depends on the height of the next block, so the wallet must have processed the
+    // current tip before it chooses one.
+    pwallet->BlockUntilSyncedToCurrentChain();
 
     LOCK(pwallet->cs_wallet);
 
@@ -2463,6 +2482,7 @@ static RPCHelpMan getwalletinfo()
                             {RPCResult::Type::NUM, "progress", "scanning progress percentage [0.0, 1.0]"},
                         }},
                         {RPCResult::Type::BOOL, "descriptors", "whether this wallet uses descriptors for scriptPubKey management"},
+                        {RPCResult::Type::BOOL, "pq_keys", "whether this wallet holds post-quantum (P2MR) keys. These are NOT recoverable from the wallet's HD seed: the wallet file must be backed up again after they are created"},
                     }},
                 },
                 RPCExamples{
@@ -2524,6 +2544,7 @@ static RPCHelpMan getwalletinfo()
         obj.pushKV("scanning", false);
     }
     obj.pushKV("descriptors", pwallet->IsWalletFlagSet(WALLET_FLAG_DESCRIPTORS));
+    obj.pushKV("pq_keys", pwallet->IsWalletFlagSet(WALLET_FLAG_PQ_KEYS));
     return obj;
 },
     };
@@ -3745,7 +3766,14 @@ public:
         return obj;
     }
 
-    UniValue operator()(const WitnessUnknown& id) const { return UniValue(UniValue::VOBJ); }
+    UniValue operator()(const WitnessUnknown& id) const
+    {
+        // A witness v2 32-byte program is a P2MR script tree; other unknown programs are not reported
+        // as scripts.
+        UniValue obj(UniValue::VOBJ);
+        obj.pushKV("isscript", id.version == 2 && id.length == 32);
+        return obj;
+    }
 };
 
 static UniValue DescribeWalletAddress(const CWallet* const pwallet, const CTxDestination& dest)

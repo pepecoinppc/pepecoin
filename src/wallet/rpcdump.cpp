@@ -795,6 +795,11 @@ RPCHelpMan dumpwallet()
     int64_t block_time = 0;
     CHECK_NONFATAL(wallet.chain().findBlock(wallet.GetLastBlockHash(), FoundBlock().time(block_time)));
     file << strprintf("#   mined on %s\n", FormatISO8601DateTime(block_time));
+    if (wallet.IsWalletFlagSet(WALLET_FLAG_PQ_KEYS)) {
+        // importwallet skips comment lines, so this is only for the reader.
+        file << "# * WARNING: this wallet holds post-quantum (P2MR) keys. They are NOT part of this dump:\n";
+        file << "#   coins on P2MR addresses can only be recovered from a copy of the wallet file (backupwallet).\n";
+    }
     file << "\n";
 
     // add the base58check encoded extended master if the wallet uses HD

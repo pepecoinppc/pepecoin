@@ -147,6 +147,13 @@ std::string EncodeHexTx(const CTransaction& tx, const int serializeFlags)
     return HexStr(ssTx);
 }
 
+// Pay-to-Merkle-Root (BIP 360, witness v2 with a 32-byte program) is reported under its own name.
+// Internally it is still solved as an unknown witness program; only the reported name differs.
+static std::string OutputTypeName(const CScript& script, TxoutType type)
+{
+    return script.IsPayToMerkleRoot() ? std::string{"witness_v2_p2mr"} : GetTxnOutputType(type);
+}
+
 void ScriptToUniv(const CScript& script, UniValue& out, bool include_address)
 {
     out.pushKV("asm", ScriptToAsmStr(script));
@@ -154,7 +161,7 @@ void ScriptToUniv(const CScript& script, UniValue& out, bool include_address)
 
     std::vector<std::vector<unsigned char>> solns;
     TxoutType type = Solver(script, solns);
-    out.pushKV("type", GetTxnOutputType(type));
+    out.pushKV("type", OutputTypeName(script, type));
 
     CTxDestination address;
     if (include_address && ExtractDestination(script, address) && type != TxoutType::PUBKEY) {
@@ -176,12 +183,12 @@ void ScriptPubKeyToUniv(const CScript& scriptPubKey,
     // Pepecoin: P2PK outputs keep their address and reqSigs, as v1.1.0 shows them; merge-mined coinbases
     // (getauxblock) pay to P2PK, and explorers and pools read the address.
     if (!ExtractDestinations(scriptPubKey, type, addresses, nRequired)) {
-        out.pushKV("type", GetTxnOutputType(type));
+        out.pushKV("type", OutputTypeName(scriptPubKey, type));
         return;
     }
 
     out.pushKV("reqSigs", nRequired);
-    out.pushKV("type", GetTxnOutputType(type));
+    out.pushKV("type", OutputTypeName(scriptPubKey, type));
 
     UniValue a(UniValue::VARR);
     for (const CTxDestination& addr : addresses) {

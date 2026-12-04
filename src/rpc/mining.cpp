@@ -1059,6 +1059,15 @@ static UniValue submitauxblock(const JSONRPCRequest& request)
     if (request.fHelp || request.params.size() != 2) throw std::runtime_error("submitauxblock <hash> <auxpow>\nSubmit proof for a cached template.");
     return AuxRPCSubmit(request, false);
 }
+#ifdef ENABLE_WALLET
+// The post-quantum payout script of each wallet's getauxblock templates, by wallet name. A keypool key that
+// was reserved for a template can be returned, a post-quantum address cannot: it is used up when it is
+// handed out. So one address is kept until a block that pays it is accepted, instead of a new one for every
+// call. Lock order: cs_auxrpc_pq -> wallet lock.
+static Mutex cs_auxrpc_pq;
+static std::map<std::string, CScript> auxrpc_pq_payouts GUARDED_BY(cs_auxrpc_pq);
+#endif
+
 static UniValue getauxblock(const JSONRPCRequest& request)
 {
     if (request.fHelp || (request.params.size() != 0 && request.params.size() != 2)) throw std::runtime_error("getauxblock (hash auxpow)\nCreate or submit a merge-mined block.");
@@ -1066,6 +1075,41 @@ static UniValue getauxblock(const JSONRPCRequest& request)
     if (GetWallets().empty()) throw JSONRPCError(RPC_WALLET_KEYPOOL_RAN_OUT, "Error: Keypool ran out, please call keypoolrefill first");
     auto wallet = GetWalletForJSONRPCRequest(request);
     if (!wallet) throw JSONRPCError(RPC_WALLET_KEYPOOL_RAN_OUT, "Error: Keypool ran out, please call keypoolrefill first");
+    // The payout follows the post-quantum stage of the block being built: classical before PQHeight, P2MR
+    // from PQHeight. The wallet must have processed the current tip to know which one applies.
+    if (request.params.empty()) wallet->BlockUntilSyncedToCurrentChain();
+    if (WITH_LOCK(wallet->cs_wallet, return wallet->IsPQActive())) {
+        if (request.params.empty()) {
+            CScript payout;
+            {
+                LOCK(cs_auxrpc_pq);
+                LOCK(wallet->cs_wallet);
+                auto it = auxrpc_pq_payouts.find(wallet->GetName());
+                // Never a script of the wrong kind, and never one of another wallet that was loaded
+                // under the same name before.
+                if (it != auxrpc_pq_payouts.end() && (!it->second.IsPayToMerkleRoot() || wallet->IsMine(it->second) == ISMINE_NO)) {
+                    auxrpc_pq_payouts.erase(it);
+                    it = auxrpc_pq_payouts.end();
+                }
+                if (it == auxrpc_pq_payouts.end()) {
+                    CTxDestination destination;
+                    std::string error;
+                    if (!wallet->GetNewPQDestination("", destination, error)) throw JSONRPCError(RPC_WALLET_KEYPOOL_RAN_OUT, error);
+                    it = auxrpc_pq_payouts.emplace(wallet->GetName(), GetScriptForDestination(destination)).first;
+                }
+                payout = it->second;
+            }
+            return AuxRPCCreate(request, payout);
+        }
+        bool accepted = false;
+        UniValue result = AuxRPCSubmit(request, true, &accepted);
+        if (accepted) {
+            // The address was paid: the next template gets a new one.
+            LOCK(cs_auxrpc_pq);
+            auxrpc_pq_payouts.erase(wallet->GetName());
+        }
+        return result;
+    }
     ReserveDestination reserve(wallet.get(), OutputType::LEGACY);
     CPubKey pubkey;
     {
