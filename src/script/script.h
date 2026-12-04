@@ -526,6 +526,8 @@ public:
 
     bool IsPayToScriptHash() const;
     bool IsPayToWitnessScriptHash() const;
+    /** BIP 360 Pay-to-Merkle-Root: OP_2 followed by a 32-byte push. */
+    bool IsPayToMerkleRoot() const;
     bool IsWitnessProgram(int& version, std::vector<unsigned char>& program) const;
 
     /** Called by IsStandardTx and P2SH/BIP62 VerifyScript (which makes it consensus-critical). */

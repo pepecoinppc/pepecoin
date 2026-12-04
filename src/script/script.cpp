@@ -207,6 +207,13 @@ bool CScript::IsPayToScriptHash() const
             (*this)[22] == OP_EQUAL);
 }
 
+bool CScript::IsPayToMerkleRoot() const
+{
+    return (this->size() == 34 &&
+            (*this)[0] == OP_2 &&
+            (*this)[1] == 0x20);
+}
+
 bool CScript::IsPayToWitnessScriptHash() const
 {
     // Extra-fast test for pay-to-witness-script-hash CScripts:
