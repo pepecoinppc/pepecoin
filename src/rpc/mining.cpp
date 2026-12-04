@@ -582,6 +582,8 @@ static RPCHelpMan getblocktemplate()
                         }},
                         {RPCResult::Type::NUM, "coinbasevalue", "maximum allowable input to coinbase transaction, including the generation award and transaction fees (in satoshis)"},
                         {RPCResult::Type::STR, "longpollid", "an id to include with a request to longpoll on an update to this template"},
+                        {RPCResult::Type::BOOL, "coinbase_p2mr_required", /* optional */ true, "(only present once post-quantum heights are set) whether every coinbase output of this block must be a post-quantum (P2MR) script"},
+                        {RPCResult::Type::NUM, "pq_phase_a_height", /* optional */ true, "(only present once post-quantum heights are set) the height from which coinbase outputs must be post-quantum"},
                         {RPCResult::Type::STR, "target", "The hash target"},
                         {RPCResult::Type::NUM_TIME, "mintime", "The minimum timestamp appropriate for the next block time, expressed in " + UNIX_EPOCH_TIME},
                         {RPCResult::Type::ARR, "mutable", "list of ways the block template may be changed",
@@ -915,6 +917,11 @@ static RPCHelpMan getblocktemplate()
     result.pushKV("curtime", pblock->GetBlockTime());
     result.pushKV("bits", strprintf("%08x", pblock->nBits));
     result.pushKV("height", (int64_t)(pindexPrev->nHeight+1));
+    if (consensusParams.PQPhaseAHeight != std::numeric_limits<int>::max()) {
+        // From Phase A the coinbase built by the pool must pay only to post-quantum (P2MR) scripts.
+        result.pushKV("coinbase_p2mr_required", consensusParams.IsPQPhaseA(pindexPrev->nHeight + 1));
+        result.pushKV("pq_phase_a_height", consensusParams.PQPhaseAHeight);
+    }
 
     if (!pblocktemplate->vchCoinbaseCommitment.empty()) {
         result.pushKV("default_witness_commitment", HexStr(pblocktemplate->vchCoinbaseCommitment));
@@ -1050,8 +1057,14 @@ static UniValue createauxblock(const JSONRPCRequest& request)
     const CScript payout = GetScriptForDestination(dest);
     // A P2MR payout is accepted once the post-quantum upgrade is active for the next block (from Phase A it
     // is the only valid one). Before that a witness v2 output could be spent by anyone.
-    const bool p2mr_ok = payout.IsPayToMerkleRoot() && Params().GetConsensus().IsPQActive(WITH_LOCK(cs_main, return ::ChainActive().Height()) + 1);
-    if (!boost::get<PKHash>(&dest) && !boost::get<ScriptHash>(&dest) && !p2mr_ok) throw JSONRPCError(RPC_INVALID_PARAMETER, "Invalid coinbase payout address");
+    const int next_height = WITH_LOCK(cs_main, return ::ChainActive().Height()) + 1;
+    const Consensus::Params& consensus = Params().GetConsensus();
+    if (payout.IsPayToMerkleRoot()) {
+        if (!consensus.IsPQActive(next_height)) throw JSONRPCError(RPC_INVALID_PARAMETER, "Invalid coinbase payout address: post-quantum (P2MR) addresses cannot be paid before the post-quantum upgrade activates");
+    } else {
+        if (!boost::get<PKHash>(&dest) && !boost::get<ScriptHash>(&dest)) throw JSONRPCError(RPC_INVALID_PARAMETER, "Invalid coinbase payout address");
+        if (consensus.IsPQPhaseA(next_height)) throw JSONRPCError(RPC_INVALID_PARAMETER, "Invalid coinbase payout address: since the post-quantum upgrade the block reward must be paid to a post-quantum (P2MR) address");
+    }
     return AuxRPCCreate(request, payout);
 }
 static UniValue submitauxblock(const JSONRPCRequest& request)
@@ -1066,6 +1079,10 @@ static UniValue submitauxblock(const JSONRPCRequest& request)
 // call. Lock order: cs_auxrpc_pq -> wallet lock.
 static Mutex cs_auxrpc_pq;
 static std::map<std::string, CScript> auxrpc_pq_payouts GUARDED_BY(cs_auxrpc_pq);
+//! Wallets whose current payout address was paid by an accepted block (a new one is wanted).
+static std::set<std::string> auxrpc_pq_paid GUARDED_BY(cs_auxrpc_pq);
+//! Wallets for which the reuse of a paid address was already logged.
+static std::set<std::string> auxrpc_pq_warned GUARDED_BY(cs_auxrpc_pq);
 #endif
 
 static UniValue getauxblock(const JSONRPCRequest& request)
@@ -1091,11 +1108,22 @@ static UniValue getauxblock(const JSONRPCRequest& request)
                     auxrpc_pq_payouts.erase(it);
                     it = auxrpc_pq_payouts.end();
                 }
-                if (it == auxrpc_pq_payouts.end()) {
+                const bool paid = auxrpc_pq_paid.count(wallet->GetName()) > 0;
+                if (it == auxrpc_pq_payouts.end() || paid) {
                     CTxDestination destination;
                     std::string error;
-                    if (!wallet->GetNewPQDestination("", destination, error)) throw JSONRPCError(RPC_WALLET_KEYPOOL_RAN_OUT, error);
-                    it = auxrpc_pq_payouts.emplace(wallet->GetName(), GetScriptForDestination(destination)).first;
+                    if (wallet->GetNewPQDestination("", destination, error)) {
+                        auxrpc_pq_payouts[wallet->GetName()] = GetScriptForDestination(destination);
+                        auxrpc_pq_paid.erase(wallet->GetName());
+                        it = auxrpc_pq_payouts.find(wallet->GetName());
+                    } else if (it == auxrpc_pq_payouts.end()) {
+                        throw JSONRPCError(RPC_WALLET_KEYPOOL_RAN_OUT, error + " Mining to this wallet needs post-quantum keys: unlock it and call keypoolrefill.");
+                    } else if (!auxrpc_pq_warned.count(wallet->GetName())) {
+                        // No new address (the wallet is locked and its pool is used up). Paying the last
+                        // address again is safe for a stateless hash-based key and keeps the pool mining.
+                        auxrpc_pq_warned.insert(wallet->GetName());
+                        LogPrintf("WARNING: getauxblock is reusing the last post-quantum payout address of wallet \"%s\": %s Unlock the wallet and call keypoolrefill.\n", wallet->GetName(), error);
+                    }
                 }
                 payout = it->second;
             }
@@ -1104,9 +1132,9 @@ static UniValue getauxblock(const JSONRPCRequest& request)
         bool accepted = false;
         UniValue result = AuxRPCSubmit(request, true, &accepted);
         if (accepted) {
-            // The address was paid: the next template gets a new one.
+            // The address was paid: the next template gets a new one, if the wallet can provide it.
             LOCK(cs_auxrpc_pq);
-            auxrpc_pq_payouts.erase(wallet->GetName());
+            auxrpc_pq_paid.insert(wallet->GetName());
         }
         return result;
     }

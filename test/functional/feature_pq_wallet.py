@@ -15,6 +15,7 @@ import shutil
 
 from test_framework.auxpow import compute_auxpow, reverse_hex
 from test_framework.test_framework import BitcoinTestFramework
+from test_framework.segwit_addr import encode_segwit_address
 from test_framework.util import assert_equal, assert_greater_than, assert_raises_rpc_error
 
 PQ_HEIGHT = 300
@@ -24,6 +25,7 @@ P2MR_PREFIX = "rpep1z"
 CHAIN_ID = 74
 # Fee of the hand-made transactions. A single-key P2MR spend is about 2.1 kvB (7,856-byte signature).
 RAW_FEE = Decimal("0.1")
+PQ_KEYPOOL = 20  # -pqkeypool of the test framework
 
 
 class PQWalletTest(BitcoinTestFramework):
@@ -58,14 +60,21 @@ class PQWalletTest(BitcoinTestFramework):
         node.generatetoaddress(295, legacy)
         assert_equal(node.getblockcount(), 295)
 
-        self.log.info("Before activation: a P2MR address can be created, but paying to it is refused")
-        pq_early = node.getnewaddress("", "p2mr")
-        assert pq_early.startswith(P2MR_PREFIX)
-        assert node.getaddressinfo(pq_early)["ismine"]
-        assert_equal(node.getaddressinfo(pq_early)["isscript"], True)
-        assert_equal(node.getaddressinfo(pq_early)["witness_version"], 2)
-        assert_equal(other.getwalletinfo()["pq_keys"], False)
+        self.log.info("Before activation: the wallet hands out no P2MR address, and paying to one is refused")
+        assert_raises_rpc_error(-4, "not available before the post-quantum upgrade activates", node.getnewaddress, "", "p2mr")
+        assert_equal(node.getwalletinfo()["pq_keys"], False)
+        self.log.info("keypoolrefill prepares the post-quantum keys ahead of time, still without an address")
+        node.keypoolrefill()
         assert_equal(node.getwalletinfo()["pq_keys"], True)  # the downgrade guard is set and reported
+        assert_equal(other.getwalletinfo()["pq_keys"], False)
+        assert_raises_rpc_error(-4, "not available before the post-quantum upgrade activates", node.getnewaddress, "", "p2mr")
+        pq_early = encode_segwit_address("rpep", 2, bytes([0x11] * 32))  # somebody else's P2MR address
+        assert pq_early.startswith(P2MR_PREFIX)
+        assert_equal(node.getaddressinfo(pq_early)["witness_version"], 2)
+        assert_raises_rpc_error(-8, "cannot be paid before the post-quantum upgrade activates", node.createauxblock, pq_early)
+        tmpl = node.getblocktemplate({"rules": ["segwit"]})
+        assert_equal(tmpl["coinbase_p2mr_required"], False)
+        assert_equal(tmpl["pq_phase_a_height"], PHASE_A)
         assert_raises_rpc_error(-6, "cannot be paid before the post-quantum upgrade activates", node.sendtoaddress, pq_early, 1)
         assert_equal(node.getrawmempool(), [])
         self.log.info("The same holds for outputs the wallet adds itself: custom change")
@@ -153,6 +162,8 @@ class PQWalletTest(BitcoinTestFramework):
         self.log.info("Phase A: every new output must be P2MR, including the coinbase")
         assert_raises_rpc_error(-6, "can only be sent to post-quantum", node.sendtoaddress, legacy, 1)
         assert_raises_rpc_error(-1, "pq-output-not-p2mr", node.generatetoaddress, 1, legacy)
+        assert_raises_rpc_error(-8, "must be paid to a post-quantum", node.createauxblock, legacy)
+        assert_equal(node.getblocktemplate({"rules": ["segwit"]})["coinbase_p2mr_required"], True)
         mining_addr = node.getnewaddress()
         node.generatetoaddress(1, mining_addr)  # 305
         self.log.info("getauxblock keeps working, with a new P2MR address after each block it found")
@@ -182,7 +193,6 @@ class PQWalletTest(BitcoinTestFramework):
         self.restart_node(0)
         self.connect_nodes(0, 1)
         assert node.getaddressinfo(pq1)["ismine"]
-        assert node.getaddressinfo(pq_early)["ismine"]
         assert_equal(node.getwalletinfo()["pq_keys"], True)
         assert_equal(node.getbalance(), balance_before)
         assert node.getnewaddress().startswith(P2MR_PREFIX)  # from the stored lookahead, wallet locked
@@ -197,6 +207,14 @@ class PQWalletTest(BitcoinTestFramework):
         self.log.info("A backup made now restores the post-quantum keys: same addresses, same balance")
         backup = os.path.join(self.nodes[1].datadir, "pq-backup.dat")
         node.backupwallet(backup)
+        self.log.info("After the backup, a payment arrives at an address beyond the backup's key pool")
+        far = [node.getnewaddress() for _ in range(PQ_KEYPOOL + 10)][-1]
+        far_amount = Decimal("7")
+        far_txid = node.sendtoaddress(far, far_amount)
+        self.sync_mempools()
+        node.generatetoaddress(1, mining_addr)
+        self.sync_all()
+        assert_equal(node.gettransaction(far_txid)["confirmations"], 1)
         restored_dir = os.path.join(self.nodes[1].datadir, self.chain, "wallets", "restored")
         os.makedirs(restored_dir)
         shutil.copyfile(backup, os.path.join(restored_dir, self.wallet_data_filename))
@@ -204,13 +222,18 @@ class PQWalletTest(BitcoinTestFramework):
         restored = other.get_wallet_rpc("restored")
         assert_equal(restored.getwalletinfo()["pq_keys"], True)
         assert restored.getaddressinfo(pq1)["ismine"]
-        assert restored.getaddressinfo(pq_early)["ismine"]
-        assert_equal(restored.getbalance(), node.getbalance())
+        assert_equal(restored.getbalance(), node.getbalance() - far_amount)
         self.log.info("The restored wallet signs for the P2MR coin too")
         assert_raises_rpc_error(-13, "Please enter the wallet passphrase", restored.signrawtransactionwithwallet, raw)
         restored.walletpassphrase("pass", 600)
         assert restored.signrawtransactionwithwallet(raw)["complete"]
-        self.log.info("A full rescan finds the same P2MR coins")
+        self.log.info("A full rescan finds the same P2MR coins, but not the one beyond the key pool")
+        restored.rescanblockchain()
+        assert not restored.getaddressinfo(far)["ismine"]
+        assert_equal(restored.getbalance(), node.getbalance() - far_amount)
+        self.log.info("Extending the pool (keypoolrefill) and rescanning recovers it")
+        restored.keypoolrefill(PQ_KEYPOOL + 20)
+        assert restored.getaddressinfo(far)["ismine"]
         restored.rescanblockchain()
         assert_equal(restored.getbalance(), node.getbalance())
         other.unloadwallet("restored")
@@ -245,6 +268,8 @@ class PQWalletTest(BitcoinTestFramework):
         u = legacy_utxos[0]
         raw = node.createrawtransaction([{"txid": u["txid"], "vout": u["vout"]}], [{pq1: u["amount"] - RAW_FEE}])
         frozen = node.signrawtransactionwithwallet(raw)
+        assert not frozen["complete"]  # signed, but not spendable any more: the wallet says so
+        assert "disabled" in frozen["errors"][0]["error"]
         assert_raises_rpc_error(-26, "secp256k1 signatures are disabled", node.sendrawtransaction, frozen["hex"])
         final = node.sendtoaddress(other.getnewaddress(), 3)  # coin selection uses P2MR coins only
         for vin in node.getrawtransaction(final, True)["vin"]:
@@ -267,6 +292,22 @@ class PQWalletTest(BitcoinTestFramework):
         assert_greater_than(mine["frozen"] + Decimal("0.00000001"), sum(u["amount"] for u in frozen_utxos))
         assert_raises_rpc_error(-6, "frozen by the post-quantum upgrade", node.sendtoaddress, pq1, mine["trusted"] + 1)
         assert_equal(other.getblockcount(), EC_OFF + 1)
+
+        self.log.info("A pool wallet that is locked: no keys, a clear error; with keys, mining never stops")
+        self.restart_node(1, extra_args=self.extra_args[1] + ["-pqkeypool=2"])
+        self.connect_nodes(0, 1)
+        other.createwallet(wallet_name="pool", passphrase="pass3")
+        pool = other.get_wallet_rpc("pool")
+        assert_raises_rpc_error(-12, "unlock it and call keypoolrefill", pool.getauxblock)
+        pool.walletpassphrase("pass3", 600)
+        pool.keypoolrefill()
+        pool.walletlock()
+        spks = [self.mine_aux(pool)["hex"] for _ in range(4)]
+        assert spks[0] != spks[1]  # two keys were prepared
+        assert_equal(spks[2], spks[1])  # pool used up while locked: the last address is paid again
+        assert_equal(spks[3], spks[1])
+        pool.walletpassphrase("pass3", 600)
+        assert self.mine_aux(pool)["hex"] not in spks  # unlocked: new addresses again
 
 
 if __name__ == '__main__':

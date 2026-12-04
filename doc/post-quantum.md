@@ -64,15 +64,24 @@ what is still valid.
   Overview page shows how much is still in classical addresses, how many
   blocks are left, and a "Migrate now" link that prepares the payment. On the
   command line, `getnewaddress` returns a post-quantum address after
-  activation (`getnewaddress "" p2mr` asks for one explicitly) and
-  `sendtoaddress` works as usual.
+  activation and `sendtoaddress` works as usual. Before activation the wallet
+  hands out no post-quantum address at all (`getnewaddress "" p2mr` is
+  refused), because coins sent to one could be spent by anyone until then.
 - **Make a new backup of the wallet file after the first post-quantum address
   is created.** Post-quantum keys are not derived from the wallet's HD seed
   and are not in older backups. A backup made before that moment cannot
   recover post-quantum coins. `getwalletinfo` reports `pq_keys: true` once the
   wallet holds such keys.
 - An encrypted wallet has to be unlocked to derive post-quantum keys. It
-  keeps a pool of them, so it asks only when the pool is empty.
+  keeps a pool of unused keys (`-pqkeypool`, 100 by default, per receive and
+  change chain), so it asks only when the pool is empty. `keypoolrefill <n>`
+  extends the pool, and, once heights are set, creates the post-quantum keys
+  if the wallet has none yet.
+- **Restoring a backup:** a backup covers the addresses handed out before it
+  was made plus the pool. If more than that many addresses were handed out
+  after the backup, run `keypoolrefill` with a larger number and then
+  `rescanblockchain`; coins on addresses beyond the pool are not seen until
+  then.
 - `getbalances` reports, under `mine`, once the upgrade is active:
   `classical` (still to migrate), `classical_immature` (the part that is newly
   mined and cannot be moved yet), `frozen` (after the switch-off),
@@ -90,10 +99,20 @@ what is still valid.
   (`pq-output-not-p2mr`).
 - `getblocktemplate` needs no change on the node side; the pool builds the
   coinbase and must pay to a post-quantum script from Phase A.
+- `getblocktemplate` reports `coinbase_p2mr_required` and
+  `pq_phase_a_height` once heights are set.
 - `getauxblock` / `createauxblock` follow the stage of the block being built:
   the wallet payout is classical before activation and post-quantum from
-  activation on. `createauxblock` accepts a post-quantum payout address once
-  the upgrade is active for the next block.
+  activation on. `createauxblock` refuses a post-quantum payout address before
+  activation and a classical one from Phase A.
+- **Pools that mine to a locked wallet with `getauxblock`:** before
+  activation, unlock the wallet once and run `keypoolrefill`. This creates the
+  post-quantum keys, so the wallet can pay to them while locked. Without it
+  `getauxblock` fails at activation. Each block found uses one address; if the
+  pool of keys runs out while the wallet is locked, `getauxblock` keeps paying
+  the last address (and logs a warning) instead of stopping. Unlock and run
+  `keypoolrefill` to get new addresses, and back up the wallet file after the
+  keys are created.
 - Merge mining (AuxPoW, chain ID 74) is unchanged. The parent chain's coinbase
   is not affected by these rules.
 - Block weight limits are unchanged. Post-quantum witnesses are large, so a

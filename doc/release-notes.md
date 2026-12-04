@@ -65,9 +65,16 @@ RPC changes
   `classical_switchoff_height` and `classical_blocks_left` under `mine`, once
   the upgrade is active.
 - `getwalletinfo`: `pq_keys`.
-- `getnewaddress`: address type `p2mr`.
+- `getnewaddress`: address type `p2mr` (refused before activation).
+- `getblocktemplate`: `coinbase_p2mr_required` and `pq_phase_a_height`, once
+  heights are set.
+- `keypoolrefill` also creates and extends the post-quantum key pool; new
+  option `-pqkeypool` (default 100).
+- `signrawtransactionwithwallet` reports `complete: false` for classical
+  inputs after the switch-off.
 - `getauxblock` and `createauxblock` pay to a post-quantum address when the
-  stage of the block being built requires it.
+  stage of the block being built requires it; `createauxblock` refuses a
+  payout address of the wrong kind for that stage.
 - Scripts of the new type are reported as `witness_v2_p2mr`.
 
 Known limitations

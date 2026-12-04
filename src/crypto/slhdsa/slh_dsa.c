@@ -470,6 +470,11 @@ size_t slh_sk_sz(const slh_param_t *prm) { return 4 * prm->n; }
 /* === Generates an SLH-DSA key pair. */
 /* Algorithm 18: slh_keygen_internal(SK.seed, SK.prf, PK.seed) */
 
+/* Pepecoin: wipe the working state, which holds copies of SK.seed and SK.prf.
+   Called through a volatile pointer so that the compiler cannot drop it. */
+static void *(*const volatile slh_memset_v)(void *, int, size_t) = memset;
+static void slh_wipe_var(slh_var_t *var) { slh_memset_v(var, 0, sizeof(*var)); }
+
 int slh_keygen_internal(uint8_t *sk, uint8_t *pk, const uint8_t *sk_seed,
                         const uint8_t *sk_prf, const uint8_t *pk_seed,
                         const slh_param_t *prm)
@@ -488,6 +493,7 @@ int slh_keygen_internal(uint8_t *sk, uint8_t *pk, const uint8_t *sk_seed,
   memcpy(pk, pk_seed, n);              /* PK.seed in pk */
   xmss_node(&var, pk + n, 0, prm->hp); /* PK.root in pk (compute) */
   memcpy(sk + 3 * n, pk + n, n);       /* PK.root in sk */
+  slh_wipe_var(&var);
 
   return 0;
 }
@@ -600,6 +606,7 @@ size_t slh_sign_internal(uint8_t *sig, const uint8_t *m, size_t m_sz,
 
   /* create FORS and HT signature parts */
   sig_sz += slh_sign_digest(&var, sig + sig_sz, digest);
+  slh_wipe_var(&var);
 
   return sig_sz;
 }
@@ -639,6 +646,7 @@ size_t slh_sign(uint8_t *sig, const uint8_t *m, size_t m_sz, const uint8_t *ctx,
 
   /* create FORS and HT signature parts */
   sig_sz += slh_sign_digest(&var, sig + sig_sz, digest);
+  slh_wipe_var(&var);
 
   return sig_sz;
 }

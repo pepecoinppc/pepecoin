@@ -2595,8 +2595,12 @@ bool CWallet::SignTransaction(CMutableTransaction& tx, const std::map<COutPoint,
         if (tx.vin[saved.first].scriptWitness.IsNull()) tx.vin[saved.first].scriptWitness = saved.second;
     }
     // Sign the wallet's own P2MR inputs and re-check every input.
-    if (!complete && SignPQInputs(tx, coins, sighash, input_errors)) {
-        complete = true;
+    if (!complete) {
+        complete = SignPQInputs(tx, coins, sighash, input_errors);
+    } else if (IsPQECOff()) {
+        // The classical signers checked their signatures under the old rules. After the switch-off a
+        // classical input cannot be spent, however well it is signed: do not report it as complete.
+        complete = SignPQInputs(tx, coins, sighash, input_errors);
     }
 
     return complete;
@@ -3470,7 +3474,7 @@ bool CWallet::TopUpKeyPool(unsigned int kpSize)
     }
     // The post-quantum manager is not an "active" manager of any address type. It can only derive (and
     // verify) keys while the wallet is unlocked, so this is its chance; failure while locked is expected.
-    if (PQScriptPubKeyMan* pq = GetPQScriptPubKeyMan()) pq->TopUp();
+    if (PQScriptPubKeyMan* pq = GetPQScriptPubKeyMan()) pq->TopUp(kpSize);
     return res;
 }
 
@@ -3553,10 +3557,27 @@ bool CWallet::GetNewPQDestination(const std::string& label, CTxDestination& dest
 {
     LOCK(cs_wallet);
     error.clear();
+    if (!IsPQActive()) {
+        error = _("Post-quantum (P2MR) addresses are not available before the post-quantum upgrade activates: until then anyone could spend coins sent to one.").translated;
+        return false;
+    }
     PQScriptPubKeyMan* pq = GetOrCreatePQScriptPubKeyMan(error);
     if (!pq) return false;
     if (!pq->GetNewDestination(OutputType::LEGACY /* ignored */, dest, error)) return false;
     SetAddressBook(dest, label, "receive");
+    return true;
+}
+
+bool CWallet::PreparePQKeys(unsigned int size, std::string& error)
+{
+    LOCK(cs_wallet);
+    error.clear();
+    PQScriptPubKeyMan* pq = GetOrCreatePQScriptPubKeyMan(error);
+    if (!pq) return false;
+    if (!pq->TopUp(size)) {
+        error = _("Error: could not derive post-quantum keys. Unlock the wallet and try again.").translated;
+        return false;
+    }
     return true;
 }
 
@@ -3599,7 +3620,9 @@ bool CWallet::SignPQInputs(CMutableTransaction& tx, const std::map<COutPoint, Co
         if (out.nValue == MAX_MONEY) amounts_known = false;
         spent_outputs.push_back(out);
     }
-    if (!any_p2mr) return false; // nothing for this code to add; keep the classical signers' verdict
+    // Without P2MR inputs there is nothing for this code to add before the switch-off (the classical
+    // signers' verdict stands). After it, every input is checked below under the new rules.
+    if (!any_p2mr && !IsPQECOff()) return false;
 
     const PQScriptPubKeyMan* pq = GetPQScriptPubKeyMan();
     const bool sighash_ok = sighash == SIGHASH_DEFAULT || sighash == SIGHASH_ALL;

@@ -269,8 +269,8 @@ static RPCHelpMan getnewaddress()
         label = LabelFromValue(request.params[0]);
 
     if (!request.params[1].isNull() && request.params[1].get_str() == "p2mr") {
-        // A post-quantum address, available at any height. Coins must not be sent to it before the
-        // upgrade activates (nodes do not relay such payments).
+        // A post-quantum address. Refused until the upgrade is active for the next block: before
+        // that a witness v2 output can be spent by anyone.
         CTxDestination pq_dest;
         std::string pq_error;
         if (!pwallet->GetNewPQDestination(label, pq_dest, pq_error)) {
@@ -1909,6 +1909,14 @@ static RPCHelpMan keypoolrefill()
 
     EnsureWalletIsUnlocked(pwallet);
     pwallet->TopUpKeyPool(kpSize);
+
+    // Once post-quantum heights are scheduled, this is also how an operator prepares the post-quantum
+    // keys ahead of time, so that a wallet that is locked afterwards can still hand out addresses
+    // (getauxblock, for instance) when the upgrade activates.
+    if (Params().GetConsensus().PQHeight != std::numeric_limits<int>::max() && !pwallet->IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS)) {
+        std::string pq_error;
+        if (!pwallet->PreparePQKeys(kpSize, pq_error)) throw JSONRPCError(RPC_WALLET_ERROR, pq_error);
+    }
 
     if (pwallet->GetKeyPoolSize() < kpSize) {
         throw JSONRPCError(RPC_WALLET_ERROR, "Error refreshing keypool.");

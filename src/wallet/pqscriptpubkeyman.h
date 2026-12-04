@@ -31,8 +31,14 @@
 class PQScriptPubKeyMan : public ScriptPubKeyMan
 {
 public:
-    //! Number of unused keys kept derived ahead of the next index, per account.
-    static const uint32_t LOOKAHEAD;
+    //! Default number of unused keys kept derived ahead of the next index, per account (-pqkeypool).
+    //! Coins paid to an address further ahead than this are not seen when an older backup is restored,
+    //! until the pool is extended (keypoolrefill) and the chain rescanned.
+    static const uint32_t DEFAULT_LOOKAHEAD;
+    //! Upper bound for -pqkeypool and keypoolrefill: deriving a key takes tens of milliseconds.
+    static const uint32_t MAX_LOOKAHEAD;
+    //! The configured number of keys kept ahead.
+    static uint32_t LookAhead();
     static const uint32_t ACCOUNT_RECEIVE;
     static const uint32_t ACCOUNT_CHANGE;
 

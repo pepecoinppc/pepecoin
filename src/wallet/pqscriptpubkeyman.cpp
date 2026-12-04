@@ -12,6 +12,7 @@
 #include <script/standard.h>
 #include <support/cleanse.h>
 #include <util/memory.h>
+#include <util/system.h>
 #include <util/translation.h>
 #include <wallet/crypter.h>
 #include <wallet/walletdb.h>
@@ -19,7 +20,8 @@
 #include <algorithm>
 #include <limits>
 
-const uint32_t PQScriptPubKeyMan::LOOKAHEAD = 20;
+const uint32_t PQScriptPubKeyMan::DEFAULT_LOOKAHEAD = 100;
+const uint32_t PQScriptPubKeyMan::MAX_LOOKAHEAD = 10000;
 const uint32_t PQScriptPubKeyMan::ACCOUNT_RECEIVE = 0;
 const uint32_t PQScriptPubKeyMan::ACCOUNT_CHANGE = 1;
 
@@ -39,6 +41,12 @@ std::vector<unsigned char> ToBytes(const slhdsa::PublicKey& pk)
     return std::vector<unsigned char>(pk.begin(), pk.end());
 }
 } // namespace
+
+uint32_t PQScriptPubKeyMan::LookAhead()
+{
+    const int64_t n = gArgs.GetArg("-pqkeypool", DEFAULT_LOOKAHEAD);
+    return static_cast<uint32_t>(std::max<int64_t>(1, std::min<int64_t>(n, MAX_LOOKAHEAD)));
+}
 
 uint256 PQScriptPubKeyMan::ManagerID()
 {
@@ -105,12 +113,13 @@ bool PQScriptPubKeyMan::SetupGeneration(bool)
     if (m_storage.IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS)) return false;
     if (m_storage.HasEncryptionKeys() && m_storage.IsLocked()) return false;
 
+    const uint32_t lookahead = LookAhead();
     CKeyingMaterial secret(SECRET_SIZE);
     GetStrongRandBytes(secret.data(), SECRET_SIZE);
     slhdsa::PublicKey check{};
     std::vector<std::pair<KeyId, slhdsa::PublicKey>> keys;
     for (uint32_t account : {ACCOUNT_RECEIVE, ACCOUNT_CHANGE}) {
-        for (uint32_t index = 0; index < LOOKAHEAD; ++index) {
+        for (uint32_t index = 0; index < lookahead; ++index) {
             slhdsa::SecretKey sk;
             slhdsa::PublicKey pk;
             if (!p2mr::DeriveKey(secret, account, index, sk, pk)) return false;
@@ -179,7 +188,7 @@ bool PQScriptPubKeyMan::VerifyUnissuedKeys(const CKeyingMaterial& secret, Wallet
     return true;
 }
 
-bool PQScriptPubKeyMan::TopUp(unsigned int)
+bool PQScriptPubKeyMan::TopUp(unsigned int size)
 {
     LOCK(cs_pq);
     if (!IsSetUp()) return false;
@@ -188,7 +197,9 @@ bool PQScriptPubKeyMan::TopUp(unsigned int)
     WalletBatch batch(m_storage.GetDatabase());
     if (!VerifyUnissuedKeys(secret, batch)) return false;
     for (uint32_t account : {ACCOUNT_RECEIVE, ACCOUNT_CHANGE}) {
-        const uint64_t end = uint64_t{m_next[account]} + LOOKAHEAD; // 64-bit: no wrap near the top of the index range
+        // An explicit size (keypoolrefill) is honoured; 0 means the configured pool. Keys are only ever added.
+        const uint32_t lookahead = size > 0 ? std::min<uint32_t>(size, MAX_LOOKAHEAD) : LookAhead();
+        const uint64_t end = uint64_t{m_next[account]} + lookahead; // 64-bit: no wrap near the top of the index range
         for (uint64_t i = m_next[account]; i < end && i <= MAX_INDEX; ++i) {
             const uint32_t index = static_cast<uint32_t>(i);
             if (m_keys.count(KeyId(account, index))) continue;

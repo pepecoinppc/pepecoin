@@ -328,7 +328,7 @@ BOOST_FIXTURE_TEST_CASE(pq_mining_rpcs_at_phase_a, PQChainSetup)
     // (It must fail on the Phase A rule, not on the address.)
     BOOST_CHECK_EXCEPTION(CallRPC("createauxblock " + EncodeDestination(dest)), std::runtime_error, [](const std::runtime_error& e) {
         BOOST_TEST_MESSAGE("createauxblock with a legacy payout address: " << e.what());
-        return std::string{e.what()}.find("pq-output-not-p2mr") != std::string::npos;
+        return std::string{e.what()}.find("must be paid to a post-quantum") != std::string::npos;
     });
 }
 

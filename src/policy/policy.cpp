@@ -7,6 +7,8 @@
 
 #include <policy/policy.h>
 
+#include <crypto/slhdsa.h>
+
 #include <consensus/validation.h>
 #include <coins.h>
 #include <span.h>
@@ -37,7 +39,12 @@ CAmount GetDustThreshold(const CTxOut& txout, const CFeeRate& dustRelayFeeIn)
     int witnessversion = 0;
     std::vector<unsigned char> witnessprogram;
 
-    if (txout.scriptPubKey.IsWitnessProgram(witnessversion, witnessprogram)) {
+    if (txout.scriptPubKey.IsPayToMerkleRoot()) {
+        // Spending a P2MR output takes an SLH-DSA signature (7,856 bytes), the leaf script and the
+        // control block in the witness: about 2,000 virtual bytes with the witness discount.
+        const size_t witness_size = 1 + (3 + slhdsa::SIGNATURE_SIZE) + (1 + 1 + slhdsa::PUBLIC_KEY_SIZE) + (1 + 1 + 32);
+        nSize += (32 + 4 + 1 + 4) + (witness_size + WITNESS_SCALE_FACTOR - 1) / WITNESS_SCALE_FACTOR;
+    } else if (txout.scriptPubKey.IsWitnessProgram(witnessversion, witnessprogram)) {
         // sum the sizes of the parts of a transaction input
         // with 75% segwit discount applied to the script size.
         nSize += (32 + 4 + 1 + (107 / WITNESS_SCALE_FACTOR) + 4);

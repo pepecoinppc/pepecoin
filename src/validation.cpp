@@ -1027,9 +1027,12 @@ bool MemPoolAccept::PolicyScriptChecks(ATMPArgs& args, Workspace& ws, Precompute
             // Only the witness is missing, so the transaction itself may be fine.
             state.Invalid(TxValidationResult::TX_WITNESS_STRIPPED,
                     state.GetRejectReason(), state.GetDebugMessage());
-        } else if (scriptVerifyFlags & SCRIPT_VERIFY_NO_EC) {
+        } else if ((scriptVerifyFlags & SCRIPT_VERIFY_NO_EC) &&
+                   (state.GetRejectReason().find(ScriptErrorString(SCRIPT_ERR_EC_DISABLED)) != std::string::npos ||
+                    state.GetRejectReason().find(ScriptErrorString(SCRIPT_ERR_PQ_REQUIRED)) != std::string::npos)) {
             // Classical spends are invalid after the EC switch-off, but wallets and peers that have not
-            // caught up relay them honestly. Do not treat the sender as misbehaving.
+            // caught up relay them honestly. Do not treat the sender as misbehaving. Any other script
+            // failure (a bad post-quantum signature, for instance) keeps its normal classification.
             const std::string reject_reason{state.GetRejectReason()};
             const std::string debug_message{state.GetDebugMessage()};
             state = TxValidationState{};
