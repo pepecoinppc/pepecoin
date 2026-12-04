@@ -25,6 +25,7 @@
 #include <wallet/ismine.h>
 #include <wallet/load.h>
 #include <wallet/rpcwallet.h>
+#include <wallet/pqscriptpubkeyman.h>
 #include <wallet/wallet.h>
 
 #include <memory>
@@ -453,6 +454,12 @@ public:
     bool canGetAddresses() override { return m_wallet->CanGetAddresses(); }
     bool privateKeysDisabled() override { return m_wallet->IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS); }
     bool hasPQKeys() override { return m_wallet->IsWalletFlagSet(WALLET_FLAG_PQ_KEYS); }
+    bool pqKeysFromHD() override
+    {
+        LOCK(m_wallet->cs_wallet);
+        const PQScriptPubKeyMan* pq = m_wallet->GetPQScriptPubKeyMan();
+        return pq && pq->IsHDDerived();
+    }
     bool isPQActive() override
     {
         LOCK(m_wallet->cs_wallet);

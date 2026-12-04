@@ -81,11 +81,25 @@ what is still valid.
   activation and `sendtoaddress` works as usual. Before activation the wallet
   hands out no post-quantum address at all (`getnewaddress "" p2mr` is
   refused), because coins sent to one could be spent by anyone until then.
-- **Make a new backup of the wallet file after the first post-quantum address
-  is created.** Post-quantum keys are not derived from the wallet's HD seed
-  and are not in older backups. A backup made before that moment cannot
-  recover post-quantum coins. `getwalletinfo` reports `pq_keys: true` once the
-  wallet holds such keys.
+- **HD wallets:** the post-quantum keys are derived from the wallet's HD
+  master private key (HMAC-SHA512 with the tag `PEPE-PQ-SECRET-v1`, then the
+  per-address derivation). A backup of the wallet made before the
+  post-quantum keys existed therefore recovers them: when such a backup is
+  loaded after activation, an unencrypted wallet creates the keys and scans
+  for their coins by itself; an encrypted one has to be unlocked, then
+  `keypoolrefill` and `rescanblockchain`. The keys come from the HD master
+  key in use when they were first created and do not change afterwards. A
+  backup that holds a different HD seed (made before `sethdseed`, or, for a
+  legacy wallet, before it was encrypted, which replaces the seed) does not
+  derive them.
+- **Wallets without an HD master key** (HD disabled, or only imported
+  descriptors) use a random secret instead. For these, **make a new backup of
+  the wallet file after the first post-quantum address is created**: older
+  backups cannot recover post-quantum coins.
+- `getwalletinfo` reports `pq_keys: true` once the wallet holds post-quantum
+  keys; `exportpqsecret` reports `hd_derived`.
+- A new backup after the first post-quantum addresses is still good practice
+  for every wallet: it records how many addresses were handed out.
 - `exportpqsecret` reveals the secret the post-quantum keys are derived from
   (32 bytes, hex), for a backup outside the wallet file, together with a
   short `fingerprint` and the counters `next_receive` and `next_change`.
@@ -144,8 +158,10 @@ what is still valid.
   (`pq-output-not-p2mr`).
 - `getblocktemplate` needs no change on the node side; the pool builds the
   coinbase and must pay to a post-quantum script from Phase A.
-- `getblocktemplate` reports `coinbase_p2mr_required` and
-  `pq_phase_a_height` once heights are set.
+- `getblocktemplate` reports `coinbase_p2mr_allowed`,
+  `coinbase_p2mr_required` and `pq_phase_a_height` once heights are set. A
+  pool that builds its own coinbase must not pay to a post-quantum script
+  while `coinbase_p2mr_allowed` is false.
 - `getauxblock` / `createauxblock` follow the stage of the block being built:
   the wallet payout is classical before activation and post-quantum from
   activation on. `createauxblock` refuses a post-quantum payout address before

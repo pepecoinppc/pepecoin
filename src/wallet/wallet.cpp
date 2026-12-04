@@ -3579,12 +3579,42 @@ PQScriptPubKeyMan* CWallet::GetOrCreatePQScriptPubKeyMan(std::string& error)
     // The flag goes to disk first: if anything below is interrupted, older software still refuses the wallet.
     SetWalletFlag(WALLET_FLAG_PQ_KEYS);
     pq = &LoadPQScriptPubKeyMan();
-    if (!pq->SetupGeneration()) {
+    CKeyingMaterial hd_secret;
+    const bool from_hd = DerivePQSecretFromHD(hd_secret);
+    if (!(from_hd ? pq->SetupWithSecret(hd_secret) : pq->SetupGeneration())) {
         error = _("Error: could not create the post-quantum keys.").translated;
         return nullptr;
     }
-    WalletLogPrintf("Created post-quantum (P2MR) keys. They are not covered by earlier backups: back up the wallet again.\n");
+    if (from_hd) {
+        pq->MarkHDDerived();
+        WalletLogPrintf("Created post-quantum (P2MR) keys, derived from the HD master key of this wallet.\n");
+    } else {
+        WalletLogPrintf("Created post-quantum (P2MR) keys from a random secret (the wallet has no HD master key). They are not covered by earlier backups: back up the wallet again.\n");
+    }
     return pq;
+}
+
+bool CWallet::DerivePQSecretFromHD(CKeyingMaterial& secret) const
+{
+    AssertLockHeld(cs_wallet);
+    if (IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS) || IsLocked()) return false;
+    CKey master;
+    if (IsWalletFlagSet(WALLET_FLAG_DESCRIPTORS)) {
+        // The wallet's own descriptors all hold the same HD master key; the legacy receive one is taken.
+        const auto* desc = dynamic_cast<DescriptorScriptPubKeyMan*>(GetScriptPubKeyMan(OutputType::LEGACY, false));
+        if (!desc || !desc->IsHDEnabled() || !desc->GetSinglePrivateKey(master)) return false;
+    } else {
+        const LegacyScriptPubKeyMan* legacy = GetLegacyScriptPubKeyMan();
+        if (!legacy || !legacy->IsHDEnabled()) return false;
+        CKey seed;
+        if (!legacy->GetKey(legacy->GetHDChain().seed_id, seed)) return false;
+        CExtKey ext;
+        ext.SetSeed(seed.begin(), seed.size());
+        master = ext.key;
+    }
+    if (!master.IsValid()) return false;
+    PQScriptPubKeyMan::SecretFromHDMaster(master, secret);
+    return true;
 }
 
 bool CWallet::IsPQActive() const
@@ -4505,6 +4535,19 @@ std::shared_ptr<CWallet> CWallet::Create(interfaces::Chain& chain, const std::st
 
     if (tip_height && *tip_height != rescan_height)
     {
+        // A wallet that is behind the chain (a restored backup, typically) and has no post-quantum
+        // keys yet: create them now if they come from its HD master key, so that the scan below
+        // finds the coins they received. A locked wallet cannot; see doc/post-quantum.md.
+        {
+            LOCK(walletInstance->cs_wallet);
+            CKeyingMaterial hd_secret;
+            const PQScriptPubKeyMan* pq_existing = walletInstance->GetPQScriptPubKeyMan();
+            if (Params().GetConsensus().IsPQActive(*tip_height + 1) && !(pq_existing && pq_existing->HasAnyState()) &&
+                walletInstance->DerivePQSecretFromHD(hd_secret)) {
+                std::string pq_error;
+                if (!walletInstance->GetOrCreatePQScriptPubKeyMan(pq_error)) walletInstance->WalletLogPrintf("%s\n", pq_error);
+            }
+        }
         // We can't rescan beyond non-pruned blocks, stop and throw an error.
         // This might happen if a user uses an old wallet within a pruned node
         // or if they ran -disablewallet for a longer time, then decided to re-enable

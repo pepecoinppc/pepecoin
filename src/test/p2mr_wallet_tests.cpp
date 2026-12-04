@@ -15,6 +15,9 @@
 #include <test/util/setup_common.h>
 #include <util/strencodings.h>
 
+#include <key.h>
+#include <wallet/pqscriptpubkeyman.h>
+#include <wallet/crypter.h>
 #include <boost/test/unit_test.hpp>
 
 namespace {
@@ -157,6 +160,19 @@ BOOST_AUTO_TEST_CASE(sign_inputs)
     BOOST_CHECK_EQUAL(err, SCRIPT_ERR_OP_RETURN);
     BOOST_CHECK(!VerifyInput(pad, 0, spent, PQ_FLAGS | SCRIPT_VERIFY_NO_EC, err));
     BOOST_CHECK_EQUAL(err, SCRIPT_ERR_PQ_REQUIRED);
+}
+
+// The derivation of the post-quantum secret from the HD master key must never change: coins would be
+// lost. Known answer: HMAC-SHA512(key = "PEPE-PQ-SECRET-v1", data = 32 bytes of 0x01), first 32 bytes.
+BOOST_AUTO_TEST_CASE(pq_secret_from_hd_master_known_answer)
+{
+    const std::vector<unsigned char> raw(32, 0x01);
+    CKey master;
+    master.Set(raw.begin(), raw.end(), true);
+    BOOST_REQUIRE(master.IsValid());
+    CKeyingMaterial secret;
+    PQScriptPubKeyMan::SecretFromHDMaster(master, secret);
+    BOOST_CHECK_EQUAL(HexStr(secret), "4a42d839417bf7ea05de866517d451d03744bc4513b475cdba7252f66440f1a1");
 }
 
 BOOST_AUTO_TEST_SUITE_END()

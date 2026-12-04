@@ -5,7 +5,9 @@
 
 #include <wallet/pqscriptpubkeyman.h>
 
+#include <crypto/hmac_sha512.h>
 #include <hash.h>
+#include <key.h>
 #include <logging.h>
 #include <random.h>
 #include <script/signingprovider.h>
@@ -122,6 +124,17 @@ bool PQScriptPubKeyMan::SetupGeneration(bool)
     return SetupWithSecret(secret);
 }
 
+void PQScriptPubKeyMan::SecretFromHDMaster(const CKey& master, CKeyingMaterial& secret)
+{
+    static const std::string TAG{"PEPE-PQ-SECRET-v1"};
+    assert(master.IsValid() && master.size() == 32);
+    std::vector<unsigned char, secure_allocator<unsigned char>> out(CHMAC_SHA512::OUTPUT_SIZE);
+    CHMAC_SHA512 hmac(reinterpret_cast<const unsigned char*>(TAG.data()), TAG.size());
+    hmac.Write(master.begin(), master.size()).Finalize(out.data());
+    memory_cleanse(&hmac, sizeof(hmac));
+    secret.assign(out.begin(), out.begin() + SECRET_SIZE);
+}
+
 bool PQScriptPubKeyMan::ExportSecret(CKeyingMaterial& secret) const
 {
     LOCK(cs_pq);
@@ -160,6 +173,14 @@ uint256 PQScriptPubKeyMan::ComputeKeysHash() const
         hasher.write((const char*)key.second.data(), key.second.size());
     }
     return hasher.GetSHA256();
+}
+
+bool PQScriptPubKeyMan::MarkHDDerived()
+{
+    WalletBatch batch(m_storage.GetDatabase());
+    if (!batch.WritePQHDDerived(true)) return false;
+    m_hd_derived = true;
+    return true;
 }
 
 bool PQScriptPubKeyMan::WriteKeysHash(WalletBatch& batch)

@@ -63,8 +63,11 @@ class PQWalletTest(BitcoinTestFramework):
         self.log.info("Before activation: the wallet hands out no P2MR address, and paying to one is refused")
         assert_raises_rpc_error(-4, "not available before the post-quantum upgrade activates", node.getnewaddress, "", "p2mr")
         assert_equal(node.getwalletinfo()["pq_keys"], False)
+        early_backup = os.path.join(self.nodes[1].datadir, "before-pq-keys.dat")
+        node.backupwallet(early_backup)  # restored at the end: it has no post-quantum record at all
         self.log.info("keypoolrefill prepares the post-quantum keys ahead of time, still without an address")
         node.keypoolrefill()
+        assert_equal(node.getwalletinfo()["pq_hd_derived"], True)
         assert_equal(node.getwalletinfo()["pq_keys"], True)  # the downgrade guard is set and reported
         assert_equal(other.getwalletinfo()["pq_keys"], False)
         assert_raises_rpc_error(-4, "not available before the post-quantum upgrade activates", node.getnewaddress, "", "p2mr")
@@ -73,6 +76,7 @@ class PQWalletTest(BitcoinTestFramework):
         assert_equal(node.getaddressinfo(pq_early)["witness_version"], 2)
         assert_raises_rpc_error(-8, "cannot be paid before the post-quantum upgrade activates", node.createauxblock, pq_early)
         tmpl = node.getblocktemplate({"rules": ["segwit"]})
+        assert_equal(tmpl["coinbase_p2mr_allowed"], False)
         assert_equal(tmpl["coinbase_p2mr_required"], False)
         assert_equal(tmpl["pq_phase_a_height"], PHASE_A)
         assert_raises_rpc_error(-6, "cannot be paid before the post-quantum upgrade activates", node.sendtoaddress, pq_early, 1)
@@ -164,6 +168,7 @@ class PQWalletTest(BitcoinTestFramework):
         assert_raises_rpc_error(-1, "pq-output-not-p2mr", node.generatetoaddress, 1, legacy)
         assert_raises_rpc_error(-8, "must be paid to a post-quantum", node.createauxblock, legacy)
         assert_equal(node.getblocktemplate({"rules": ["segwit"]})["coinbase_p2mr_required"], True)
+        assert_equal(node.getblocktemplate({"rules": ["segwit"]})["coinbase_p2mr_allowed"], True)
         mining_addr = node.getnewaddress()
         node.generatetoaddress(1, mining_addr)  # 305
         self.log.info("getauxblock keeps working, with a new P2MR address after each block it found")
@@ -275,6 +280,22 @@ class PQWalletTest(BitcoinTestFramework):
         raw_imp = imported.createrawtransaction([{"txid": coin["txid"], "vout": coin["vout"]}], [{pq1: coin["amount"] - RAW_FEE}])
         assert imported.signrawtransactionwithwallet(raw_imp)["complete"]
         other.unloadwallet("imported")
+
+        self.log.info("A backup made before the post-quantum keys existed recovers them: they come from the HD master key")
+        early_dir = os.path.join(self.nodes[1].datadir, self.chain, "wallets", "early")
+        os.makedirs(early_dir)
+        shutil.copyfile(early_backup, os.path.join(early_dir, self.wallet_data_filename))
+        other.loadwallet("early")  # behind the chain: creates the keys, then scans
+        early = other.get_wallet_rpc("early")
+        info = early.getwalletinfo()
+        assert_equal((info["pq_keys"], info["pq_hd_derived"]), (True, True))
+        assert early.getaddressinfo(pq1)["ismine"]
+        early_export = early.exportpqsecret()
+        assert_equal((early_export["secret"], early_export["hd_derived"]), (exported["secret"], True))
+        found = p2mr_coins(early)
+        assert_greater_than(len(found), 0)
+        assert set(found) <= set(p2mr_coins(node))
+        other.unloadwallet("early")
         node.walletlock()
         assert_raises_rpc_error(-13, "Please enter the wallet passphrase", node.exportpqsecret)
         node.walletpassphrase("pass", 600)

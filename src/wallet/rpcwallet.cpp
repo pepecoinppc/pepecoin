@@ -2510,7 +2510,8 @@ static RPCHelpMan getwalletinfo()
                         }},
                         {RPCResult::Type::BOOL, "descriptors", "whether this wallet uses descriptors for scriptPubKey management"},
                         {RPCResult::Type::BOOL, "pq_rescan_needed", /* optional */ true, "(only present when true) used post-quantum addresses were found while the wallet was locked and its key pool could not be extended: unlock the wallet and run rescanblockchain, or coins on later addresses may be missing"},
-                        {RPCResult::Type::BOOL, "pq_keys", "whether this wallet holds post-quantum (P2MR) keys. These are NOT recoverable from the wallet's HD seed: the wallet file must be backed up again after they are created"},
+                        {RPCResult::Type::BOOL, "pq_keys", "whether this wallet holds post-quantum (P2MR) keys"},
+                        {RPCResult::Type::BOOL, "pq_hd_derived", /* optional */ true, "(only with post-quantum keys) whether they were derived from the wallet's HD master key. If false, they are NOT recoverable from the HD seed: the wallet file must be backed up again after they are created"},
                     }},
                 },
                 RPCExamples{
@@ -2573,6 +2574,9 @@ static RPCHelpMan getwalletinfo()
     }
     obj.pushKV("descriptors", pwallet->IsWalletFlagSet(WALLET_FLAG_DESCRIPTORS));
     obj.pushKV("pq_keys", pwallet->IsWalletFlagSet(WALLET_FLAG_PQ_KEYS));
+    if (const PQScriptPubKeyMan* pq_hd = pwallet->GetPQScriptPubKeyMan()) {
+        if (pq_hd->HasAnyState()) obj.pushKV("pq_hd_derived", pq_hd->IsHDDerived());
+    }
     if (const PQScriptPubKeyMan* pq = pwallet->GetPQScriptPubKeyMan()) {
         if (pq->RescanRecommended()) obj.pushKV("pq_rescan_needed", true);
     }

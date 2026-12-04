@@ -10,6 +10,7 @@
 #include <script/p2mr.h>
 #include <wallet/scriptpubkeyman.h>
 
+#include <atomic>
 #include <map>
 #include <set>
 #include <string>
@@ -55,6 +56,10 @@ public:
     //! next_receive / next_change restore how many addresses were already handed out, so that none is
     //! handed out twice; keys are derived up to those indexes plus the pool.
     bool SetupWithSecret(const CKeyingMaterial& secret, uint32_t next_receive = 0, uint32_t next_change = 0);
+    //! The post-quantum secret of a wallet whose HD master private key is `master`:
+    //! the first 32 bytes of HMAC-SHA512(key = "PEPE-PQ-SECRET-v1", data = the 32-byte private key).
+    //! Only ever fed with private material: nothing derivable from an extended public key.
+    static void SecretFromHDMaster(const CKey& master, CKeyingMaterial& secret);
     //! The secret all post-quantum keys are derived from. Fails while the wallet is locked, and if the
     //! secret does not derive this wallet's first key (a damaged record must not pass as a backup).
     bool ExportSecret(CKeyingMaterial& secret) const;
@@ -114,6 +119,11 @@ public:
     bool LoadKey(uint32_t account, uint32_t index, const std::vector<unsigned char>& pubkey);
     bool LoadNextIndex(uint32_t account, uint32_t next);
     void LoadKeysHash(const uint256& hash);
+    void LoadHDDerived(bool hd_derived) { m_hd_derived = hd_derived; }
+    //! Whether the secret was derived from the wallet's HD master key when the keys were created
+    //! (an earlier backup of that HD seed then recovers them). Informative only.
+    bool IsHDDerived() const { return m_hd_derived; }
+    bool MarkHDDerived();
 
 private:
     typedef std::pair<uint32_t, uint32_t> KeyId; //!< (account, index)
@@ -135,6 +145,7 @@ private:
     uint256 m_loaded_keys_hash GUARDED_BY(cs_pq);
     bool m_have_keys_hash GUARDED_BY(cs_pq){false};
     bool m_keys_authentic GUARDED_BY(cs_pq){false};
+    std::atomic<bool> m_hd_derived{false};
     uint256 ComputeKeysHash() const EXCLUSIVE_LOCKS_REQUIRED(cs_pq);
     bool WriteKeysHash(WalletBatch& batch) EXCLUSIVE_LOCKS_REQUIRED(cs_pq);
 

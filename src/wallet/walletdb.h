@@ -76,6 +76,7 @@ extern const std::string PQ_CHECK;
 extern const std::string PQ_CSECRET;
 extern const std::string PQ_KEY;
 extern const std::string PQ_KEYSHASH;
+extern const std::string PQ_HD;
 extern const std::string PQ_NEXT;
 extern const std::string PQ_SECRET;
 extern const std::string PURPOSE;
@@ -269,6 +270,7 @@ public:
     bool WritePQKey(uint32_t account, uint32_t index, const std::vector<unsigned char>& pubkey);
     bool WritePQNextIndex(uint32_t account, uint32_t next);
     bool WritePQKeysHash(const uint256& hash);
+    bool WritePQHDDerived(bool hd_derived);
 
     DBErrors LoadWallet(CWallet* pwallet);
     DBErrors FindWalletTx(std::vector<uint256>& vTxHash, std::list<CWalletTx>& vWtx);

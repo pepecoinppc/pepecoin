@@ -583,6 +583,7 @@ static RPCHelpMan getblocktemplate()
                         }},
                         {RPCResult::Type::NUM, "coinbasevalue", "maximum allowable input to coinbase transaction, including the generation award and transaction fees (in satoshis)"},
                         {RPCResult::Type::STR, "longpollid", "an id to include with a request to longpoll on an update to this template"},
+                        {RPCResult::Type::BOOL, "coinbase_p2mr_allowed", /* optional */ true, "(only present once post-quantum heights are set) whether a coinbase output of this block may be post-quantum (P2MR). False before activation: such an output would be invalid, or spendable by anyone"},
                         {RPCResult::Type::BOOL, "coinbase_p2mr_required", /* optional */ true, "(only present once post-quantum heights are set) whether every coinbase output of this block must be a post-quantum (P2MR) script"},
                         {RPCResult::Type::NUM, "pq_phase_a_height", /* optional */ true, "(only present once post-quantum heights are set) the height from which coinbase outputs must be post-quantum"},
                         {RPCResult::Type::STR, "target", "The hash target"},
@@ -918,6 +919,9 @@ static RPCHelpMan getblocktemplate()
     result.pushKV("curtime", pblock->GetBlockTime());
     result.pushKV("bits", strprintf("%08x", pblock->nBits));
     result.pushKV("height", (int64_t)(pindexPrev->nHeight+1));
+    if (consensusParams.PQHeight != std::numeric_limits<int>::max()) {
+        result.pushKV("coinbase_p2mr_allowed", consensusParams.IsPQActive(pindexPrev->nHeight + 1));
+    }
     if (consensusParams.PQPhaseAHeight != std::numeric_limits<int>::max()) {
         // From Phase A the coinbase built by the pool must pay only to post-quantum (P2MR) scripts.
         result.pushKV("coinbase_p2mr_required", consensusParams.IsPQPhaseA(pindexPrev->nHeight + 1));

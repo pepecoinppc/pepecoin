@@ -50,8 +50,10 @@ pools, exchanges and wallet users will have to do once heights are announced.
   coins still in classical addresses.
 - Wallet: post-quantum addresses and signing for legacy and descriptor
   wallets, PSBT signing of post-quantum inputs, and balances for classical and
-  frozen coins. **Post-quantum keys are not derived from the HD seed: back up
-  the wallet file again after the first post-quantum address is created.**
+  frozen coins. Post-quantum keys are derived from the wallet's HD
+  master key, so earlier backups of an HD wallet recover them. **Wallets
+  without an HD master key use a random secret: back up the wallet file again
+  after the first post-quantum address is created.**
 - GUI: a notice on the Overview page with the amount still in classical
   addresses and the blocks left, a "Migrate now" action, and a "Frozen" line
   after the switch-off.

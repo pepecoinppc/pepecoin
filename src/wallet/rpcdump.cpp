@@ -207,8 +207,10 @@ RPCHelpMan exportpqsecret()
 {
     return RPCHelpMan{"exportpqsecret",
                 "\nReveals the secret that all post-quantum (P2MR) keys of this wallet are derived from.\n"
-                "Post-quantum keys are NOT derived from the wallet's HD seed: this secret, or a copy of the wallet file,\n"
-                "is the only way to restore them. Anyone who learns it can spend the wallet's post-quantum coins.\n"
+                "In an HD wallet it is derived from the HD master key (hd_derived is true), so a backup of the HD seed\n"
+                "restores it. Otherwise it is random, and this secret, or a copy of the wallet file made after the\n"
+                "keys were created, is the only way to restore them. Anyone who learns it can spend the wallet's\n"
+                "post-quantum coins.\n"
                 "Keep it offline. importpqsecret restores the keys from it in a wallet that has none.\n"
                 "\nRequires wallet passphrase to be set with walletpassphrase call if wallet is encrypted.\n",
                 {},
@@ -219,6 +221,7 @@ RPCHelpMan exportpqsecret()
                         {RPCResult::Type::NUM, "next_receive", "number of receiving addresses handed out so far"},
                         {RPCResult::Type::NUM, "next_change", "number of change addresses handed out so far"},
                         {RPCResult::Type::STR_HEX, "fingerprint", "short identifier of the secret; give it to importpqsecret to detect a mistyped secret"},
+                        {RPCResult::Type::BOOL, "hd_derived", "whether the wallet's current HD master key derives this secret"},
                     }
                 },
                 RPCExamples{
@@ -245,6 +248,8 @@ RPCHelpMan exportpqsecret()
     std::string fingerprint;
     if (!PQScriptPubKeyMan::Fingerprint(secret, fingerprint)) throw JSONRPCError(RPC_WALLET_ERROR, "Error: could not compute the fingerprint of the secret");
     result.pushKV("fingerprint", fingerprint);
+    CKeyingMaterial hd_secret;
+    result.pushKV("hd_derived", pwallet->DerivePQSecretFromHD(hd_secret) && hd_secret == secret);
     return result;
 },
     };
