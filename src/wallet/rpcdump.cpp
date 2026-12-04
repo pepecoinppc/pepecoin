@@ -906,7 +906,8 @@ RPCHelpMan dumpwallet()
     if (wallet.IsWalletFlagSet(WALLET_FLAG_PQ_KEYS)) {
         // importwallet skips comment lines, so this is only for the reader.
         file << "# * WARNING: this wallet holds post-quantum (P2MR) keys. They are NOT part of this dump:\n";
-        file << "#   coins on P2MR addresses can only be recovered from a copy of the wallet file (backupwallet).\n";
+        file << "#   coins on P2MR addresses can only be recovered from a copy of the wallet file (backupwallet)\n";
+        file << "#   or from the secret that exportpqsecret reveals (importpqsecret).\n";
     }
     file << "\n";
 
