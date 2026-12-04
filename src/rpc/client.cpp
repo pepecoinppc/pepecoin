@@ -135,6 +135,8 @@ static const CRPCConvertParam vRPCConvertParams[] =
     { "send", 3, "fee_rate"},
     { "send", 4, "options" },
     { "importprivkey", 2, "rescan" },
+    { "importpqsecret", 1, "keys" },
+    { "importpqsecret", 2, "rescan" },
     { "importaddress", 2, "rescan" },
     { "importaddress", 3, "p2sh" },
     { "importpubkey", 2, "rescan" },

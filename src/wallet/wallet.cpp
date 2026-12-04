@@ -3568,6 +3568,49 @@ bool CWallet::GetNewPQDestination(const std::string& label, CTxDestination& dest
     return true;
 }
 
+bool CWallet::ExportPQSecret(CKeyingMaterial& secret, uint32_t& next_receive, uint32_t& next_change, std::string& error)
+{
+    LOCK(cs_wallet);
+    const PQScriptPubKeyMan* pq = GetPQScriptPubKeyMan();
+    if (!pq || !pq->IsSetUp()) {
+        error = _("Error: this wallet has no post-quantum keys.").translated;
+        return false;
+    }
+    if (!pq->ExportSecret(secret)) {
+        error = _("Error: could not read the post-quantum secret. Unlock the wallet and try again.").translated;
+        return false;
+    }
+    next_receive = pq->GetNextIndex(PQScriptPubKeyMan::ACCOUNT_RECEIVE);
+    next_change = pq->GetNextIndex(PQScriptPubKeyMan::ACCOUNT_CHANGE);
+    return true;
+}
+
+bool CWallet::ImportPQSecret(const CKeyingMaterial& secret, unsigned int keys, std::string& error)
+{
+    LOCK(cs_wallet);
+    PQScriptPubKeyMan* pq = GetPQScriptPubKeyMan();
+    if (pq && pq->HasAnyState()) {
+        error = _("Error: this wallet already has post-quantum keys. Import the secret into a wallet that has none: an existing secret is never replaced.").translated;
+        return false;
+    }
+    if (IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS)) {
+        error = _("Error: this wallet has private keys disabled and cannot hold post-quantum keys.").translated;
+        return false;
+    }
+    if (IsLocked()) {
+        error = _("Error: unlock the wallet first so that the post-quantum keys can be created.").translated;
+        return false;
+    }
+    SetWalletFlag(WALLET_FLAG_PQ_KEYS);
+    pq = &LoadPQScriptPubKeyMan();
+    if (!pq->SetupWithSecret(secret, keys)) {
+        error = _("Error: could not create the post-quantum keys.").translated;
+        return false;
+    }
+    WalletLogPrintf("Imported a post-quantum (P2MR) secret. Back up the wallet again.\n");
+    return true;
+}
+
 bool CWallet::PreparePQKeys(unsigned int size, std::string& error)
 {
     LOCK(cs_wallet);

@@ -72,6 +72,11 @@ what is still valid.
   and are not in older backups. A backup made before that moment cannot
   recover post-quantum coins. `getwalletinfo` reports `pq_keys: true` once the
   wallet holds such keys.
+- `exportpqsecret` reveals the secret the post-quantum keys are derived from
+  (32 bytes, hex), for a backup outside the wallet file. `importpqsecret`
+  restores the keys from it in a wallet that has none, and rescans. Anyone
+  who learns the secret can spend the wallet's post-quantum coins: keep it
+  offline, like a seed phrase.
 - An encrypted wallet has to be unlocked to derive post-quantum keys. It
   keeps a pool of unused keys (`-pqkeypool`, 100 by default, per receive and
   change chain), so it asks only when the pool is empty. `keypoolrefill <n>`

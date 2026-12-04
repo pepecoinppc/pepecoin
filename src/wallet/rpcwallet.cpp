@@ -4590,6 +4590,8 @@ static RPCHelpMan upgradewallet()
 RPCHelpMan abortrescan();
 RPCHelpMan dumpprivkey();
 RPCHelpMan importprivkey();
+RPCHelpMan exportpqsecret();
+RPCHelpMan importpqsecret();
 RPCHelpMan importaddress();
 RPCHelpMan importpubkey();
 RPCHelpMan dumpwallet();
@@ -4631,6 +4633,8 @@ static const CRPCCommand commands[] =
     { "wallet",             "importdescriptors",                &importdescriptors,             {"requests"} },
     { "wallet",             "importmulti",                      &importmulti,                   {"requests","options"} },
     { "wallet",             "importprivkey",                    &importprivkey,                 {"privkey","label","rescan"} },
+    { "wallet",             "exportpqsecret",                   &exportpqsecret,                {} },
+    { "wallet",             "importpqsecret",                   &importpqsecret,                {"secret","keys","rescan"} },
     { "wallet",             "importprunedfunds",                &importprunedfunds,             {"rawtransaction","txoutproof"} },
     { "wallet",             "importpubkey",                     &importpubkey,                  {"pubkey","label","rescan"} },
     { "wallet",             "importwallet",                     &importwallet,                  {"filename"} },

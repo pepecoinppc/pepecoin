@@ -11,11 +11,13 @@
 #include <script/descriptor.h>
 #include <script/script.h>
 #include <script/standard.h>
+#include <support/cleanse.h>
 #include <sync.h>
 #include <util/bip32.h>
 #include <util/system.h>
 #include <util/time.h>
 #include <util/translation.h>
+#include <wallet/pqscriptpubkeyman.h>
 #include <wallet/rpcwallet.h>
 #include <wallet/wallet.h>
 
@@ -196,6 +198,112 @@ RPCHelpMan importprivkey()
         RescanWallet(*pwallet, reserver);
     }
 
+    return NullUniValue;
+},
+    };
+}
+
+RPCHelpMan exportpqsecret()
+{
+    return RPCHelpMan{"exportpqsecret",
+                "\nReveals the secret that all post-quantum (P2MR) keys of this wallet are derived from.\n"
+                "Post-quantum keys are NOT derived from the wallet's HD seed: this secret, or a copy of the wallet file,\n"
+                "is the only way to restore them. Anyone who learns it can spend the wallet's post-quantum coins.\n"
+                "Keep it offline. importpqsecret restores the keys from it in a wallet that has none.\n"
+                "\nRequires wallet passphrase to be set with walletpassphrase call if wallet is encrypted.\n",
+                {},
+                RPCResult{
+                    RPCResult::Type::OBJ, "", "",
+                    {
+                        {RPCResult::Type::STR_HEX, "secret", "the secret (32 bytes, hex)"},
+                        {RPCResult::Type::NUM, "next_receive", "number of receiving addresses handed out so far"},
+                        {RPCResult::Type::NUM, "next_change", "number of change addresses handed out so far"},
+                    }
+                },
+                RPCExamples{
+                    HelpExampleCli("exportpqsecret", "")
+            + HelpExampleRpc("exportpqsecret", "")
+                },
+        [&](const RPCHelpMan& self, const JSONRPCRequest& request) -> UniValue
+{
+    std::shared_ptr<CWallet> const wallet = GetWalletForJSONRPCRequest(request);
+    if (!wallet) return NullUniValue;
+    CWallet* const pwallet = wallet.get();
+
+    LOCK(pwallet->cs_wallet);
+    EnsureWalletIsUnlocked(pwallet);
+
+    CKeyingMaterial secret;
+    uint32_t next_receive{0}, next_change{0};
+    std::string error;
+    if (!pwallet->ExportPQSecret(secret, next_receive, next_change, error)) throw JSONRPCError(RPC_WALLET_ERROR, error);
+    UniValue result(UniValue::VOBJ);
+    result.pushKV("secret", HexStr(secret));
+    result.pushKV("next_receive", (int64_t)next_receive);
+    result.pushKV("next_change", (int64_t)next_change);
+    return result;
+},
+    };
+}
+
+RPCHelpMan importpqsecret()
+{
+    return RPCHelpMan{"importpqsecret",
+                "\nSets up the post-quantum (P2MR) keys of this wallet from a secret revealed by exportpqsecret.\n"
+                "Only for a wallet that has no post-quantum keys yet: an existing secret is never replaced.\n"
+                "Hint: use the `keys` argument when more addresses were handed out than the default pool covers.\n"
+                "\nNote: This call can take a long time to complete if rescan is true, during that time, other rpc calls\n"
+                "may report that the imported keys exist but related transactions are still missing, leading to temporarily incorrect/bogus balances and unspent outputs until rescan completes.\n"
+                "\nRequires wallet passphrase to be set with walletpassphrase call if wallet is encrypted.\n",
+                {
+                    {"secret", RPCArg::Type::STR_HEX, RPCArg::Optional::NO, "The secret (see exportpqsecret)"},
+                    {"keys", RPCArg::Type::NUM, /* default */ "-pqkeypool", "How many addresses to derive ahead, per receive and change chain. Use at least the next_receive and next_change values that exportpqsecret reported, plus a margin"},
+                    {"rescan", RPCArg::Type::BOOL, /* default */ "true", "Rescan the wallet for transactions"},
+                },
+                RPCResult{RPCResult::Type::NONE, "", ""},
+                RPCExamples{
+                    HelpExampleCli("importpqsecret", "\"secret\"")
+            + HelpExampleCli("importpqsecret", "\"secret\" 500")
+            + HelpExampleRpc("importpqsecret", "\"secret\", 500, true")
+                },
+        [&](const RPCHelpMan& self, const JSONRPCRequest& request) -> UniValue
+{
+    std::shared_ptr<CWallet> const wallet = GetWalletForJSONRPCRequest(request);
+    if (!wallet) return NullUniValue;
+    CWallet* const pwallet = wallet.get();
+
+    WalletRescanReserver reserver(*pwallet);
+    bool rescan = true;
+    {
+        LOCK(pwallet->cs_wallet);
+        EnsureWalletIsUnlocked(pwallet);
+
+        const std::string hex = request.params[0].get_str();
+        if (!IsHex(hex) || hex.size() != 64) throw JSONRPCError(RPC_INVALID_PARAMETER, "The secret must be 64 hexadecimal characters");
+        unsigned int keys = 0;
+        if (!request.params[1].isNull()) {
+            if (request.params[1].get_int() < 1 || request.params[1].get_int() > (int)PQScriptPubKeyMan::MAX_LOOKAHEAD) {
+                throw JSONRPCError(RPC_INVALID_PARAMETER, strprintf("Invalid parameter, keys must be between 1 and %u", PQScriptPubKeyMan::MAX_LOOKAHEAD));
+            }
+            keys = (unsigned int)request.params[1].get_int();
+        }
+        if (!request.params[2].isNull()) rescan = request.params[2].get_bool();
+        if (rescan && pwallet->chain().havePruned()) {
+            throw JSONRPCError(RPC_WALLET_ERROR, "Rescan is disabled when blocks are pruned");
+        }
+        if (rescan && !reserver.reserve()) {
+            throw JSONRPCError(RPC_WALLET_ERROR, "Wallet is currently rescanning. Abort existing rescan or wait.");
+        }
+
+        std::vector<unsigned char> bytes = ParseHex(hex);
+        CKeyingMaterial secret(bytes.begin(), bytes.end());
+        memory_cleanse(bytes.data(), bytes.size());
+        std::string error;
+        if (!pwallet->ImportPQSecret(secret, keys, error)) throw JSONRPCError(RPC_WALLET_ERROR, error);
+    }
+    if (rescan) {
+        RescanWallet(*pwallet, reserver);
+    }
     return NullUniValue;
 },
     };

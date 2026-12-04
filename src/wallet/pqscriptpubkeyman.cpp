@@ -113,9 +113,25 @@ bool PQScriptPubKeyMan::SetupGeneration(bool)
     if (m_storage.IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS)) return false;
     if (m_storage.HasEncryptionKeys() && m_storage.IsLocked()) return false;
 
-    const uint32_t lookahead = LookAhead();
     CKeyingMaterial secret(SECRET_SIZE);
     GetStrongRandBytes(secret.data(), SECRET_SIZE);
+    return SetupWithSecret(secret);
+}
+
+bool PQScriptPubKeyMan::ExportSecret(CKeyingMaterial& secret) const
+{
+    LOCK(cs_pq);
+    return IsSetUp() && GetSecret(secret);
+}
+
+bool PQScriptPubKeyMan::SetupWithSecret(const CKeyingMaterial& secret, uint32_t n_keys)
+{
+    LOCK(cs_pq);
+    if (secret.size() != SECRET_SIZE) return false;
+    if (HasAnyState()) return false;
+    if (m_storage.IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS)) return false;
+    if (m_storage.HasEncryptionKeys() && m_storage.IsLocked()) return false;
+    const uint32_t lookahead = n_keys > 0 ? std::min(n_keys, MAX_LOOKAHEAD) : LookAhead();
     slhdsa::PublicKey check{};
     std::vector<std::pair<KeyId, slhdsa::PublicKey>> keys;
     for (uint32_t account : {ACCOUNT_RECEIVE, ACCOUNT_CHANGE}) {

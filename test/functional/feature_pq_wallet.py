@@ -238,6 +238,32 @@ class PQWalletTest(BitcoinTestFramework):
         assert_equal(restored.getbalance(), node.getbalance())
         other.unloadwallet("restored")
 
+        self.log.info("The post-quantum secret can be exported and imported into another wallet")
+        exported = node.exportpqsecret()
+        assert_equal(len(exported["secret"]), 64)
+        assert_greater_than(exported["next_receive"], PQ_KEYPOOL)
+        other.createwallet(wallet_name="imported")
+        imported = other.get_wallet_rpc("imported")
+        assert_raises_rpc_error(-4, "has no post-quantum keys", imported.exportpqsecret)
+        assert_raises_rpc_error(-8, "64 hexadecimal characters", imported.importpqsecret, "abcd")
+        imported.importpqsecret(exported["secret"], exported["next_receive"] + 5)
+        assert_equal(imported.getwalletinfo()["pq_keys"], True)
+        assert imported.getaddressinfo(pq1)["ismine"] and imported.getaddressinfo(far)["ismine"]
+        def p2mr_coins(w):
+            return sorted((u["txid"], u["vout"]) for u in w.listunspent() if self.is_p2mr(node, u["txid"], u["vout"]))
+        assert_greater_than(len(p2mr_coins(node)), 1)
+        assert_equal(p2mr_coins(imported), p2mr_coins(node))  # the rescan found every post-quantum coin
+        assert_equal(imported.exportpqsecret()["secret"], exported["secret"])
+        assert_raises_rpc_error(-4, "already has post-quantum keys", imported.importpqsecret, exported["secret"])
+        self.log.info("The imported keys sign")
+        coin = imported.listunspent()[0]
+        raw_imp = imported.createrawtransaction([{"txid": coin["txid"], "vout": coin["vout"]}], [{pq1: coin["amount"] - RAW_FEE}])
+        assert imported.signrawtransactionwithwallet(raw_imp)["complete"]
+        other.unloadwallet("imported")
+        node.walletlock()
+        assert_raises_rpc_error(-13, "Please enter the wallet passphrase", node.exportpqsecret)
+        node.walletpassphrase("pass", 600)
+
         self.log.info("Post-quantum keys created in an encrypted wallet: only while it is unlocked")
         other.createwallet(wallet_name="crypted", passphrase="pass2")
         crypted = other.get_wallet_rpc("crypted")

@@ -68,6 +68,8 @@ RPC changes
 - `getnewaddress`: address type `p2mr` (refused before activation).
 - `getblocktemplate`: `coinbase_p2mr_required` and `pq_phase_a_height`, once
   heights are set.
+- New `exportpqsecret` and `importpqsecret`: back up and restore the
+  post-quantum keys without the wallet file.
 - `keypoolrefill` also creates and extends the post-quantum key pool; new
   option `-pqkeypool` (default 100).
 - `signrawtransactionwithwallet` reports `complete: false` for classical

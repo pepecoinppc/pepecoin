@@ -50,6 +50,11 @@ public:
     //! Create the secret and the first keys, in one database transaction. Fails if the wallet is locked or
     //! if ANY post-quantum record already exists: an existing secret is never replaced, even with force.
     bool SetupGeneration(bool force = false) override;
+    //! Set the manager up from a given secret (an exported one), deriving `keys` keys per account
+    //! (0: the configured pool). Same conditions as SetupGeneration.
+    bool SetupWithSecret(const CKeyingMaterial& secret, uint32_t keys = 0);
+    //! The secret all post-quantum keys are derived from. Fails while the wallet is locked.
+    bool ExportSecret(CKeyingMaterial& secret) const;
     bool IsSetUp() const;
     //! True if any post-quantum record was loaded or created (complete or not).
     bool HasAnyState() const;
