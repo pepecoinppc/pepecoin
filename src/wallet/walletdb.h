@@ -9,6 +9,7 @@
 #include <amount.h>
 #include <script/sign.h>
 #include <wallet/bdb.h>
+#include <wallet/crypter.h>
 #include <wallet/db.h>
 #include <wallet/walletutil.h>
 #include <key.h>
@@ -71,6 +72,11 @@ extern const std::string NAME;
 extern const std::string OLD_KEY;
 extern const std::string ORDERPOSNEXT;
 extern const std::string POOL;
+extern const std::string PQ_CHECK;
+extern const std::string PQ_CSECRET;
+extern const std::string PQ_KEY;
+extern const std::string PQ_NEXT;
+extern const std::string PQ_SECRET;
 extern const std::string PURPOSE;
 extern const std::string SETTINGS;
 extern const std::string TX;
@@ -254,6 +260,13 @@ public:
     bool EraseDestData(const std::string &address, const std::string &key);
 
     bool WriteActiveScriptPubKeyMan(uint8_t type, const uint256& id, bool internal);
+
+    //! Post-quantum key records (see PQScriptPubKeyMan).
+    bool WritePQSecret(const CKeyingMaterial& secret);
+    bool WritePQCryptedSecret(const std::vector<unsigned char>& crypted_secret);
+    bool WritePQCheckPubKey(const std::vector<unsigned char>& pubkey);
+    bool WritePQKey(uint32_t account, uint32_t index, const std::vector<unsigned char>& pubkey);
+    bool WritePQNextIndex(uint32_t account, uint32_t next);
 
     DBErrors LoadWallet(CWallet* pwallet);
     DBErrors FindWalletTx(std::vector<uint256>& vTxHash, std::list<CWalletTx>& vWtx);

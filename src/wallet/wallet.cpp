@@ -6,6 +6,11 @@
 
 #include <wallet/wallet.h>
 
+#include <crypto/slhdsa.h>
+#include <script/interpreter.h>
+#include <script/script_error.h>
+#include <wallet/pqscriptpubkeyman.h>
+
 #include <chain.h>
 #include <consensus/consensus.h>
 #include <consensus/validation.h>
@@ -1511,6 +1516,14 @@ bool CWallet::DummySignInput(CTxIn &tx_in, const CTxOut &txout, bool use_max_sig
 {
     // Fill in dummy signatures for fee calculation.
     const CScript& scriptPubKey = txout.scriptPubKey;
+    if (scriptPubKey.IsPayToMerkleRoot()) {
+        // Single-key post-quantum output: the witness always has the same shape and size.
+        tx_in.scriptSig.clear();
+        tx_in.scriptWitness.stack = {std::vector<unsigned char>(slhdsa::SIGNATURE_SIZE, 0),
+                                     std::vector<unsigned char>(1 + slhdsa::PUBLIC_KEY_SIZE, 0),
+                                     std::vector<unsigned char>(1 + 32, 0)};
+        return true;
+    }
     SignatureData sigdata;
 
     std::unique_ptr<SigningProvider> provider = GetSolvingProvider(scriptPubKey);
@@ -2180,6 +2193,7 @@ void CWallet::AvailableCoins(std::vector<COutput>& vCoins, bool fOnlySafe, const
     bool allow_used_addresses = !IsWalletFlagSet(WALLET_FLAG_AVOID_REUSE) || (coinControl && !coinControl->m_avoid_address_reuse);
     const int min_depth = {coinControl ? coinControl->m_min_depth : DEFAULT_MIN_DEPTH};
     const int max_depth = {coinControl ? coinControl->m_max_depth : DEFAULT_MAX_DEPTH};
+    const bool pq_ec_off = IsPQECOff();
 
     std::set<uint256> trusted_parents;
     for (const auto& entry : mapWallet)
@@ -2276,6 +2290,12 @@ void CWallet::AvailableCoins(std::vector<COutput>& vCoins, bool fOnlySafe, const
 
             bool solvable = provider ? IsSolvable(*provider, wtx.tx->vout[i].scriptPubKey) : false;
             bool spendable = ((mine & ISMINE_SPENDABLE) != ISMINE_NO) || (((mine & ISMINE_WATCH_ONLY) != ISMINE_NO) && (coinControl && coinControl->fAllowWatchOnly && solvable));
+            // After the EC switch-off only P2MR outputs can be spent. Everything else is frozen by
+            // consensus, so it must not be selected (the transaction would be invalid).
+            if (pq_ec_off && !wtx.tx->vout[i].scriptPubKey.IsPayToMerkleRoot()) spendable = false;
+            // The classical solver knows nothing about P2MR. The wallet's own single-key P2MR outputs
+            // have a fixed witness size and are signed by the post-quantum manager.
+            if (!solvable && (mine & ISMINE_SPENDABLE) != ISMINE_NO && wtx.tx->vout[i].scriptPubKey.IsPayToMerkleRoot()) solvable = true;
 
             vCoins.push_back(COutput(&wtx, i, nDepth, spendable, solvable, safeTx, (coinControl && coinControl->fAllowWatchOnly)));
 
@@ -2432,6 +2452,10 @@ bool CWallet::SelectCoins(const std::vector<COutput>& vAvailableCoins, const CAm
             if (wtx.tx->vout.size() <= outpoint.n) {
                 return false;
             }
+            // A preset input must still be spendable under the next block's rules.
+            if (IsPQECOff() && !wtx.tx->vout[outpoint.n].scriptPubKey.IsPayToMerkleRoot()) {
+                return false; // frozen by the EC switch-off
+            }
             // Just to calculate the marginal byte size
             CInputCoin coin(wtx.tx, outpoint.n, wtx.GetSpendSize(outpoint.n, false));
             nValueFromPresetInputs += coin.txout.nValue;
@@ -2514,17 +2538,37 @@ bool CWallet::SignTransaction(CMutableTransaction& tx) const
 
 bool CWallet::SignTransaction(CMutableTransaction& tx, const std::map<COutPoint, Coin>& coins, int sighash, std::map<int, std::string>& input_errors) const
 {
-    // Try to sign with all ScriptPubKeyMans
-    for (ScriptPubKeyMan* spk_man : GetAllScriptPubKeyMans()) {
-        // spk_man->SignTransaction will return true if the transaction is complete,
-        // so we can exit early and return true if that happens
-        if (spk_man->SignTransaction(tx, coins, sighash, input_errors)) {
-            return true;
-        }
+    LOCK(cs_wallet);
+
+    // The classical signers do not understand P2MR inputs and clear their witnesses.
+    // Remember the ones that are already there (for example signed by another wallet).
+    std::map<unsigned int, CScriptWitness> p2mr_witnesses;
+    for (unsigned int i = 0; i < tx.vin.size(); ++i) {
+        if (tx.vin[i].scriptWitness.IsNull()) continue;
+        const auto it = coins.find(tx.vin[i].prevout);
+        if (it == coins.end() || it->second.IsSpent()) continue;
+        if (it->second.out.scriptPubKey.IsPayToMerkleRoot()) p2mr_witnesses[i] = tx.vin[i].scriptWitness;
     }
 
-    // At this point, one input was not fully signed otherwise we would have exited already
-    return false;
+    // Try to sign with all ScriptPubKeyMans
+    bool complete = false;
+    for (ScriptPubKeyMan* spk_man : GetAllScriptPubKeyMans()) {
+        // spk_man->SignTransaction will return true if the transaction is complete,
+        // so we can exit early if that happens
+        if (spk_man->SignTransaction(tx, coins, sighash, input_errors)) {
+            complete = true;
+            break;
+        }
+    }
+    for (const auto& saved : p2mr_witnesses) {
+        if (tx.vin[saved.first].scriptWitness.IsNull()) tx.vin[saved.first].scriptWitness = saved.second;
+    }
+    // Sign the wallet's own P2MR inputs and re-check every input.
+    if (!complete && SignPQInputs(tx, coins, sighash, input_errors)) {
+        complete = true;
+    }
+
+    return complete;
 }
 
 TransactionError CWallet::FillPSBT(PartiallySignedTransaction& psbtx, bool& complete, int sighash_type, bool sign, bool bip32derivs, size_t * n_signed) const
@@ -3135,9 +3179,22 @@ bool CWallet::CreateTransaction(
         FeeCalculation& fee_calc_out,
         bool sign)
 {
+    // Refuse payments the network would reject or that would be unsafe.
+    {
+        LOCK(cs_wallet);
+        std::vector<CTxOut> requested;
+        for (const CRecipient& recipient : vecSend) requested.emplace_back(recipient.nAmount, recipient.scriptPubKey);
+        if (!CheckPQOutputRules(requested, error)) return false;
+    }
     int nChangePosIn = nChangePosInOut;
     CTransactionRef tx2 = tx;
     bool res = CreateTransactionInternal(vecSend, tx, nFeeRet, nChangePosInOut, error, coin_control, fee_calc_out, sign);
+    // Check the finished transaction, not only the requested recipients: change (also a custom change
+    // address, or one inherited by a fee bump) must obey the same rules.
+    if (res) {
+        LOCK(cs_wallet);
+        if (!CheckPQOutputRules(tx->vout, error)) return false;
+    }
     // try with avoidpartialspends unless it's enabled already
     if (res && nFeeRet > 0 /* 0 means non-functional fee rate estimation */ && m_max_aps_fee > -1 && !coin_control.m_avoid_partial_spends) {
         CCoinControl tmp_cc = coin_control;
@@ -3149,7 +3206,8 @@ bool CWallet::CreateTransaction(
             // if fee of this alternative one is within the range of the max fee, we use this one
             const bool use_aps = nFeeRet2 <= nFeeRet + m_max_aps_fee;
             WalletLogPrintf("Fee non-grouped = %lld, grouped = %lld, using %s\n", nFeeRet, nFeeRet2, use_aps ? "grouped" : "non-grouped");
-            if (use_aps) {
+            bilingual_str error3;
+            if (use_aps && WITH_LOCK(cs_wallet, return CheckPQOutputRules(tx2->vout, error3))) {
                 tx = tx2;
                 nFeeRet = nFeeRet2;
                 nChangePosInOut = nChangePosInOut2;
@@ -3216,7 +3274,7 @@ DBErrors CWallet::LoadWallet(bool& fFirstRunRet)
     }
 
     // This wallet is in its first run if there are no ScriptPubKeyMans and it isn't blank or no privkeys
-    fFirstRunRet = m_spk_managers.empty() && !IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS) && !IsWalletFlagSet(WALLET_FLAG_BLANK_WALLET);
+    fFirstRunRet = !HasClassicalScriptPubKeyMan() && !IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS) && !IsWalletFlagSet(WALLET_FLAG_BLANK_WALLET);
     if (fFirstRunRet) {
         assert(m_external_spk_managers.empty());
         assert(m_internal_spk_managers.empty());
@@ -3344,13 +3402,186 @@ bool CWallet::TopUpKeyPool(unsigned int kpSize)
     for (auto spk_man : GetActiveScriptPubKeyMans()) {
         res &= spk_man->TopUp(kpSize);
     }
+    // The post-quantum manager is not an "active" manager of any address type. It can only derive (and
+    // verify) keys while the wallet is unlocked, so this is its chance; failure while locked is expected.
+    if (PQScriptPubKeyMan* pq = GetPQScriptPubKeyMan()) pq->TopUp();
     return res;
+}
+
+PQScriptPubKeyMan* CWallet::GetPQScriptPubKeyMan() const
+{
+    const auto it = m_spk_managers.find(PQScriptPubKeyMan::ManagerID());
+    return it == m_spk_managers.end() ? nullptr : dynamic_cast<PQScriptPubKeyMan*>(it->second.get());
+}
+
+PQScriptPubKeyMan& CWallet::LoadPQScriptPubKeyMan()
+{
+    if (PQScriptPubKeyMan* pq = GetPQScriptPubKeyMan()) return *pq;
+    std::unique_ptr<PQScriptPubKeyMan> manager(new PQScriptPubKeyMan(*this));
+    PQScriptPubKeyMan& ref = *manager;
+    m_spk_managers[PQScriptPubKeyMan::ManagerID()] = std::move(manager);
+    return ref;
+}
+
+bool CWallet::HasClassicalScriptPubKeyMan() const
+{
+    const uint256 pq_id = PQScriptPubKeyMan::ManagerID();
+    for (const auto& spk_man_pair : m_spk_managers) {
+        if (spk_man_pair.first != pq_id) return true;
+    }
+    return false;
+}
+
+PQScriptPubKeyMan* CWallet::GetOrCreatePQScriptPubKeyMan(std::string& error)
+{
+    LOCK(cs_wallet);
+    PQScriptPubKeyMan* pq = GetPQScriptPubKeyMan();
+    if (pq && pq->HasAnyState()) {
+        // Make sure the downgrade guard is on disk whenever post-quantum records exist.
+        if (!IsWalletFlagSet(WALLET_FLAG_PQ_KEYS)) SetWalletFlag(WALLET_FLAG_PQ_KEYS);
+        if (pq->IsSetUp()) return pq;
+        error = _("Error: the post-quantum key records of this wallet are incomplete. They are not replaced automatically, because the existing secret may be needed to recover funds. Restore a backup.").translated;
+        return nullptr;
+    }
+    if (IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS)) {
+        error = _("Error: this wallet has private keys disabled and cannot hold post-quantum keys.").translated;
+        return nullptr;
+    }
+    if (IsLocked()) {
+        error = _("Error: unlock the wallet first so that the post-quantum keys can be created.").translated;
+        return nullptr;
+    }
+    // The flag goes to disk first: if anything below is interrupted, older software still refuses the wallet.
+    SetWalletFlag(WALLET_FLAG_PQ_KEYS);
+    pq = &LoadPQScriptPubKeyMan();
+    if (!pq->SetupGeneration()) {
+        error = _("Error: could not create the post-quantum keys.").translated;
+        return nullptr;
+    }
+    WalletLogPrintf("Created post-quantum (P2MR) keys. They are not covered by earlier backups: back up the wallet again.\n");
+    return pq;
+}
+
+bool CWallet::IsPQActive() const
+{
+    AssertLockHeld(cs_wallet);
+    if (m_last_block_processed_height < 0) return false;
+    return Params().GetConsensus().IsPQActive(m_last_block_processed_height + 1);
+}
+
+bool CWallet::IsPQPhaseA() const
+{
+    AssertLockHeld(cs_wallet);
+    if (m_last_block_processed_height < 0) return false;
+    return Params().GetConsensus().IsPQPhaseA(m_last_block_processed_height + 1);
+}
+
+bool CWallet::IsPQECOff() const
+{
+    AssertLockHeld(cs_wallet);
+    if (m_last_block_processed_height < 0) return false;
+    return Params().GetConsensus().IsPQECOff(m_last_block_processed_height + 1);
+}
+
+bool CWallet::GetNewPQDestination(const std::string& label, CTxDestination& dest, std::string& error)
+{
+    LOCK(cs_wallet);
+    error.clear();
+    PQScriptPubKeyMan* pq = GetOrCreatePQScriptPubKeyMan(error);
+    if (!pq) return false;
+    if (!pq->GetNewDestination(OutputType::LEGACY /* ignored */, dest, error)) return false;
+    SetAddressBook(dest, label, "receive");
+    return true;
+}
+
+bool CWallet::CheckPQOutputRules(const std::vector<CTxOut>& vout, bilingual_str& error) const
+{
+    AssertLockHeld(cs_wallet);
+    const bool pq_active = IsPQActive();
+    const bool phase_a = IsPQPhaseA();
+    for (const CTxOut& txout : vout) {
+        const CScript& script = txout.scriptPubKey;
+        if (!pq_active && script.IsPayToMerkleRoot()) {
+            error = _("Post-quantum (P2MR) addresses cannot be paid before the post-quantum upgrade activates: until then anyone could spend such an output");
+            return false;
+        }
+        if (phase_a && !script.IsPayToMerkleRoot() && !script.IsUnspendable()) {
+            error = _("Since the post-quantum upgrade, payments can only be sent to post-quantum (P2MR) addresses");
+            return false;
+        }
+    }
+    return true;
+}
+
+bool CWallet::SignPQInputs(CMutableTransaction& tx, const std::map<COutPoint, Coin>& coins, int sighash, std::map<int, std::string>& input_errors) const
+{
+    AssertLockHeld(cs_wallet);
+    if (tx.vin.empty()) return false;
+
+    // The signature commits to the previous output of every input, so all of them are needed.
+    std::vector<CTxOut> spent_outputs;
+    spent_outputs.reserve(tx.vin.size());
+    bool any_p2mr{false};
+    bool amounts_known{true};
+    for (const CTxIn& txin : tx.vin) {
+        const auto it = coins.find(txin.prevout);
+        if (it == coins.end() || it->second.IsSpent()) return false;
+        const CTxOut& out = it->second.out;
+        any_p2mr |= out.scriptPubKey.IsPayToMerkleRoot();
+        // signrawtransactionwithwallet fills in MAX_MONEY when the caller gave a previous output without
+        // its amount. A signature made over that placeholder would be invalid on the real output.
+        if (out.nValue == MAX_MONEY) amounts_known = false;
+        spent_outputs.push_back(out);
+    }
+    if (!any_p2mr) return false; // nothing for this code to add; keep the classical signers' verdict
+
+    const PQScriptPubKeyMan* pq = GetPQScriptPubKeyMan();
+    const bool sighash_ok = sighash == SIGHASH_DEFAULT || sighash == SIGHASH_ALL;
+    if (pq && sighash_ok && amounts_known) {
+        pq->SignInputs(tx, spent_outputs, input_errors);
+    }
+
+    // Completeness: every input must verify under the rules of the next block. This does not depend on
+    // how many inputs this wallet signed: other signers' P2MR inputs count as well.
+    unsigned int flags = STANDARD_SCRIPT_VERIFY_FLAGS | SCRIPT_VERIFY_P2MR;
+    if (IsPQECOff()) flags |= SCRIPT_VERIFY_NO_EC;
+    // The precomputed data for the BIP 341 style signature hash is only prepared for inputs that carry a
+    // witness. An input without one fails before any signature is checked, so that is sufficient here.
+    PrecomputedTransactionData txdata;
+    txdata.Init(tx, std::vector<CTxOut>{spent_outputs});
+    bool complete = true;
+    for (unsigned int i = 0; i < tx.vin.size(); ++i) {
+        const bool is_p2mr = spent_outputs[i].scriptPubKey.IsPayToMerkleRoot();
+        if (is_p2mr && !amounts_known) {
+            input_errors[i] = "The amount of every input must be known to sign or check a post-quantum input";
+            complete = false;
+            continue;
+        }
+        if (is_p2mr && !sighash_ok && pq && pq->IsMine(spent_outputs[i].scriptPubKey) != ISMINE_NO) {
+            input_errors[i] = "Post-quantum inputs only support the DEFAULT/ALL signature hash type";
+            complete = false;
+            continue;
+        }
+        ScriptError serror = SCRIPT_ERR_OK;
+        const MutableTransactionSignatureChecker checker(&tx, i, spent_outputs[i].nValue, txdata);
+        if (VerifyScript(tx.vin[i].scriptSig, spent_outputs[i].scriptPubKey, &tx.vin[i].scriptWitness, flags, checker, &serror)) {
+            input_errors.erase(i);
+        } else {
+            if (!input_errors.count(i)) input_errors[i] = ScriptErrorString(serror);
+            complete = false;
+        }
+    }
+    return complete;
 }
 
 bool CWallet::GetNewDestination(const OutputType type, const std::string label, CTxDestination& dest, std::string& error)
 {
     LOCK(cs_wallet);
     error.clear();
+    if (IsPQActive()) {
+        // From PQHeight every new receive address is post-quantum (P2MR).
+        return GetNewPQDestination(label, dest, error);
+    }
     bool result = false;
     auto spk_man = GetScriptPubKeyMan(type, false /* internal */);
     if (spk_man) {
@@ -3553,7 +3784,18 @@ std::set<CTxDestination> CWallet::GetLabelAddresses(const std::string& label) co
 
 bool ReserveDestination::GetReservedDestination(CTxDestination& dest, bool internal)
 {
-    m_spk_man = pwallet->GetScriptPubKeyMan(type, internal);
+    {
+        LOCK(pwallet->cs_wallet);
+        if (pwallet->IsPQActive()) {
+            // From PQHeight every new receive and change address is post-quantum (P2MR).
+            // The keys may have to be created here, which writes to the wallet (as TopUp below does too).
+            std::string pq_error;
+            m_spk_man = const_cast<CWallet*>(pwallet)->GetOrCreatePQScriptPubKeyMan(pq_error);
+            if (!m_spk_man) return false;
+        } else {
+            m_spk_man = pwallet->GetScriptPubKeyMan(type, internal);
+        }
+    }
     if (!m_spk_man) {
         return false;
     }
@@ -4417,7 +4659,9 @@ LegacyScriptPubKeyMan* CWallet::GetOrCreateLegacyScriptPubKeyMan()
 
 void CWallet::SetupLegacyScriptPubKeyMan()
 {
-    if (!m_internal_spk_managers.empty() || !m_external_spk_managers.empty() || !m_spk_managers.empty() || IsWalletFlagSet(WALLET_FLAG_DESCRIPTORS)) {
+    // The post-quantum manager does not count: its records can be read from the database before the first
+    // legacy record, and the legacy manager must still be created then.
+    if (!m_internal_spk_managers.empty() || !m_external_spk_managers.empty() || HasClassicalScriptPubKeyMan() || IsWalletFlagSet(WALLET_FLAG_DESCRIPTORS)) {
         return;
     }
 

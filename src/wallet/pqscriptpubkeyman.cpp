@@ -1,0 +1,439 @@
+// Copyright (c) 2026 The Pepecoin developers
+// Copyright (c) 2026 The Pepecoin developers
+// Distributed under the MIT software license, see the accompanying
+// file COPYING or http://www.opensource.org/licenses/mit-license.php.
+
+#include <wallet/pqscriptpubkeyman.h>
+
+#include <hash.h>
+#include <logging.h>
+#include <random.h>
+#include <script/signingprovider.h>
+#include <script/standard.h>
+#include <support/cleanse.h>
+#include <util/memory.h>
+#include <util/translation.h>
+#include <wallet/crypter.h>
+#include <wallet/walletdb.h>
+
+#include <algorithm>
+#include <limits>
+
+const uint32_t PQScriptPubKeyMan::LOOKAHEAD = 20;
+const uint32_t PQScriptPubKeyMan::ACCOUNT_RECEIVE = 0;
+const uint32_t PQScriptPubKeyMan::ACCOUNT_CHANGE = 1;
+
+namespace {
+const size_t SECRET_SIZE = 32;
+const uint32_t MAX_INDEX = std::numeric_limits<uint32_t>::max();
+
+slhdsa::PublicKey ToPubKey(const std::vector<unsigned char>& v)
+{
+    slhdsa::PublicKey pk{};
+    std::copy(v.begin(), v.end(), pk.begin());
+    return pk;
+}
+
+std::vector<unsigned char> ToBytes(const slhdsa::PublicKey& pk)
+{
+    return std::vector<unsigned char>(pk.begin(), pk.end());
+}
+} // namespace
+
+uint256 PQScriptPubKeyMan::ManagerID()
+{
+    return (CHashWriter(SER_GETHASH, 0) << std::string{"Pepecoin post-quantum ScriptPubKeyMan"}).GetSHA256();
+}
+
+bool PQScriptPubKeyMan::IsSetUp() const
+{
+    LOCK(cs_pq);
+    return m_have_check_pubkey && (!m_secret.empty() || !m_crypted_secret.empty());
+}
+
+uint256 PQScriptPubKeyMan::SecretIV() const
+{
+    return Hash(m_check_pubkey);
+}
+
+bool PQScriptPubKeyMan::GetSecret(CKeyingMaterial& secret) const
+{
+    if (!m_secret.empty()) {
+        secret = m_secret;
+        return true;
+    }
+    if (m_crypted_secret.empty() || m_storage.IsLocked()) return false;
+    return DecryptSecret(m_storage.GetEncryptionKey(), m_crypted_secret, SecretIV(), secret) && secret.size() == SECRET_SIZE;
+}
+
+void PQScriptPubKeyMan::AddKey(uint32_t account, uint32_t index, const slhdsa::PublicKey& pubkey)
+{
+    m_keys[KeyId(account, index)] = pubkey;
+    m_scripts[p2mr::BuildSingleKeyOutput(pubkey).script_pubkey] = KeyId(account, index);
+}
+
+bool PQScriptPubKeyMan::HasAnyState() const
+{
+    LOCK(cs_pq);
+    return m_have_check_pubkey || !m_secret.empty() || !m_crypted_secret.empty() || !m_keys.empty() || m_next[0] != 0 || m_next[1] != 0;
+}
+
+std::string PQScriptPubKeyMan::ValidateLoadedState() const
+{
+    LOCK(cs_pq);
+    if (!HasAnyState()) return "";
+    if (!m_have_check_pubkey) return "the post-quantum check key record is missing";
+    if (m_secret.empty() && m_crypted_secret.empty()) return "the post-quantum secret record is missing";
+    if (!m_secret.empty() && !m_crypted_secret.empty()) return "both a plaintext and an encrypted post-quantum secret are present";
+    const auto first = m_keys.find(KeyId(ACCOUNT_RECEIVE, 0));
+    if (first != m_keys.end() && first->second != m_check_pubkey) return "the first post-quantum key does not match the check key";
+    for (uint32_t account : {ACCOUNT_RECEIVE, ACCOUNT_CHANGE}) {
+        // Every index that was handed out must have its public key, or its coins would not be recognised.
+        for (uint32_t index = 0; index < m_next[account]; ++index) {
+            if (!m_keys.count(KeyId(account, index))) return "the public key of a post-quantum address that was handed out is missing";
+        }
+    }
+    return "";
+}
+
+bool PQScriptPubKeyMan::SetupGeneration(bool)
+{
+    LOCK(cs_pq);
+    // Never generate over existing records: a secret that exists, even with other records missing or
+    // damaged, may still be needed to recover funds.
+    if (HasAnyState()) return false;
+    if (m_storage.IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS)) return false;
+    if (m_storage.HasEncryptionKeys() && m_storage.IsLocked()) return false;
+
+    CKeyingMaterial secret(SECRET_SIZE);
+    GetStrongRandBytes(secret.data(), SECRET_SIZE);
+    slhdsa::PublicKey check{};
+    std::vector<std::pair<KeyId, slhdsa::PublicKey>> keys;
+    for (uint32_t account : {ACCOUNT_RECEIVE, ACCOUNT_CHANGE}) {
+        for (uint32_t index = 0; index < LOOKAHEAD; ++index) {
+            slhdsa::SecretKey sk;
+            slhdsa::PublicKey pk;
+            if (!p2mr::DeriveKey(secret, account, index, sk, pk)) return false;
+            memory_cleanse(sk.data(), sk.size());
+            if (account == ACCOUNT_RECEIVE && index == 0) check = pk;
+            keys.emplace_back(KeyId(account, index), pk);
+        }
+    }
+    const uint256 iv = Hash(check);
+    std::vector<unsigned char> crypted;
+    if (m_storage.HasEncryptionKeys() && !EncryptSecret(m_storage.GetEncryptionKey(), secret, iv, crypted)) return false;
+
+    // One transaction: either the whole initial state is on disk, or none of it.
+    WalletBatch batch(m_storage.GetDatabase());
+    if (!batch.TxnBegin()) return false;
+    bool ok = batch.WritePQCheckPubKey(ToBytes(check));
+    ok = ok && (crypted.empty() ? batch.WritePQSecret(secret) : batch.WritePQCryptedSecret(crypted));
+    for (const auto& key : keys) {
+        ok = ok && batch.WritePQKey(key.first.first, key.first.second, ToBytes(key.second));
+    }
+    ok = ok && batch.WritePQNextIndex(ACCOUNT_RECEIVE, 0) && batch.WritePQNextIndex(ACCOUNT_CHANGE, 0);
+    if (!ok) {
+        batch.TxnAbort();
+        return false;
+    }
+    if (!batch.TxnCommit()) return false;
+
+    m_check_pubkey = check;
+    m_have_check_pubkey = true;
+    if (crypted.empty()) {
+        m_secret = secret;
+    } else {
+        m_crypted_secret = std::move(crypted);
+        m_decryption_checked = true;
+    }
+    for (const auto& key : keys) AddKey(key.first.first, key.first.second, key.second);
+    m_unissued_keys_verified = true;
+    return true;
+}
+
+bool PQScriptPubKeyMan::VerifyUnissuedKeys(const CKeyingMaterial& secret, WalletBatch& batch)
+{
+    if (m_unissued_keys_verified) return true;
+    slhdsa::SecretKey sk;
+    slhdsa::PublicKey pk;
+    if (!p2mr::DeriveKey(secret, ACCOUNT_RECEIVE, 0, sk, pk)) return false;
+    memory_cleanse(sk.data(), sk.size());
+    if (pk != m_check_pubkey) {
+        LogPrintf("ERROR: the post-quantum secret does not match its check key. The wallet file may be corrupt.\n");
+        return false;
+    }
+    for (auto it = m_keys.begin(); it != m_keys.end(); ++it) {
+        const uint32_t account = it->first.first;
+        const uint32_t index = it->first.second;
+        if (index < m_next[account]) continue; // handed out already: leave as recorded
+        if (!p2mr::DeriveKey(secret, account, index, sk, pk)) return false;
+        memory_cleanse(sk.data(), sk.size());
+        if (pk == it->second) continue;
+        LogPrintf("ERROR: stored post-quantum public key %u/%u was corrupt and has been replaced.\n", account, index);
+        m_scripts.erase(p2mr::BuildSingleKeyOutput(it->second).script_pubkey);
+        if (!batch.WritePQKey(account, index, ToBytes(pk))) return false;
+        it->second = pk;
+        m_scripts[p2mr::BuildSingleKeyOutput(pk).script_pubkey] = KeyId(account, index);
+    }
+    m_unissued_keys_verified = true;
+    return true;
+}
+
+bool PQScriptPubKeyMan::TopUp(unsigned int)
+{
+    LOCK(cs_pq);
+    if (!IsSetUp()) return false;
+    CKeyingMaterial secret;
+    if (!GetSecret(secret)) return false; // locked: cannot verify or derive keys now
+    WalletBatch batch(m_storage.GetDatabase());
+    if (!VerifyUnissuedKeys(secret, batch)) return false;
+    for (uint32_t account : {ACCOUNT_RECEIVE, ACCOUNT_CHANGE}) {
+        const uint64_t end = uint64_t{m_next[account]} + LOOKAHEAD; // 64-bit: no wrap near the top of the index range
+        for (uint64_t i = m_next[account]; i < end && i <= MAX_INDEX; ++i) {
+            const uint32_t index = static_cast<uint32_t>(i);
+            if (m_keys.count(KeyId(account, index))) continue;
+            slhdsa::SecretKey sk;
+            slhdsa::PublicKey pk;
+            if (!p2mr::DeriveKey(secret, account, index, sk, pk)) return false;
+            memory_cleanse(sk.data(), sk.size());
+            if (!batch.WritePQKey(account, index, ToBytes(pk))) return false;
+            AddKey(account, index, pk);
+        }
+    }
+    return true;
+}
+
+bool PQScriptPubKeyMan::NextDestination(uint32_t account, CTxDestination& dest, std::string& error, uint32_t* index_out)
+{
+    if (!IsSetUp()) {
+        error = _("Error: post-quantum keys are not set up in this wallet.").translated;
+        return false;
+    }
+    auto it = m_keys.find(KeyId(account, m_next[account]));
+    if (it == m_keys.end()) {
+        TopUp();
+        it = m_keys.find(KeyId(account, m_next[account]));
+        if (it == m_keys.end()) {
+            error = _("Error: no post-quantum addresses left. Unlock the wallet so that new keys can be derived.").translated;
+            return false;
+        }
+    }
+    const uint32_t index = m_next[account];
+    if (index == MAX_INDEX) {
+        error = _("Error: post-quantum address indexes are exhausted.").translated;
+        return false;
+    }
+    const CScript script = p2mr::BuildSingleKeyOutput(it->second).script_pubkey;
+    CTxDestination result;
+    if (!ExtractDestination(script, result)) {
+        error = "Error: cannot encode the post-quantum address";
+        return false;
+    }
+    // Persist the new index before the address leaves this function: after a crash it must not be issued twice.
+    if (!WalletBatch(m_storage.GetDatabase()).WritePQNextIndex(account, index + 1)) {
+        error = _("Error: could not write to the wallet database").translated;
+        return false;
+    }
+    m_next[account] = index + 1;
+    TopUp(); // best effort; fails silently while the wallet is locked
+    if (index_out) *index_out = index;
+    dest = result;
+    return true;
+}
+
+bool PQScriptPubKeyMan::GetNewDestination(const OutputType, CTxDestination& dest, std::string& error)
+{
+    LOCK(cs_pq);
+    return NextDestination(ACCOUNT_RECEIVE, dest, error);
+}
+
+bool PQScriptPubKeyMan::GetReservedDestination(const OutputType, bool internal, CTxDestination& address, int64_t& index, CKeyPool& keypool)
+{
+    LOCK(cs_pq);
+    uint32_t used{0};
+    std::string error;
+    if (!NextDestination(internal ? ACCOUNT_CHANGE : ACCOUNT_RECEIVE, address, error, &used)) return false;
+    // The index is consumed for good (it is already recorded as used): KeepDestination and ReturnDestination
+    // of the base class do nothing, so a reserved address that is returned is simply never issued again.
+    index = used;
+    keypool.fInternal = internal;
+    return true;
+}
+
+isminetype PQScriptPubKeyMan::IsMine(const CScript& script) const
+{
+    LOCK(cs_pq);
+    return m_scripts.count(script) ? ISMINE_SPENDABLE : ISMINE_NO;
+}
+
+void PQScriptPubKeyMan::MarkUnusedAddresses(const CScript& script)
+{
+    LOCK(cs_pq);
+    const auto it = m_scripts.find(script);
+    if (it == m_scripts.end()) return;
+    const uint32_t account = it->second.first;
+    const uint32_t index = it->second.second;
+    if (index >= m_next[account] && index < MAX_INDEX) {
+        if (!WalletBatch(m_storage.GetDatabase()).WritePQNextIndex(account, index + 1)) {
+            // Keep going with the in-memory value: it still prevents reuse until the next restart.
+            LogPrintf("ERROR: could not record that post-quantum address %u/%u was used.\n", account, index);
+        }
+        m_next[account] = index + 1;
+        TopUp();
+    }
+}
+
+bool PQScriptPubKeyMan::CanGetAddresses(bool internal) const
+{
+    LOCK(cs_pq);
+    const uint32_t account = internal ? ACCOUNT_CHANGE : ACCOUNT_RECEIVE;
+    return m_keys.count(KeyId(account, m_next[account])) > 0;
+}
+
+unsigned int PQScriptPubKeyMan::GetKeyPoolSize() const
+{
+    LOCK(cs_pq);
+    unsigned int n{0};
+    for (const auto& key : m_keys) {
+        if (key.first.second >= m_next[key.first.first]) ++n;
+    }
+    return n;
+}
+
+int64_t PQScriptPubKeyMan::GetTimeFirstKey() const
+{
+    return HasAnyState() ? 0 : std::numeric_limits<int64_t>::max();
+}
+
+uint32_t PQScriptPubKeyMan::GetNextIndex(uint32_t account) const
+{
+    LOCK(cs_pq);
+    return account < 2 ? m_next[account] : 0;
+}
+
+std::unique_ptr<SigningProvider> PQScriptPubKeyMan::GetSolvingProvider(const CScript& script) const
+{
+    // There is nothing for the classical signing code to solve. A non-null provider only tells the
+    // wallet that this output is ours; sizes and signatures are handled by the P2MR-specific code.
+    if (IsMine(script) == ISMINE_NO) return nullptr;
+    return MakeUnique<FlatSigningProvider>();
+}
+
+bool PQScriptPubKeyMan::CanProvide(const CScript& script, SignatureData&)
+{
+    return IsMine(script) != ISMINE_NO;
+}
+
+std::set<CScript> PQScriptPubKeyMan::GetScriptPubKeys() const
+{
+    LOCK(cs_pq);
+    std::set<CScript> result;
+    for (const auto& entry : m_scripts) result.insert(entry.first);
+    return result;
+}
+
+int PQScriptPubKeyMan::SignInputs(CMutableTransaction& tx, const std::vector<CTxOut>& spent_outputs, std::map<int, std::string>& input_errors) const
+{
+    LOCK(cs_pq);
+    if (spent_outputs.size() != tx.vin.size()) return 0;
+    CKeyingMaterial secret;
+    bool have_secret = false;
+    int n_signed{0};
+    for (unsigned int i = 0; i < tx.vin.size(); ++i) {
+        const auto it = m_scripts.find(spent_outputs[i].scriptPubKey);
+        if (it == m_scripts.end()) continue;
+        if (!have_secret) {
+            if (!GetSecret(secret)) {
+                input_errors[i] = "The wallet is locked: cannot sign the post-quantum input";
+                continue;
+            }
+            have_secret = true;
+        }
+        slhdsa::SecretKey sk;
+        slhdsa::PublicKey pk;
+        // The derived key must be the one the address was built from (guards against a corrupt record).
+        const bool ok = p2mr::DeriveKey(secret, it->second.first, it->second.second, sk, pk) &&
+                        pk == m_keys.at(it->second) && p2mr::SignInput(tx, i, spent_outputs, sk);
+        memory_cleanse(sk.data(), sk.size());
+        if (ok) {
+            ++n_signed;
+            input_errors.erase(i);
+        } else {
+            input_errors[i] = "Could not sign the post-quantum input";
+        }
+    }
+    return n_signed;
+}
+
+bool PQScriptPubKeyMan::CheckDecryptionKey(const CKeyingMaterial& master_key, bool)
+{
+    LOCK(cs_pq);
+    if (!m_secret.empty()) return false; // an unencrypted secret in a wallet that is being unlocked
+    if (m_crypted_secret.empty()) return true; // nothing to decrypt
+    CKeyingMaterial secret;
+    if (!DecryptSecret(master_key, m_crypted_secret, SecretIV(), secret) || secret.size() != SECRET_SIZE) return false;
+    // Cheap check once the key is known to be right: the ciphertext must still decrypt.
+    if (m_decryption_checked) return true;
+    slhdsa::SecretKey sk;
+    slhdsa::PublicKey pk;
+    if (!p2mr::DeriveKey(secret, ACCOUNT_RECEIVE, 0, sk, pk)) return false;
+    memory_cleanse(sk.data(), sk.size());
+    if (pk != m_check_pubkey) return false;
+    m_decryption_checked = true;
+    return true;
+}
+
+bool PQScriptPubKeyMan::Encrypt(const CKeyingMaterial& master_key, WalletBatch* batch)
+{
+    LOCK(cs_pq);
+    if (!m_crypted_secret.empty()) return false;
+    if (m_secret.empty()) return true; // not set up yet: nothing to encrypt
+    std::vector<unsigned char> crypted;
+    if (!EncryptSecret(master_key, m_secret, SecretIV(), crypted)) return false;
+    if (!batch->WritePQCryptedSecret(crypted)) return false;
+    m_crypted_secret = std::move(crypted);
+    CKeyingMaterial().swap(m_secret); // release (and thereby cleanse) the plaintext buffer, not just empty it
+    m_decryption_checked = true;
+    return true;
+}
+
+bool PQScriptPubKeyMan::LoadSecret(const std::vector<unsigned char>& secret)
+{
+    LOCK(cs_pq);
+    if (secret.size() != SECRET_SIZE) return false;
+    m_secret.assign(secret.begin(), secret.end());
+    return true;
+}
+
+bool PQScriptPubKeyMan::LoadCryptedSecret(const std::vector<unsigned char>& crypted_secret)
+{
+    LOCK(cs_pq);
+    if (crypted_secret.empty()) return false;
+    m_crypted_secret = crypted_secret;
+    return true;
+}
+
+bool PQScriptPubKeyMan::LoadCheckPubKey(const std::vector<unsigned char>& pubkey)
+{
+    LOCK(cs_pq);
+    if (pubkey.size() != slhdsa::PUBLIC_KEY_SIZE) return false;
+    m_check_pubkey = ToPubKey(pubkey);
+    m_have_check_pubkey = true;
+    return true;
+}
+
+bool PQScriptPubKeyMan::LoadKey(uint32_t account, uint32_t index, const std::vector<unsigned char>& pubkey)
+{
+    LOCK(cs_pq);
+    if (account > ACCOUNT_CHANGE || pubkey.size() != slhdsa::PUBLIC_KEY_SIZE) return false;
+    AddKey(account, index, ToPubKey(pubkey));
+    return true;
+}
+
+bool PQScriptPubKeyMan::LoadNextIndex(uint32_t account, uint32_t next)
+{
+    LOCK(cs_pq);
+    if (account > ACCOUNT_CHANGE) return false;
+    m_next[account] = next;
+    return true;
+}

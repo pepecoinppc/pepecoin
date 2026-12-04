@@ -118,6 +118,8 @@ struct FeeCalculation;
 enum class FeeEstimateMode;
 class ReserveDestination;
 
+class PQScriptPubKeyMan;
+
 //! Default for -addresstype
 constexpr OutputType DEFAULT_ADDRESS_TYPE{OutputType::LEGACY};
 
@@ -126,7 +128,8 @@ static constexpr uint64_t KNOWN_WALLET_FLAGS =
     |   WALLET_FLAG_BLANK_WALLET
     |   WALLET_FLAG_KEY_ORIGIN_METADATA
     |   WALLET_FLAG_DISABLE_PRIVATE_KEYS
-    |   WALLET_FLAG_DESCRIPTORS;
+    |   WALLET_FLAG_DESCRIPTORS
+    |   WALLET_FLAG_PQ_KEYS;
 
 static constexpr uint64_t MUTABLE_WALLET_FLAGS =
         WALLET_FLAG_AVOID_REUSE;
@@ -137,6 +140,7 @@ static const std::map<std::string,WalletFlags> WALLET_FLAG_MAP{
     {"key_origin_metadata", WALLET_FLAG_KEY_ORIGIN_METADATA},
     {"disable_private_keys", WALLET_FLAG_DISABLE_PRIVATE_KEYS},
     {"descriptor_wallet", WALLET_FLAG_DESCRIPTORS},
+    {"pq_keys", WALLET_FLAG_PQ_KEYS},
 };
 
 extern const std::map<uint64_t,std::string> WALLET_FLAG_CAVEATS;
@@ -1232,6 +1236,30 @@ public:
     ScriptPubKeyMan* GetScriptPubKeyMan(const CScript& script) const;
     //! Get the ScriptPubKeyMan by id
     ScriptPubKeyMan* GetScriptPubKeyMan(const uint256& id) const;
+
+    //! Post-quantum keys (P2MR + SLH-DSA). There is at most one manager per wallet, in legacy and in
+    //! descriptor wallets alike. Returns nullptr if the wallet has none (yet).
+    PQScriptPubKeyMan* GetPQScriptPubKeyMan() const;
+    //! Used while loading: returns the manager, creating an empty one if needed.
+    PQScriptPubKeyMan& LoadPQScriptPubKeyMan();
+    //! Returns the manager, generating the post-quantum secret if the wallet has none.
+    //! Fails (nullptr, with error set) for wallets without private keys and while the wallet is locked.
+    PQScriptPubKeyMan* GetOrCreatePQScriptPubKeyMan(std::string& error);
+    //! True if the wallet has a manager other than the post-quantum one.
+    bool HasClassicalScriptPubKeyMan() const;
+    //! True if the next block is at or after PQHeight: new receive and change addresses must be P2MR.
+    bool IsPQActive() const EXCLUSIVE_LOCKS_REQUIRED(cs_wallet);
+    //! True if the next block is at or after PQPhaseAHeight: every new output must be P2MR.
+    bool IsPQPhaseA() const EXCLUSIVE_LOCKS_REQUIRED(cs_wallet);
+    //! True if the next block is at or after PQECOffHeight: only P2MR outputs can still be spent.
+    bool IsPQECOff() const EXCLUSIVE_LOCKS_REQUIRED(cs_wallet);
+    //! A new post-quantum (P2MR) receiving address, at any height.
+    bool GetNewPQDestination(const std::string& label, CTxDestination& dest, std::string& error);
+    //! Sign the wallet's P2MR inputs and check every input. Returns true if the transaction is complete.
+    bool SignPQInputs(CMutableTransaction& tx, const std::map<COutPoint, Coin>& coins, int sighash, std::map<int, std::string>& input_errors) const EXCLUSIVE_LOCKS_REQUIRED(cs_wallet);
+    //! Check the outputs of a transaction this wallet is about to hand out against the post-quantum stage
+    //! of the next block. Returns false, with error set, if they are not acceptable.
+    bool CheckPQOutputRules(const std::vector<CTxOut>& vout, bilingual_str& error) const EXCLUSIVE_LOCKS_REQUIRED(cs_wallet);
 
     //! Get all of the ScriptPubKeyMans for a script given additional information in sigdata (populated by e.g. a psbt)
     std::set<ScriptPubKeyMan*> GetScriptPubKeyMans(const CScript& script, SignatureData& sigdata) const;

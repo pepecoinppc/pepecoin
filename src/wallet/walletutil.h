@@ -60,6 +60,10 @@ enum WalletFlags : uint64_t {
 
     //! Indicate that this wallet supports DescriptorScriptPubKeyMan
     WALLET_FLAG_DESCRIPTORS = (1ULL << 34),
+
+    //! The wallet holds post-quantum (P2MR + SLH-DSA) keys. In the upper section, so software that
+    //! does not know about them refuses to open the wallet instead of ignoring them.
+    WALLET_FLAG_PQ_KEYS = (1ULL << 36),
 };
 
 //! Get the path of the wallet directory.

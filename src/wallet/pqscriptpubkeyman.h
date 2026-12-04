@@ -1,0 +1,118 @@
+// Copyright (c) 2026 The Pepecoin developers
+// Copyright (c) 2026 The Pepecoin developers
+// Distributed under the MIT software license, see the accompanying
+// file COPYING or http://www.opensource.org/licenses/mit-license.php.
+
+#ifndef BITCOIN_WALLET_PQSCRIPTPUBKEYMAN_H
+#define BITCOIN_WALLET_PQSCRIPTPUBKEYMAN_H
+
+#include <crypto/slhdsa.h>
+#include <script/p2mr.h>
+#include <wallet/scriptpubkeyman.h>
+
+#include <map>
+#include <set>
+#include <string>
+#include <utility>
+#include <vector>
+
+/** Keys and addresses for single-key post-quantum (P2MR + SLH-DSA) outputs.
+ *
+ *  One 32-byte secret per wallet, generated from fresh entropy (it is NOT derived from the HD seed, so a
+ *  wallet backup made before this manager was created does not contain it). Keys are derived with
+ *  p2mr::DeriveKey(secret, account, index): account 0 for receiving, account 1 for change.
+ *
+ *  The public key of every derived index is stored, so addresses can be recognised and handed out while
+ *  the wallet is locked. Deriving new keys and signing need the secret.
+ *
+ *  The manager works the same way in legacy and in descriptor wallets. It is registered in the wallet's
+ *  list of managers under ManagerID(), but it is never the "active" manager of an output type.
+ */
+class PQScriptPubKeyMan : public ScriptPubKeyMan
+{
+public:
+    //! Number of unused keys kept derived ahead of the next index, per account.
+    static const uint32_t LOOKAHEAD;
+    static const uint32_t ACCOUNT_RECEIVE;
+    static const uint32_t ACCOUNT_CHANGE;
+
+    explicit PQScriptPubKeyMan(WalletStorage& storage) : ScriptPubKeyMan(storage) {}
+
+    //! The id under which the (single) manager is registered in the wallet.
+    static uint256 ManagerID();
+
+    //! Create the secret and the first keys, in one database transaction. Fails if the wallet is locked or
+    //! if ANY post-quantum record already exists: an existing secret is never replaced, even with force.
+    bool SetupGeneration(bool force = false) override;
+    bool IsSetUp() const;
+    //! True if any post-quantum record was loaded or created (complete or not).
+    bool HasAnyState() const;
+    //! Check the loaded records for consistency. Returns an error description, or an empty string if they
+    //! are complete (or if there are none at all).
+    std::string ValidateLoadedState() const;
+
+    bool GetNewDestination(const OutputType type, CTxDestination& dest, std::string& error) override;
+    bool GetReservedDestination(const OutputType type, bool internal, CTxDestination& address, int64_t& index, CKeyPool& keypool) override;
+    isminetype IsMine(const CScript& script) const override;
+    bool CheckDecryptionKey(const CKeyingMaterial& master_key, bool accept_no_keys = false) override;
+    bool Encrypt(const CKeyingMaterial& master_key, WalletBatch* batch) override;
+    bool TopUp(unsigned int size = 0) override;
+    void MarkUnusedAddresses(const CScript& script) override;
+    bool CanGetAddresses(bool internal = false) const override;
+    bool HavePrivateKeys() const override { return IsSetUp(); }
+    unsigned int GetKeyPoolSize() const override;
+    //! The creation time of the secret is not recorded, so a rescan cannot skip any block for these keys.
+    //! A manager without records has nothing to look for.
+    int64_t GetTimeFirstKey() const override;
+    std::unique_ptr<SigningProvider> GetSolvingProvider(const CScript& script) const override;
+    bool CanProvide(const CScript& script, SignatureData& sigdata) override;
+    //! PSBT signing of P2MR inputs is not implemented. Contribute nothing, and do not fail: the wallet asks
+    //! every manager, also for transactions that have no post-quantum input.
+    TransactionError FillPSBT(PartiallySignedTransaction&, int = 1 /* SIGHASH_ALL */, bool = true, bool = false, int* n_signed = nullptr) const override
+    {
+        if (n_signed) *n_signed = 0;
+        return TransactionError::OK;
+    }
+    uint256 GetID() const override { return ManagerID(); }
+    std::set<CScript> GetScriptPubKeys() const;
+
+    /** Sign every input of tx that spends one of this manager's outputs. spent_outputs holds the previous
+     *  output of every input. Returns the number of inputs signed; failures are reported in input_errors. */
+    int SignInputs(CMutableTransaction& tx, const std::vector<CTxOut>& spent_outputs, std::map<int, std::string>& input_errors) const;
+
+    //! Next index that will be handed out for an account.
+    uint32_t GetNextIndex(uint32_t account) const;
+
+    // Loading from the wallet database.
+    bool LoadSecret(const std::vector<unsigned char>& secret);
+    bool LoadCryptedSecret(const std::vector<unsigned char>& crypted_secret);
+    bool LoadCheckPubKey(const std::vector<unsigned char>& pubkey);
+    bool LoadKey(uint32_t account, uint32_t index, const std::vector<unsigned char>& pubkey);
+    bool LoadNextIndex(uint32_t account, uint32_t next);
+
+private:
+    typedef std::pair<uint32_t, uint32_t> KeyId; //!< (account, index)
+
+    mutable RecursiveMutex cs_pq;
+    CKeyingMaterial m_secret GUARDED_BY(cs_pq);                    //!< plaintext secret (unencrypted wallets)
+    std::vector<unsigned char> m_crypted_secret GUARDED_BY(cs_pq); //!< encrypted secret (encrypted wallets)
+    slhdsa::PublicKey m_check_pubkey GUARDED_BY(cs_pq){};          //!< public key of (0, 0): identifies the secret
+    bool m_have_check_pubkey GUARDED_BY(cs_pq){false};
+    bool m_decryption_checked GUARDED_BY(cs_pq){false};
+    //! Whether the stored public keys that have not been handed out yet were re-derived and compared.
+    bool m_unissued_keys_verified GUARDED_BY(cs_pq){false};
+    std::map<KeyId, slhdsa::PublicKey> m_keys GUARDED_BY(cs_pq);
+    std::map<CScript, KeyId> m_scripts GUARDED_BY(cs_pq);
+    uint32_t m_next[2] GUARDED_BY(cs_pq){0, 0};
+
+    uint256 SecretIV() const EXCLUSIVE_LOCKS_REQUIRED(cs_pq);
+    bool GetSecret(CKeyingMaterial& secret) const EXCLUSIVE_LOCKS_REQUIRED(cs_pq);
+    void AddKey(uint32_t account, uint32_t index, const slhdsa::PublicKey& pubkey) EXCLUSIVE_LOCKS_REQUIRED(cs_pq);
+    //! Re-derive the check key and every stored key that has not been handed out yet, and replace any that
+    //! does not match (a corrupted record must never become an address). Returns false if the secret
+    //! itself does not match the check key.
+    bool VerifyUnissuedKeys(const CKeyingMaterial& secret, WalletBatch& batch) EXCLUSIVE_LOCKS_REQUIRED(cs_pq);
+    bool NextDestination(uint32_t account, CTxDestination& dest, std::string& error, uint32_t* index_out = nullptr) EXCLUSIVE_LOCKS_REQUIRED(cs_pq);
+};
+
+#endif // BITCOIN_WALLET_PQSCRIPTPUBKEYMAN_H

@@ -260,6 +260,7 @@ BITCOIN_CORE_H = \
   wallet/load.h \
   wallet/rpcwallet.h \
   wallet/salvage.h \
+  wallet/pqscriptpubkeyman.h \
   wallet/scriptpubkeyman.h \
   wallet/sqlite.h \
   wallet/wallet.h \
@@ -375,6 +376,7 @@ libbitcoin_wallet_a_SOURCES = \
   wallet/rpcdump.cpp \
   wallet/rpcwallet.cpp \
   wallet/salvage.cpp \
+  wallet/pqscriptpubkeyman.cpp \
   wallet/scriptpubkeyman.cpp \
   wallet/wallet.cpp \
   wallet/walletdb.cpp \
