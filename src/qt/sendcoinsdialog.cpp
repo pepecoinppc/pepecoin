@@ -591,12 +591,11 @@ void SendCoinsDialog::pasteEntry(const SendCoinsRecipient &rv)
     updateTabsAndLabels();
 }
 
-int SendCoinsDialog::prepareMigration(const QString& address, int max_inputs)
+// Classical coins that can be spent now (immature block rewards are not listed).
+static std::vector<std::pair<CAmount, COutPoint>> ClassicalCoins(WalletModel* model)
 {
-    if (!model) return 0;
-    clear();
-
     std::vector<std::pair<CAmount, COutPoint>> classical;
+    if (!model) return classical;
     for (const auto& group : model->wallet().listCoins()) {
         for (const auto& coin : group.second) {
             const interfaces::WalletTxOut& out = std::get<1>(coin);
@@ -604,6 +603,20 @@ int SendCoinsDialog::prepareMigration(const QString& address, int max_inputs)
             classical.emplace_back(out.txout.nValue, std::get<0>(coin));
         }
     }
+    return classical;
+}
+
+int SendCoinsDialog::migratableCoins() const
+{
+    return static_cast<int>(ClassicalCoins(model).size());
+}
+
+int SendCoinsDialog::prepareMigration(const QString& address, int max_inputs)
+{
+    if (!model) return 0;
+    clear();
+
+    std::vector<std::pair<CAmount, COutPoint>> classical = ClassicalCoins(model);
     // Largest first: if they do not all fit, the first payment moves the most value.
     std::sort(classical.begin(), classical.end(), [](const std::pair<CAmount, COutPoint>& a, const std::pair<CAmount, COutPoint>& b) { return a.first > b.first; });
 

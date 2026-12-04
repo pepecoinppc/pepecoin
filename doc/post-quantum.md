@@ -1,0 +1,147 @@
+# Post-quantum upgrade
+
+This document is for node operators, miners, pools, exchanges and wallet
+developers. It describes what the post-quantum upgrade changes, when, and what
+each of them has to do.
+
+**Status: no activation heights are set on mainnet or testnet.** Until they
+are, nothing described here is in force and the node behaves as before.
+
+## Summary
+
+Pepecoin's classical addresses are protected by secp256k1 (ECDSA) signatures,
+which a large enough quantum computer could forge. The upgrade adds an output
+type protected by a hash-based signature and then, in announced stages, retires
+the classical ones.
+
+| | |
+|---|---|
+| Output type | Pay-to-Merkle-Root (BIP 360), witness version 2, 32-byte program |
+| Address | bech32m, starts with `pep1z` (mainnet), `tpep1z` (testnet), `rpep1z` (regtest) |
+| Signature | SLH-DSA-SHA2-128s (FIPS 205), 7,856 bytes, in the witness |
+| Leaf version | `0xc4` |
+| Sighash | `SIGHASH_DEFAULT` only |
+| Requires | SegWit active |
+
+There is no MimbleWimble extension block and none is planned.
+
+## The three stages
+
+All three are block heights. Each rule applies to the block at that height and
+to every block after it.
+
+1. **Activation (`pq`).** Post-quantum addresses become valid. Wallets hand
+   out post-quantum addresses for new payments. Classical addresses keep
+   working. Paying a post-quantum address before this height is refused by the
+   wallet, because until then anyone could spend such an output.
+2. **Phase A (`pq_phase_a`).** Every new output must be post-quantum (or
+   unspendable, such as `OP_RETURN`). This includes the block reward. Classical
+   coins can still be spent, but only to post-quantum addresses.
+3. **Classical switch-off (`pq_ec_off`).** Every secp256k1 signature check
+   fails. Coins still held in classical addresses can no longer be spent: they
+   are **frozen**. They are not destroyed and not moved, and their keys remain
+   in the owner's wallet. There is no recovery mechanism today and none is
+   promised.
+
+The switch-off is always at least the coinbase maturity (240 blocks) plus 1,440
+blocks after Phase A, and the node refuses to start with a schedule that does
+not respect this. The last classical block reward is the one just before
+Phase A, so every mined coin matures and can be migrated before the
+switch-off.
+
+`getblockchaininfo` reports the three stages under `softforks` (`pq`,
+`pq_phase_a`, `pq_ec_off`) with their heights and whether each is active, once
+heights are set.
+
+The mempool is emptied at each stage boundary, because transactions accepted
+under the previous rules may be invalid under the new ones. Wallets rebroadcast
+what is still valid.
+
+## Wallet users
+
+- After activation, **move your coins to a post-quantum address of your own
+  wallet before the classical switch-off.** In the graphical wallet the
+  Overview page shows how much is still in classical addresses, how many
+  blocks are left, and a "Migrate now" link that prepares the payment. On the
+  command line, `getnewaddress` returns a post-quantum address after
+  activation (`getnewaddress "" p2mr` asks for one explicitly) and
+  `sendtoaddress` works as usual.
+- **Make a new backup of the wallet file after the first post-quantum address
+  is created.** Post-quantum keys are not derived from the wallet's HD seed
+  and are not in older backups. A backup made before that moment cannot
+  recover post-quantum coins. `getwalletinfo` reports `pq_keys: true` once the
+  wallet holds such keys.
+- An encrypted wallet has to be unlocked to derive post-quantum keys. It
+  keeps a pool of them, so it asks only when the pool is empty.
+- `getbalances` reports, under `mine`, once the upgrade is active:
+  `classical` (still to migrate), `classical_immature` (the part that is newly
+  mined and cannot be moved yet), `frozen` (after the switch-off),
+  `classical_switchoff_height` and `classical_blocks_left`.
+- Post-quantum signatures are large. A transaction pays for about 2,000
+  virtual bytes per post-quantum input, so consolidate when fees are low and
+  avoid creating many small outputs.
+- Watch-only wallets and wallets without private keys cannot create
+  post-quantum addresses.
+
+## Miners and pools
+
+- **Before Phase A, switch the payout to a post-quantum address.** From Phase A
+  a block whose coinbase pays a classical script is invalid
+  (`pq-output-not-p2mr`).
+- `getblocktemplate` needs no change on the node side; the pool builds the
+  coinbase and must pay to a post-quantum script from Phase A.
+- `getauxblock` / `createauxblock` follow the stage of the block being built:
+  the wallet payout is classical before activation and post-quantum from
+  activation on. `createauxblock` accepts a post-quantum payout address once
+  the upgrade is active for the next block.
+- Merge mining (AuxPoW, chain ID 74) is unchanged. The parent chain's coinbase
+  is not affected by these rules.
+- Block weight limits are unchanged. Post-quantum witnesses are large, so a
+  block holds fewer post-quantum spends than classical ones.
+
+## Exchanges and services
+
+- Upgrade nodes before activation. A node that does not know the rules will
+  follow an invalid chain once a rule it does not enforce is broken.
+- Support bech32m addresses with witness version 2 for withdrawals after
+  activation; from Phase A withdrawals can only go to such addresses.
+- Generate new deposit addresses after activation (they will be
+  post-quantum), and migrate hot and cold wallet balances before the
+  switch-off. Cold storage needs the most lead time.
+- Back up wallet files again after post-quantum keys are created.
+- PSBT workflows are supported for post-quantum inputs when the wallet that
+  signs holds the key and the PSBT carries the UTXO of every input.
+- `decodescript` and `decoderawtransaction` report the output type
+  `witness_v2_p2mr`.
+
+## Relay policy
+
+A post-quantum spend is non-standard, and not relayed, if it has an annex, a
+tree of depth 0, or (for script leaves) a stack item larger than 80 bytes.
+Unknown leaf versions are not relayed.
+
+## Testing on regtest
+
+Heights can be set only on regtest:
+
+```
+pepecoind -regtest -pqheight=300 -pqphaseadelay=20 -pqecoffdelay=300
+```
+
+`-pqphaseadelay` and `-pqecoffdelay` are counted from `-pqheight` and default
+to 10,080 and 40,320 blocks (one week and four weeks of one-minute blocks).
+The functional tests `feature_pq_wallet.py`, `feature_pq_edge.py` and
+`feature_pq_psbt.py` exercise the full life cycle.
+
+## Before mainnet activation
+
+These are the conditions the project set for itself; none of them is met by
+the code alone.
+
+- SegWit activation height chosen and announced (the upgrade cannot activate
+  before it).
+- A public testnet run through all three stages.
+- An independent review of the consensus and cryptography code.
+- Activation heights announced with enough notice for exchanges, pools and
+  holders of cold storage. The stage delays above are the minimum the node
+  accepts, not a recommendation.

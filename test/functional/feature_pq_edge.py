@@ -52,6 +52,11 @@ class PQEdgeTest(BitcoinTestFramework):
         node.generatetoaddress(PQ_HEIGHT - 1, legacy)  # 299: the next block is the first post-quantum one
         pq = node.getnewaddress()
         assert pq.startswith(P2MR_PREFIX)
+        self.log.info("getblockchaininfo reports the three stages, each active once the next block is under its rule")
+        forks = node.getblockchaininfo()["softforks"]
+        assert_equal(forks["pq"], {"type": "buried", "active": True, "height": PQ_HEIGHT})
+        assert_equal(forks["pq_phase_a"], {"type": "buried", "active": False, "height": PHASE_A})
+        assert_equal(forks["pq_ec_off"], {"type": "buried", "active": False, "height": EC_OFF})
         utxos = sorted(node.listunspent(), key=lambda u: u["confirmations"], reverse=True)
 
         self.log.info("Reorganisation across PQHeight")

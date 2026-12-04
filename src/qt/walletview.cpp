@@ -188,6 +188,12 @@ void WalletView::gotoSendCoinsPage(QString addr)
 void WalletView::migrateToPostQuantum()
 {
     if (!walletModel) return;
+    if (sendCoinsPage->migratableCoins() == 0) {
+        // Nothing to move yet: say so instead of creating keys and showing an empty payment.
+        QMessageBox::information(this, tr("Migrate to post-quantum addresses"),
+            tr("None of this wallet's classical coins can be moved right now. Newly mined coins can be moved once they mature, and unconfirmed coins once they confirm. Try again then."));
+        return;
+    }
     const auto answer = QMessageBox::question(this, tr("Migrate to post-quantum addresses"),
         tr("This prepares a payment of this wallet's classical coins to a new post-quantum address of this same wallet. "
            "You can review it on the Send page before anything is sent, and you pay only the network fee.\n\n"
@@ -204,9 +210,9 @@ void WalletView::migrateToPostQuantum()
     const int left = sendCoinsPage->prepareMigration(address);
     Q_EMIT sendPageRequested();
     if (left > 0) {
-        Q_EMIT message(tr("Migrate to post-quantum addresses"),
-            tr("This wallet has more classical coins than fit in one payment. This payment moves the largest ones; %n coin(s) are left. Send it, then use \"Migrate now\" again until none are left.", "", left),
-            CClientUIInterface::MSG_INFORMATION);
+        // A dialog, not a notification: this must not be missed.
+        QMessageBox::information(this, tr("Migrate to post-quantum addresses"),
+            tr("This wallet has more classical coins than fit in one payment. This payment moves the largest ones; %n coin(s) are left. Send it, then use \"Migrate now\" again until none are left.", "", left));
     }
 }
 

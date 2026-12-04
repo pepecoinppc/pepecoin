@@ -130,6 +130,7 @@ FUZZ_TARGETS = \
   test/fuzz/script_descriptor_cache \
   test/fuzz/script_deserialize \
   test/fuzz/script_flags \
+  test/fuzz/p2mr \
   test/fuzz/script_interpreter \
   test/fuzz/script_assets_test_minimizer \
   test/fuzz/script_ops \
@@ -1102,6 +1103,12 @@ test_fuzz_script_flags_CXXFLAGS = $(AM_CXXFLAGS) $(PIE_FLAGS)
 test_fuzz_script_flags_LDADD = $(FUZZ_SUITE_LD_COMMON)
 test_fuzz_script_flags_LDFLAGS = $(FUZZ_SUITE_LDFLAGS_COMMON)
 test_fuzz_script_flags_SOURCES = test/fuzz/script_flags.cpp
+
+test_fuzz_p2mr_CPPFLAGS = $(AM_CPPFLAGS) $(BITCOIN_INCLUDES)
+test_fuzz_p2mr_CXXFLAGS = $(AM_CXXFLAGS) $(PIE_FLAGS)
+test_fuzz_p2mr_LDADD = $(FUZZ_SUITE_LD_COMMON)
+test_fuzz_p2mr_LDFLAGS = $(FUZZ_SUITE_LDFLAGS_COMMON)
+test_fuzz_p2mr_SOURCES = test/fuzz/p2mr.cpp
 
 test_fuzz_script_interpreter_CPPFLAGS = $(AM_CPPFLAGS) $(BITCOIN_INCLUDES)
 test_fuzz_script_interpreter_CXXFLAGS = $(AM_CXXFLAGS) $(PIE_FLAGS)

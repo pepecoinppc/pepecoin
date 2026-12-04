@@ -371,8 +371,16 @@ BOOST_FIXTURE_TEST_CASE(pq_reorg_purges_mempool, PQChainSetup)
 BOOST_AUTO_TEST_CASE(pq_schedule_sanity)
 {
     Consensus::Params p;
+    p.SegwitHeight = std::numeric_limits<int>::max();
     BOOST_CHECK(p.IsPQScheduleSane(COINBASE_MATURITY)); // disabled
     p.PQHeight = 1000;
+    p.PQPhaseAHeight = 20000;
+    p.PQECOffHeight = 50000;
+    BOOST_CHECK(!p.IsPQScheduleSane(COINBASE_MATURITY)); // segwit not active: P2MR would be anyone-can-spend
+    p.SegwitHeight = 1001;
+    BOOST_CHECK(!p.IsPQScheduleSane(COINBASE_MATURITY));
+    p.SegwitHeight = 1000;
+    BOOST_CHECK(p.IsPQScheduleSane(COINBASE_MATURITY));
     p.PQPhaseAHeight = 2000;
     const int min_gap = COINBASE_MATURITY + int{Consensus::Params::PQ_MIN_BLOCKS_AFTER_MATURITY};
     p.PQECOffHeight = 2000 + min_gap;

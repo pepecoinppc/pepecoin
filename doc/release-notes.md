@@ -1,109 +1,79 @@
-0.21.2rc2 Release Notes
-====================
+Pepecoin Core 1.3.0 Release Notes (draft)
+==========================================
 
-Bitcoin Core version 0.21.2rc2 is now available from:
-
-  <https://bitcoincore.org/bin/bitcoin-core-0.21.2/test.rc2/>
-
-This minor release includes various bug fixes and performance
-improvements, as well as updated translations.
+This is a draft for a version that has not been released. Nothing in it is
+dated, and no activation heights are set.
 
 Please report bugs using the issue tracker at GitHub:
 
-  <https://github.com/bitcoin/bitcoin/issues>
-
-To receive security and update notifications, please subscribe to:
-
-  <https://bitcoincore.org/en/list/announcements/join/>
+  <https://github.com/pepecoinppc/pepecoin/issues>
 
 How to Upgrade
 ==============
 
-If you are running an older version, shut it down. Wait until it has completely
-shut down (which might take a few minutes in some cases), then run the
-installer (on Windows) or just copy over `/Applications/Bitcoin-Qt` (on Mac)
-or `bitcoind`/`bitcoin-qt` (on Linux).
+Shut down the old version and wait until it has completely stopped, then run
+the new one. Back up your wallet file first.
 
-Upgrading directly from a version of Bitcoin Core that has reached its EOL is
-possible, but it might take some time if the data directory needs to be migrated. Old
-wallet versions of Bitcoin Core are generally supported.
+This version moves Pepecoin Core from the Dogecoin Core 1.14 codebase to the
+Dogecoin Core 1.21 codebase. The chain, the consensus rules in force today and
+the coins are the same.
 
-Compatibility
-==============
+**To be confirmed before release:** whether a 1.2.x data directory is upgraded
+in place or needs `-reindex` (or a fresh sync), and the downgrade path. This
+has not been validated against a mainnet data directory yet. Wallets that
+create post-quantum keys, and descriptor wallets, cannot be opened by 1.2.x.
 
-Bitcoin Core is supported and extensively tested on operating systems
-using the Linux kernel, macOS 10.12+, and Windows 7 and newer.  Bitcoin
-Core should also work on most other Unix-like systems but is not as
-frequently tested on them.  It is not recommended to use Bitcoin Core on
-unsupported systems.
+Notable changes
+===============
 
-From Bitcoin Core 0.20.0 onwards, macOS versions earlier than 10.12 are no
-longer supported. Additionally, Bitcoin Core does not yet change appearance
-when macOS "dark mode" is activated.
+New codebase
+------------
 
+- Descriptor wallets, multiple wallets loaded at once, PSBT, and the wallet
+  tool, as in Dogecoin Core 1.21.
+- Newer P2P, validation and RPC code, with the upstream fixes made since the
+  1.14 codebase.
+- The smallest unit is named ribbit (1 PEPE = 100,000,000 ribbit).
 
-0.21.2rc2 change log
+Post-quantum upgrade (not activated)
+------------------------------------
+
+The code for a staged move to post-quantum signatures is included and is
+disabled on mainnet and testnet: no activation heights are set. See
+[doc/post-quantum.md](post-quantum.md) for the rules and for what miners,
+pools, exchanges and wallet users will have to do once heights are announced.
+
+- New output type: Pay-to-Merkle-Root (BIP 360, witness version 2) with an
+  SLH-DSA-SHA2-128s (FIPS 205) signature leaf.
+- Three height-activated stages: post-quantum addresses valid; new outputs
+  must be post-quantum; classical signatures switched off, which freezes
+  coins still in classical addresses.
+- Wallet: post-quantum addresses and signing for legacy and descriptor
+  wallets, PSBT signing of post-quantum inputs, and balances for classical and
+  frozen coins. **Post-quantum keys are not derived from the HD seed: back up
+  the wallet file again after the first post-quantum address is created.**
+- GUI: a notice on the Overview page with the amount still in classical
+  addresses and the blocks left, a "Migrate now" action, and a "Frozen" line
+  after the switch-off.
+
+RPC changes
+-----------
+
+- `getblockchaininfo`: `softforks` reports `pq`, `pq_phase_a` and `pq_ec_off`
+  once heights are set.
+- `getbalances`: `classical`, `classical_immature`, `frozen`,
+  `classical_switchoff_height` and `classical_blocks_left` under `mine`, once
+  the upgrade is active.
+- `getwalletinfo`: `pq_keys`.
+- `getnewaddress`: address type `p2mr`.
+- `getauxblock` and `createauxblock` pay to a post-quantum address when the
+  stage of the block being built requires it.
+- Scripts of the new type are reported as `witness_v2_p2mr`.
+
+Known limitations
 =================
 
-### P2P protocol and network code
-
-- #21644 use NetPermissions::HasFlag() in CConnman::Bind() (jonatack)
-- #22569 Rate limit the processing of rumoured addresses (sipa)
-
-### Wallet
-
-- #21907 Do not iterate a directory if having an error while accessing it (hebasto)
-
-### RPC
-
-- #19361 Reset scantxoutset progress before inferring descriptors (prusnak)
-
-### Build System
-
-- #21932 depends: update Qt 5.9 source url (kittywhiskers)
-- #22017 Update Windows code signing certificate (achow101)
-- #22191 Use custom MacOS code signing tool (achow101)
-- #22713 Fix build with Boost 1.77.0 (sizeofvoid)
-
-### Tests and QA
-
-- #20182 Build with --enable-werror by default, and document exceptions (hebasto)
-- #20535 Fix intermittent feature_taproot issue (MarcoFalke)
-- #21663 Fix macOS brew install command (hebasto)
-- #22279 add missing ECCVerifyHandle to base_encode_decode (apoelstra)
-- #22730 Run fuzzer task for the master branch only (hebasto)
-
-### GUI
-
-- #277 Do not use QClipboard::Selection on Windows and macOS. (hebasto)
-- #280 Remove user input from URI error message (prayank23)
-- #365 Draw "eye" sign at the beginning of watch-only addresses (hebasto)
-
-### Miscellaneous
-
-- #22002 Fix crash when parsing command line with -noincludeconf=0 (MarcoFalke)
-- #22137 util: Properly handle -noincludeconf on command line (take 2) (MarcoFalke)
-
-
-Credits
-=======
-
-Thanks to everyone who directly contributed to this release:
-
-- Andrew Chow
-- Andrew Poelstra
-- fanquake
-- Hennadii Stepanov
-- Jon Atack
-- Kittywhiskers Van Gogh
-- Luke Dashjr
-- MarcoFalke
-- Pavol Rusnak
-- Pieter Wuille
-- prayank23
-- Rafael Sadowski
-- W. J. van der Laan
-
-
-As well as to everyone that helped with translations on
-[Transifex](https://www.transifex.com/bitcoin/bitcoin/).
+- SegWit is not active on mainnet. The post-quantum upgrade cannot activate
+  before it.
+- Coins frozen by the classical switch-off cannot be recovered under the
+  rules in this version.

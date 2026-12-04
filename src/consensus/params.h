@@ -91,10 +91,12 @@ struct Params {
      *  PQPhaseAHeight - 1. With this gap it matures and its owner still has a day to migrate it:
      *  no mined coin can be frozen while immature. */
     static constexpr int PQ_MIN_BLOCKS_AFTER_MATURITY{1440};
-    /** Whether the three heights are ordered and leave that gap. A disabled upgrade is sane. */
+    /** Whether the three heights are ordered, leave that gap, and come after segwit (P2MR is a witness
+     *  program: before segwit anyone could spend it). A disabled upgrade is sane. */
     bool IsPQScheduleSane(int coinbase_maturity) const
     {
         if (PQHeight == std::numeric_limits<int>::max()) return true;
+        if (PQHeight < SegwitHeight) return false;
         if (PQHeight > PQPhaseAHeight || PQPhaseAHeight > PQECOffHeight) return false;
         return int64_t{PQECOffHeight} - PQPhaseAHeight >= int64_t{coinbase_maturity} + PQ_MIN_BLOCKS_AFTER_MATURITY;
     }

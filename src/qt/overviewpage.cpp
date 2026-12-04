@@ -221,7 +221,7 @@ void OverviewPage::updatePQNotice()
     // Say it once, unprompted, the first time this wallet is seen with frozen coins.
     if (m_balances.frozen_balance > 0) {
         QSettings settings;
-        const QString key = "fFrozenCoinsNoticeShown/" + walletModel->getWalletName();
+        const QString key = "fFrozenCoinsNoticeShown/" + QString::fromStdString(Params().NetworkIDString()) + "/" + walletModel->getWalletName();
         if (!settings.value(key, false).toBool()) {
             settings.setValue(key, true);
             QTimer::singleShot(0, this, [this] { showPQExplanation(true); });
