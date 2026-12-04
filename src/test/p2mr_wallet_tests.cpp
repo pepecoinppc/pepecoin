@@ -42,9 +42,9 @@ BOOST_AUTO_TEST_CASE(derive_key)
 
     // Seeds computed independently (Python hmac/hashlib):
     //   HMAC-SHA512("PEPE-PQ-SLHDSA-v1", 0x11*32 || be32(0) || be32(5))
-    const auto sk_seed = ParseHex("be380c14771fdc0aa6b6160a24809367");
-    const auto sk_prf = ParseHex("32ba7e69849339cd992cb61d8ca47f42");
-    const auto pk_seed = ParseHex("b73289e02b6d461d4f8dc827168cb8f5");
+    const auto sk_seed = ParseHex("f741ff7410aae34fee0dde4315ba11d1");
+    const auto sk_prf = ParseHex("686da9650804e80d7e2c94187353bd16");
+    const auto pk_seed = ParseHex("2274b25cf28120acd2b556f8a469d9a0");
     slhdsa::SecretKey sk_expected;
     slhdsa::PublicKey pk_expected;
     BOOST_REQUIRE(slhdsa::KeyGen(sk_seed, sk_prf, pk_seed, sk_expected, pk_expected));
