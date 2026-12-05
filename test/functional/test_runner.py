@@ -115,6 +115,7 @@ BASE_SCRIPTS = [
     'feature_pq_psbt.py',
     'feature_pq_psbt.py --descriptors',
     'feature_pq_upgrade.py',
+    'feature_pq_pepecoin_policy.py',
     # Scripts that are run by default.
     # Longest test should go first, to favor running tests in parallel
     'wallet_hd.py',
