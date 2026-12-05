@@ -1868,10 +1868,10 @@ int64_t CWallet::RescanFromTime(int64_t startTime, const WalletRescanReserver& r
  */
 CWallet::ScanResult CWallet::ScanForWalletTransactions(const uint256& start_block, int start_height, Optional<int> max_height, const WalletRescanReserver& reserver, bool fUpdate)
 {
-    return ScanForWalletTransactionsPass(start_block, start_height, max_height, reserver, fUpdate, 0);
+    return ScanForWalletTransactionsPass(start_block, start_height, max_height, reserver, fUpdate, 0, nullopt);
 }
 
-CWallet::ScanResult CWallet::ScanForWalletTransactionsPass(const uint256& start_block, int start_height, Optional<int> max_height, const WalletRescanReserver& reserver, bool fUpdate, unsigned int pq_pass)
+CWallet::ScanResult CWallet::ScanForWalletTransactionsPass(const uint256& start_block, int start_height, Optional<int> max_height, const WalletRescanReserver& reserver, bool fUpdate, unsigned int pq_pass, Optional<uint64_t> pq_token)
 {
     int64_t nNow = GetTime();
     int64_t start_time = GetTimeMillis();
@@ -1888,7 +1888,8 @@ CWallet::ScanResult CWallet::ScanForWalletTransactionsPass(const uint256& start_
     // resolves a gap left while the wallet was locked if it completes, has no stop height, starts at or below
     // PQHeight, ends with the wallet still unlocked, and nothing is flagged again during it (a wallet locked
     // again during the scan flags it again). The pool is topped up first: an earlier locked scan may have
-    // moved the address counters past the stored keys.
+    // moved the address counters past the stored keys. A later pass keeps the first pass's token: taking a new
+    // one would drop a need for a rescan flagged during an earlier pass and not recorded yet.
     Optional<uint64_t> pq_rescan_token;
     uint64_t pq_found_at_start{0};
     {
@@ -1896,7 +1897,7 @@ CWallet::ScanResult CWallet::ScanForWalletTransactionsPass(const uint256& start_
         PQScriptPubKeyMan* pq = GetPQScriptPubKeyMan();
         if (pq && pq->IsSetUp() && !IsLocked()) {
             if (!pq->TopUp()) WalletLogPrintf("Post-quantum keys: could not extend the key pool before the rescan.\n");
-            pq_rescan_token = pq->StartRescan();
+            pq_rescan_token = pq_pass == 0 ? pq->StartRescan() : pq_token;
             pq_found_at_start = pq->GetFoundInUseCount();
         }
     }
@@ -1976,13 +1977,25 @@ CWallet::ScanResult CWallet::ScanForWalletTransactionsPass(const uint256& start_
         }
     }
     ShowProgress(strprintf("%s " + _("Rescanning...").translated, GetDisplayName()), 100); // hide progress dialog in GUI
-    if (block_height && fAbortRescan) {
+    // A later pass that stops at once still stops: its first block can be the genesis block (height 0).
+    const bool aborted{(block_height || pq_pass > 0) && fAbortRescan};
+    const bool interrupted{!aborted && (block_height || pq_pass > 0) && chain().shutdownRequested()};
+    if (aborted) {
         WalletLogPrintf("Rescan aborted at block %d. Progress=%f\n", block_height, progress_current);
         result.status = ScanResult::USER_ABORT;
-    } else if (block_height && chain().shutdownRequested()) {
+    } else if (interrupted) {
         WalletLogPrintf("Rescan interrupted by shutdown request at block %d. Progress=%f\n", block_height, progress_current);
         result.status = ScanResult::USER_ABORT;
-    } else {
+    }
+    if ((aborted || interrupted) && pq_pass > 0) {
+        // The keys added by the previous pass were not checked against all the blocks before them.
+        LOCK(cs_wallet);
+        if (PQScriptPubKeyMan* pq = GetPQScriptPubKeyMan()) {
+            pq->MarkRescanPending("A rescan that was scanning again for post-quantum addresses was stopped.");
+            pq->RecordRescanIfPending(start_height);
+        }
+    }
+    if (!aborted && !interrupted) {
         WalletLogPrintf("Rescan completed in %15dms\n", GetTimeMillis() - start_time);
         if (pq_rescan_token && result.status == ScanResult::SUCCESS) {
             // Addresses found in use extend the post-quantum key pool as the scan goes. An earlier block may
@@ -1998,7 +2011,7 @@ CWallet::ScanResult CWallet::ScanForWalletTransactionsPass(const uint256& start_
             }
             if (extended && pq_pass < MAX_PQ_RESCAN_PASSES) {
                 WalletLogPrintf("Post-quantum keys: addresses in use were found and the key pool was extended; scanning again from block %s.\n", start_block.ToString());
-                return ScanForWalletTransactionsPass(start_block, start_height, max_height, reserver, fUpdate, pq_pass + 1);
+                return ScanForWalletTransactionsPass(start_block, start_height, max_height, reserver, fUpdate, pq_pass + 1, pq_rescan_token);
             }
             if (extended) {
                 // Keys added in the last pass were not checked against the blocks before them: record that a
