@@ -231,11 +231,38 @@ BOOST_AUTO_TEST_CASE(pq_found_in_use_counts_only_addresses_seen_in_use)
     BOOST_CHECK_EQUAL(pq->GetNextIndex(PQScriptPubKeyMan::ACCOUNT_CHANGE), 2U);
     BOOST_CHECK_EQUAL(pq->GetFoundInUseCount(), start + 1);
     BOOST_CHECK(pq->FoundNewKeysSince(mark));
-    // Found again, or found with its key stored before the mark and no key derived since: nothing new.
+    // Found again: not counted, nothing new.
     const PQScriptPubKeyMan::ScanMark later = pq->GetScanMark();
     pq->MarkUnusedAddresses(GetScriptForDestination(seen));
     BOOST_CHECK_EQUAL(pq->GetFoundInUseCount(), start + 1);
     BOOST_CHECK(!pq->FoundNewKeysSince(later));
+
+    // Found in use deep inside a pool filled beforehand (keypoolrefill): counted, but its key and the keys
+    // after it were stored when the scan started, so every block was searched for them: nothing new.
+    BOOST_REQUIRE(pq->TopUp(PQScriptPubKeyMan::LookAhead() + 10));
+    const PQScriptPubKeyMan::ScanMark filled = pq->GetScanMark();
+    // Another copy of the wallet (same secret) hands out receive addresses up to `deep`.
+    const CKeyingMaterial secret = ExportSecret(wallet);
+    std::string fingerprint;
+    BOOST_REQUIRE(PQScriptPubKeyMan::Fingerprint(secret, fingerprint));
+    CWallet copy(m_node.chain.get(), "", CreateMockWalletDatabase());
+    copy.SetupLegacyScriptPubKeyMan();
+    BOOST_REQUIRE_MESSAGE(copy.ImportPQSecret(secret, 0, 0, fingerprint, error), error);
+    PQScriptPubKeyMan* copy_pq = WITH_LOCK(copy.cs_wallet, return copy.GetPQScriptPubKeyMan());
+    BOOST_REQUIRE(copy_pq);
+    const uint32_t deep = pq->GetNextIndex(PQScriptPubKeyMan::ACCOUNT_RECEIVE) + 3;
+    BOOST_REQUIRE(deep + PQScriptPubKeyMan::LookAhead() + 1 < filled.receive_end);
+    CTxDestination deep_dest;
+    while (copy_pq->GetNextIndex(PQScriptPubKeyMan::ACCOUNT_RECEIVE) <= deep) {
+        BOOST_REQUIRE_MESSAGE(copy_pq->GetNewDestination(OutputType::LEGACY, deep_dest, error), error);
+    }
+    BOOST_REQUIRE(!pq->IsHandedOut(GetScriptForDestination(deep_dest)));
+    pq->MarkUnusedAddresses(GetScriptForDestination(deep_dest));
+    BOOST_CHECK_EQUAL(pq->GetNextIndex(PQScriptPubKeyMan::ACCOUNT_RECEIVE), deep + 1);
+    BOOST_CHECK_EQUAL(pq->GetFoundInUseCount(), start + 2);
+    BOOST_CHECK_EQUAL(pq->GetKeyEnd(PQScriptPubKeyMan::ACCOUNT_RECEIVE), filled.receive_end);
+    BOOST_CHECK_EQUAL(pq->GetKeyEnd(PQScriptPubKeyMan::ACCOUNT_CHANGE), filled.change_end);
+    BOOST_CHECK(!pq->FoundNewKeysSince(filled));
 }
 
 // A change address reserved for a transaction is recorded as used only when it is kept; a returned one is

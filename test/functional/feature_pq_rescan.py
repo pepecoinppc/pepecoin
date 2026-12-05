@@ -8,7 +8,7 @@ A locked wallet cannot derive new post-quantum keys. When a block pays its last 
 addresses after it are not seen. The need for a rescan is kept in the wallet file (it must survive a restart,
 after which the wallet's locator has moved past the block), reported at every load and by getwalletinfo, and
 cleared only by a rescan that starts at or below PQHeight, has no stop height, starts and ends with the wallet
-unlocked, and finds no new post-quantum address in use. A rescan that finds addresses in use and derives keys
+unlocked, and finds no address in use that makes it derive keys it did not hold when it started. A rescan that finds addresses in use and derives keys
 as it goes records the need too (an earlier block may pay one of those keys): the user rescans again.
 """
 from decimal import Decimal
@@ -101,7 +101,7 @@ class PQRescanTest(BitcoinTestFramework):
         locked.walletpassphrase(PASSPHRASE, 600)
         locked.rescanblockchain(PQ_HEIGHT + 1)
         assert_equal(self.info(locked), (True, PQ_HEIGHT, noticed))
-        # That rescan found index 3 with keys it derived on the way (and recorded again); this one finds nothing
+        # That rescan found index 3 and derived keys past it (and recorded again); this one finds nothing
         # new, and still does not clear the record because it starts after PQHeight.
         locked.rescanblockchain(PQ_HEIGHT + 1)
         assert_equal(self.info(locked), (True, PQ_HEIGHT, noticed))
@@ -145,7 +145,7 @@ class PQRescanTest(BitcoinTestFramework):
         restored.rescanblockchain(PQ_HEIGHT)
         assert_equal(restored.getbalance(), Decimal("12"))
         assert_equal(self.info(restored), (True, PQ_HEIGHT, PQ_HEIGHT))
-        self.log.info("A rescan that finds no new address in use clears the record")
+        self.log.info("A rescan that derives no key for an address found in use clears the record")
         restored.rescanblockchain(PQ_HEIGHT)
         assert_equal(restored.getbalance(), Decimal("12"))
         assert_equal(self.info(restored), (False, None, None))

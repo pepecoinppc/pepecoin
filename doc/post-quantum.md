@@ -154,8 +154,10 @@ rebroadcast, or a restart, resubmits them later.
   handed out). Such a rescan records that a rescan is still needed (see
   below), also when the wallet was unlocked only during the scan: run
   `rescanblockchain` again until `getwalletinfo` no longer reports it.
-  Only a rescan that finds no new address in use, under the conditions
-  below, clears it. Addresses the wallet hands out, also during the scan, do
+  Only a rescan that, under the conditions below, finds no address in use
+  that makes it derive keys it did not hold when it started clears it (an
+  address found among keys it already held, for example after
+  `keypoolrefill`, was looked for in every block). Addresses the wallet hands out, also during the scan, do
   not count. Each post-quantum key takes tens of milliseconds to derive, for
   receive and change addresses alike, and the wallet (and the node's block
   processing, which waits for it) is busy meanwhile: `keypoolrefill 1000`
@@ -169,7 +171,7 @@ rebroadcast, or a restart, resubmits them later.
   noticed), and the wallet warns every time it is loaded. Unlock it and run
   `rescanblockchain` from the activation height or lower, without a stop
   height; only such a rescan, started and finished while unlocked, that
-  finds no new post-quantum address in use clears the record.
+  derives no key for an address found in use clears the record.
   `pq_rescan_noticed_at` can also be the start of a rescan that found
   addresses in use (see above).
   Unlocking also tops the keys up.
