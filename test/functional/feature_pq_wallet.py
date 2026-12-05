@@ -21,7 +21,7 @@ PQ_HEIGHT = 300
 PHASE_A = 305
 EC_OFF = 312
 P2MR_PREFIX = "rpep1z"
-CHAIN_ID = 74
+CHAIN_ID = 63  # Pepecoin AuxPoW chain ID
 # Fee of the hand-made transactions. A single-key P2MR spend is about 2.1 kvB (7,856-byte signature).
 RAW_FEE = Decimal("0.1")
 PQ_KEYPOOL = 20  # -pqkeypool of the test framework
