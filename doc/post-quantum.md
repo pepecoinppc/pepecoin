@@ -193,7 +193,10 @@ rebroadcast, or a restart, resubmits them later.
   change: a transaction without change gives it back, and the alternative the
   wallet builds to compare fees reuses the change address of the first one (if
   the alternative is sent and has no change, that address stays used up).
-  Classical change keys are handled as before. `fundrawtransaction`,
+  One address can still be skipped: when the first transaction has no change
+  but the alternative takes the address it gave back and pays change to it,
+  and when a built transaction is then refused by the post-quantum output
+  rules. Classical change keys are handled as before. `fundrawtransaction`,
   `walletcreatefundedpsbt` and a payment prepared in the graphical wallet keep
   their change address even if they are never sent, as a classical wallet
   does. The wallet looks 100 addresses ahead (`-pqkeypool`): after many
