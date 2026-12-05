@@ -259,6 +259,8 @@ RPCHelpMan importpqsecret()
                 "upgrade activates (and while the node is not syncing); from then on only with replace_unused=true.\n"
                 "Give the address counters that exportpqsecret reported: without them the wallet would hand out\n"
                 "addresses that were already given to someone, and may not see coins on later ones.\n"
+                "If the rescan finds post-quantum addresses in use, getwalletinfo may report pq_rescan_needed: run\n"
+                "rescanblockchain again until it does not.\n"
                 "\nNote: This call can take a long time to complete if rescan is true, during that time, other rpc calls\n"
                 "may report that the imported keys exist but related transactions are still missing, leading to temporarily incorrect/bogus balances and unspent outputs until rescan completes.\n"
                 "\nRequires wallet passphrase to be set with walletpassphrase call if wallet is encrypted.\n",
@@ -318,7 +320,8 @@ RPCHelpMan importpqsecret()
     if (rescan) {
         RescanWallet(*pwallet, reserver);
         const PQScriptPubKeyMan* pq = WITH_LOCK(pwallet->cs_wallet, return pwallet->GetPQScriptPubKeyMan());
-        if (pq && pq->RescanRecommended()) {
+        // A rescan that found addresses in use may ask for another one (getwalletinfo); that is not an error.
+        if (pq && pq->RescanRecommended() && WITH_LOCK(pwallet->cs_wallet, return pwallet->IsLocked())) {
             throw JSONRPCError(RPC_WALLET_ERROR, "The secret was imported, but the wallet was locked before the rescan finished and the key pool could not follow the addresses in use. Unlock the wallet and run rescanblockchain.");
         }
     }

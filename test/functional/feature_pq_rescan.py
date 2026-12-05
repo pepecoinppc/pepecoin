@@ -99,6 +99,10 @@ class PQRescanTest(BitcoinTestFramework):
         locked.walletpassphrase(PASSPHRASE, 600)
         locked.rescanblockchain(PQ_HEIGHT + 1)
         assert_equal(self.info(locked), (True, PQ_HEIGHT, noticed))
+        # That rescan found index 3 with keys it derived on the way (and recorded again); this one finds nothing
+        # new, and still does not clear the record because it starts after PQHeight.
+        locked.rescanblockchain(PQ_HEIGHT + 1)
+        assert_equal(self.info(locked), (True, PQ_HEIGHT, noticed))
         locked.rescanblockchain(0, node.getblockcount())
         assert_equal(self.info(locked), (True, PQ_HEIGHT, noticed))
         assert_equal(locked.getbalance(), Decimal("3"))  # the keys were topped up: index 3 is seen now
@@ -143,6 +147,17 @@ class PQRescanTest(BitcoinTestFramework):
         restored.rescanblockchain(PQ_HEIGHT)
         assert_equal(restored.getbalance(), Decimal("12"))
         assert_equal(self.info(restored), (False, None, None))
+        self.log.info("importpqsecret with its rescan succeeds when the rescan asks for another one")
+        node.createwallet(wallet_name="imported")
+        imported = node.get_wallet_rpc("imported")
+        assert_equal(imported.importpqsecret(secret["secret"]), None)  # counters 0: index 1 and 3 are found
+        assert_equal(self.info(imported)[0], True)
+        for _ in range(3):
+            if not self.info(imported)[0]:
+                break
+            imported.rescanblockchain(PQ_HEIGHT)
+        assert_equal(self.info(imported), (False, None, None))
+        assert_equal(imported.getbalance(), Decimal("12"))
         self.log.info("Payments to addresses the wallet handed out do not count as found")
         for _ in range(3):
             miner.sendtoaddress(restored.getnewaddress("", "p2mr"), 1)

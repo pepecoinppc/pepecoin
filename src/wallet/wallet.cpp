@@ -3767,7 +3767,7 @@ bilingual_str CWallet::PQRescanWarning() const
     if (pq) noticed = pq->RescanNoticedAt();
     const int pq_height = Params().GetConsensus().PQHeight;
     // The rescan must start at or below PQHeight; the block where it was noticed is only reported.
-    return strprintf(_("P2MR coins of this wallet may be missing: it processed blocks while locked (first noticed at block %d) and could not derive the post-quantum keys it needed. Unlock the wallet and run rescanblockchain %d."),
+    return strprintf(_("P2MR coins of this wallet may be missing (first noticed at block %d): it processed blocks while locked and could not derive the post-quantum keys it needed, or a rescan found addresses in use and derived keys that earlier blocks may pay. Unlock the wallet and run rescanblockchain %d (again until getwalletinfo no longer reports pq_rescan_needed)."),
                      noticed ? *noticed : pq_height, pq_height);
 }
 
