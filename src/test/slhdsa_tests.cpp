@@ -16,6 +16,13 @@
 
 #include <boost/test/unit_test.hpp>
 
+#include <algorithm>
+#include <vector>
+
+extern "C" {
+#include <crypto/slhdsa/slh_dsa.h>
+}
+
 // Defined (and instantiated for CMutableTransaction) in script/interpreter.cpp, but not declared in
 // script/interpreter.h in this tree.
 template <typename T>
@@ -206,6 +213,27 @@ BOOST_AUTO_TEST_CASE(p2mr_pq_leaf_spend)
     BOOST_CHECK_EQUAL(err, SCRIPT_ERR_PQ_SIG);
     // Before activation (flag unset) witness v2 is still an unknown program.
     BOOST_CHECK(verify(tx, PQ_FLAGS & ~SCRIPT_VERIFY_P2MR, err));
+}
+
+static int FailingRandomGenerator(uint8_t*, size_t) { return -1; }
+
+// The vendored C entry points refuse a signature of the wrong length before reading any of it (the node
+// checks the length itself, but the C functions must not depend on that), and key generation fails, with
+// no key, when its random generator fails.
+BOOST_AUTO_TEST_CASE(slhdsa_c_api_guards)
+{
+    const slh_param_t* prm = &slh_dsa_sha2_128s;
+    const std::vector<uint8_t> pk(slh_pk_sz(prm), 0x01), msg(32, 0x42);
+    const uint8_t ctx[1] = {0};
+    for (const size_t len : {size_t{0}, size_t{1}, size_t{15}, size_t{16}, slh_sig_sz(prm) - 1, slh_sig_sz(prm) + 1}) {
+        const std::vector<uint8_t> sig(len, 0x5a); // heap-allocated to its exact size: a read past it is caught by ASan
+        BOOST_CHECK_EQUAL(slh_verify(msg.data(), msg.size(), sig.data(), sig.size(), ctx, 0, pk.data(), prm), 0);
+        BOOST_CHECK_EQUAL(slh_verify_internal(msg.data(), msg.size(), sig.data(), sig.size(), pk.data(), prm), 0);
+    }
+    std::vector<uint8_t> sk(slh_sk_sz(prm), 0xff), pk2(slh_pk_sz(prm), 0xff);
+    BOOST_CHECK_EQUAL(slh_keygen(sk.data(), pk2.data(), FailingRandomGenerator, prm), -1);
+    BOOST_CHECK(std::all_of(sk.begin(), sk.end(), [](uint8_t b) { return b == 0; }));
+    BOOST_CHECK(std::all_of(pk2.begin(), pk2.end(), [](uint8_t b) { return b == 0; }));
 }
 
 BOOST_AUTO_TEST_SUITE_END()

@@ -48,6 +48,7 @@
 #endif
 
 
+#include <algorithm>
 #include <atomic>
 #include <memory>
 #include <stdint.h>
@@ -1032,7 +1033,7 @@ static UniValue AuxRPCCreate(const JSONRPCRequest& request, const CScript& payou
     return result;
 }
 
-static UniValue AuxRPCSubmit(const JSONRPCRequest& request, bool bip22, bool* accepted_out = nullptr)
+static UniValue AuxRPCSubmit(const JSONRPCRequest& request, bool bip22, bool* accepted_out = nullptr, std::vector<CScript>* coinbase_scripts_out = nullptr)
 {
     AuxRPCCheck(request);
     uint256 hash;
@@ -1050,6 +1051,9 @@ static UniValue AuxRPCSubmit(const JSONRPCRequest& request, bool bip22, bool* ac
     stream >> *proof;
     block.SetAuxpow(std::move(proof));
     if (block.GetHash() != hash) throw JSONRPCError(RPC_INTERNAL_ERROR, "AuxPoW changed cached block hash");
+    if (coinbase_scripts_out && !block.vtx.empty()) {
+        for (const CTxOut& out : block.vtx[0]->vout) coinbase_scripts_out->push_back(out.scriptPubKey);
+    }
     auto catcher = std::make_shared<submitblock_StateCatcher>(hash);
     RegisterSharedValidationInterface(catcher);
     bool accepted;
@@ -1082,10 +1086,20 @@ static UniValue createauxblock(const JSONRPCRequest& request)
     }
     return AuxRPCCreate(request, payout);
 }
+#ifdef ENABLE_WALLET
+static void MarkAuxPQPayoutsPaid(const std::vector<CScript>& coinbase_scripts);
+#endif
 static UniValue submitauxblock(const JSONRPCRequest& request)
 {
     if (request.fHelp || request.params.size() != 2) throw std::runtime_error("submitauxblock <hash> <auxpow>\nSubmit proof for a cached template.");
-    return AuxRPCSubmit(request, false);
+    bool accepted = false;
+    std::vector<CScript> coinbase_scripts;
+    UniValue result = AuxRPCSubmit(request, false, &accepted, &coinbase_scripts);
+#ifdef ENABLE_WALLET
+    // A getauxblock template may be submitted here too: its payout address is then paid all the same.
+    if (accepted) MarkAuxPQPayoutsPaid(coinbase_scripts);
+#endif
+    return result;
 }
 #ifdef ENABLE_WALLET
 // The post-quantum payout script of each wallet's getauxblock templates. A keypool key that was reserved
@@ -1103,6 +1117,16 @@ struct AuxPQPayout {
 };
 static Mutex cs_auxrpc_pq;
 static std::map<std::string, AuxPQPayout> auxrpc_pq_payouts GUARDED_BY(cs_auxrpc_pq);
+
+//! A payout address counts as paid only when an accepted block's coinbase pays it (not, for example, when an
+//! older template of the same wallet is submitted after a new address was handed out).
+static void MarkAuxPQPayoutsPaid(const std::vector<CScript>& coinbase_scripts)
+{
+    LOCK(cs_auxrpc_pq);
+    for (auto& [name, entry] : auxrpc_pq_payouts) {
+        if (std::find(coinbase_scripts.begin(), coinbase_scripts.end(), entry.script) != coinbase_scripts.end()) entry.paid = true;
+    }
+}
 #endif
 
 static UniValue getauxblock(const JSONRPCRequest& request)
@@ -1173,13 +1197,10 @@ static UniValue getauxblock(const JSONRPCRequest& request)
             return AuxRPCCreate(request, payout);
         }
         bool accepted = false;
-        UniValue result = AuxRPCSubmit(request, true, &accepted);
-        if (accepted) {
-            // The address was paid: the next template gets a new one, if the wallet can provide it.
-            LOCK(cs_auxrpc_pq);
-            const auto it = auxrpc_pq_payouts.find(wallet->GetName());
-            if (it != auxrpc_pq_payouts.end() && it->second.wallet.lock() == wallet) it->second.paid = true;
-        }
+        std::vector<CScript> coinbase_scripts;
+        UniValue result = AuxRPCSubmit(request, true, &accepted, &coinbase_scripts);
+        // The address was paid: the next template gets a new one, if the wallet can provide it.
+        if (accepted) MarkAuxPQPayoutsPaid(coinbase_scripts);
         return result;
     }
     if (pq_active) {

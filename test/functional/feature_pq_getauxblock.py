@@ -74,6 +74,18 @@ class PQGetAuxBlockTest(BitcoinTestFramework):
         assert coinbase["addresses"][0] != address  # the new receive address is another one
         assert_equal(m.getaddressinfo(coinbase["addresses"][0])["ismine"], True)
 
+        self.log.info("A payout address counts as paid only when a submitted block pays it")
+        aux3 = m.getauxblock()
+        counter = m.exportpqsecret()["next_receive"]
+        other = node.createauxblock(node.get_wallet_rpc(self.default_wallet_name).getnewaddress())
+        assert m.getauxblock(other["hash"], compute_auxpow(other["hash"], reverse_hex(other["target"]), True))
+        aux3 = m.getauxblock()  # a new template on the new tip, paying the same (unpaid) address
+        assert_equal(m.exportpqsecret()["next_receive"], counter)
+        self.log.info("...also when the wallet's template is submitted with submitauxblock")
+        assert node.submitauxblock(aux3["hash"], compute_auxpow(aux3["hash"], reverse_hex(aux3["target"]), True))
+        m.getauxblock()
+        assert_equal(m.exportpqsecret()["next_receive"], counter + 1)
+
         if self.options.descriptors:
             self.log.info("A locked descriptor wallet without post-quantum keys is asked to unlock (no classical fallback)")
             assert_raises_rpc_error(-12, "Mining to this wallet needs post-quantum keys", locked.getauxblock)

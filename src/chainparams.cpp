@@ -641,9 +641,16 @@ void CDogecoinRegTestParams::UpdateActivationParametersFromArgs(const ArgsManage
         // Defaults mirror the intended plan: Phase A four weeks (40,320 one-minute blocks) and the EC
         // switch-off about three months (129,600 blocks) after PQHeight. The window is long on
         // purpose: shortening it later is a soft fork, lengthening it after release is a hard fork.
-        const int64_t pq_height = args.GetArg("-pqheight", 0);
-        const int64_t phase_a_delay = args.GetArg("-pqphaseadelay", 40320);
-        const int64_t ec_off_delay = args.GetArg("-pqecoffdelay", 129600);
+        // Parsed strictly: a mistyped value must not silently become 0 (activation from the genesis block).
+        const auto parse = [&args](const std::string& name, int64_t default_value) {
+            if (!args.IsArgSet(name)) return default_value;
+            int64_t value;
+            if (!ParseInt64(args.GetArg(name, ""), &value)) throw std::runtime_error(strprintf("Invalid value for %s: %s", name, args.GetArg(name, "")));
+            return value;
+        };
+        const int64_t pq_height = parse("-pqheight", 0);
+        const int64_t phase_a_delay = parse("-pqphaseadelay", 40320);
+        const int64_t ec_off_delay = parse("-pqecoffdelay", 129600);
         for (const int64_t n : {pq_height, phase_a_delay, ec_off_delay}) {
             if (n < 0 || n >= 100000000) throw std::runtime_error("Invalid value for -pqheight, -pqphaseadelay or -pqecoffdelay.");
         }
@@ -657,7 +664,7 @@ void CDogecoinRegTestParams::UpdateActivationParametersFromArgs(const ArgsManage
         consensus.PQECOffHeight = static_cast<int>(pq_height + ec_off_delay);
         if (!consensus.IsPQScheduleSane(COINBASE_MATURITY)) {
             // Allowed here so that tests can run through the stages quickly. Mainnet and testnet refuse it.
-            LogPrintf("Warning: this regtest post-quantum schedule would not be accepted on mainnet: the classical switch-off must come at least %d blocks after Phase A, or newly mined classical coins are frozen before they mature.\n", COINBASE_MATURITY + Consensus::Params::PQ_MIN_BLOCKS_AFTER_MATURITY);
+            LogPrintf("Warning: this regtest post-quantum schedule would not be accepted on mainnet: the classical switch-off must come at least %d blocks after Phase A (or newly mined classical coins are frozen before they mature), and BIP65 (CHECKLOCKTIMEVERIFY) and CSV must be active by -pqheight (or their opcodes do nothing in P2MR script leaves at first).\n", COINBASE_MATURITY + Consensus::Params::PQ_MIN_BLOCKS_AFTER_MATURITY);
         }
     }
 

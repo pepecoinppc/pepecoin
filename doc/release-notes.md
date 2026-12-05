@@ -49,6 +49,8 @@ do, is in [post-quantum.md](post-quantum.md).
   keep and check post-quantum witnesses under the rules of the next block.
 - **Relay policy.** A post-quantum spend with an annex, a tree of depth 0 or
   a script stack item larger than 80 bytes is not relayed, nor is an unknown
-  leaf version.
+  leaf version. Before activation, a transaction that pays to a witness
+  version 2 output is not relayed or mined; this applies on mainnet and
+  testnet too, where it is the only relay change.
 
 This series adds no MimbleWimble extension block (MWEB).

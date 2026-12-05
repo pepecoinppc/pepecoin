@@ -48,6 +48,12 @@ class PQUpgradeTest(BitcoinTestFramework):
         self.restart_node(0, PQ_ARGS)
         assert_equal(node.getbestblockhash(), tip)
 
+        self.log.info("A schedule value that is not a number is refused, not read as 0")
+        self.stop_node(0)
+        node.assert_start_raises_init_error(["-pqheight=abc"], "Invalid value for -pqheight: abc", match=ErrorMatch.PARTIAL_REGEX)
+        node.assert_start_raises_init_error(["-pqheight=%d" % PQ_HEIGHT, "-pqphaseadelay=10x"], "Invalid value for -pqphaseadelay: 10x", match=ErrorMatch.PARTIAL_REGEX)
+        self.start_node(0, PQ_ARGS)
+
 
 if __name__ == '__main__':
     PQUpgradeTest().main()

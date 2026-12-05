@@ -378,7 +378,15 @@ BOOST_AUTO_TEST_CASE(pq_schedule_sanity)
     p.SegwitHeight = 1001;
     BOOST_CHECK(!p.IsPQScheduleSane(COINBASE_MATURITY));
     p.SegwitHeight = 1000;
+    p.BIP65Height = 1000;
+    p.CSVHeight = 1000;
     BOOST_CHECK(p.IsPQScheduleSane(COINBASE_MATURITY));
+    p.BIP65Height = 1001; // OP_CHECKLOCKTIMEVERIFY would be a NOP in P2MR script leaves at first
+    BOOST_CHECK(!p.IsPQScheduleSane(COINBASE_MATURITY));
+    p.BIP65Height = 1000;
+    p.CSVHeight = 1001; // as would OP_CHECKSEQUENCEVERIFY
+    BOOST_CHECK(!p.IsPQScheduleSane(COINBASE_MATURITY));
+    p.CSVHeight = 1000;
     p.PQPhaseAHeight = 2000;
     const int min_gap = COINBASE_MATURITY + int{Consensus::Params::PQ_MIN_BLOCKS_AFTER_MATURITY};
     p.PQECOffHeight = 2000 + min_gap;

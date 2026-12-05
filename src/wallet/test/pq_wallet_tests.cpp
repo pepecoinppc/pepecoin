@@ -8,6 +8,7 @@
 #include <wallet/wallet.h>
 #include <wallet/walletdb.h>
 
+#include <chainparams.h>
 #include <interfaces/chain.h>
 #include <key.h>
 #include <test/util/setup_common.h>
@@ -62,6 +63,33 @@ BOOST_FIXTURE_TEST_SUITE(pq_wallet_tests, PQWalletSetup)
 // The post-quantum secret is random. It must not come from the HD seed or master key: their public key is
 // in clear in the wallet file and in exports, and a quantum attacker who has it computes the private key.
 // Two wallets with the same HD seed therefore get different post-quantum keys.
+// An unused secret is replaced without asking only while the chain has never been past activation: a reorg
+// back below PQHeight leaves the best header past it, and another copy of the wallet may have handed out
+// addresses in the meantime.
+BOOST_AUTO_TEST_CASE(pq_secret_replaceable_only_below_activation_headers)
+{
+    auto& consensus = const_cast<Consensus::Params&>(Params().GetConsensus());
+    const Consensus::Params saved = consensus;
+    consensus.PQHeight = 300;
+    consensus.PQPhaseAHeight = 400;
+    consensus.PQECOffHeight = 2080;
+    CWallet wallet(m_node.chain.get(), "", CreateMockWalletDatabase());
+    CBlockIndex* const best_header = WITH_LOCK(cs_main, return pindexBestHeader);
+    CBlockIndex ahead;
+    ahead.nHeight = 299; // the next block is the first post-quantum one
+    {
+        LOCK(wallet.cs_wallet);
+        BOOST_REQUIRE(!m_node.chain->isInitialBlockDownload());
+        BOOST_CHECK(wallet.PQSecretReplaceableWithoutAsking()); // tip and headers at 240
+        WITH_LOCK(cs_main, pindexBestHeader = &ahead);
+        BOOST_CHECK(!wallet.PQSecretReplaceableWithoutAsking());
+        ahead.nHeight = 298;
+        BOOST_CHECK(wallet.PQSecretReplaceableWithoutAsking());
+        WITH_LOCK(cs_main, pindexBestHeader = best_header);
+    }
+    consensus = saved;
+}
+
 BOOST_AUTO_TEST_CASE(pq_secret_not_from_hd_seed)
 {
     CKey seed;

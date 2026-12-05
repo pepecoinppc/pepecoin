@@ -113,6 +113,24 @@ class PQRescanTest(BitcoinTestFramework):
         assert_equal(self.info(locked), (False, None, None))
         assert_equal(locked.getbalance(), Decimal("3"))
 
+        self.log.info("A rescan sees a payment to an address beyond the pool that only a later payment extends it to")
+        miner = node.get_wallet_rpc(self.default_wallet_name)  # a new connection after the restarts
+        node.createwallet(wallet_name="orig")
+        orig = node.get_wallet_rpc("orig")
+        orig.keypoolrefill()
+        secret = orig.exportpqsecret()
+        handed_out = [orig.getnewaddress("", "p2mr") for _ in range(4)]
+        start = node.getblockcount() + 1
+        miner.sendtoaddress(handed_out[3], 5)  # paid first, beyond the two keys a restored copy starts with
+        node.generatetoaddress(1, miner.getnewaddress())
+        miner.sendtoaddress(handed_out[1], 7)  # paid later, within them: the pool is extended to index 3
+        node.generatetoaddress(1, miner.getnewaddress())
+        node.createwallet(wallet_name="restored")
+        restored = node.get_wallet_rpc("restored")
+        restored.importpqsecret(secret["secret"], 0, 0, secret["fingerprint"], False)
+        restored.rescanblockchain(start)
+        assert_equal(restored.getbalance(), Decimal("12"))
+
 
 if __name__ == '__main__':
     PQRescanTest().main()

@@ -154,6 +154,12 @@ public:
         }
         return nullopt;
     }
+    Optional<int> getBestHeaderHeight() override
+    {
+        LOCK(::cs_main);
+        if (pindexBestHeader) return pindexBestHeader->nHeight;
+        return nullopt;
+    }
     Optional<int> getBlockHeight(const uint256& hash) override
     {
         LOCK(::cs_main);

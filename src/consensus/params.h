@@ -99,6 +99,8 @@ struct Params {
         // Disabled means all three: a later stage cannot be scheduled without the first.
         if (PQHeight == never) return PQPhaseAHeight == never && PQECOffHeight == never;
         if (PQHeight < SegwitHeight) return false;
+        // A P2MR script leaf runs under the block's script flags: its timelocks must be enforced from activation.
+        if (PQHeight < BIP65Height || PQHeight < CSVHeight) return false;
         if (PQPhaseAHeight < 1) return false; // the genesis block pays a classical script
         if (PQHeight > PQPhaseAHeight || PQPhaseAHeight > PQECOffHeight) return false;
         return int64_t{PQECOffHeight} - PQPhaseAHeight >= int64_t{coinbase_maturity} + PQ_MIN_BLOCKS_AFTER_MATURITY;

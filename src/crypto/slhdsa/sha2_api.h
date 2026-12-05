@@ -43,7 +43,8 @@ extern "C"
   typedef struct
   {
     uint32_t s[8 + 24];
-    size_t i, len;
+    size_t i;
+    uint64_t len; /* Pepecoin: 64-bit byte count, also on 32-bit platforms */
   } sha2_256_t;
 
   typedef sha2_256_t sha2_224_t;
@@ -51,7 +52,8 @@ extern "C"
   typedef struct
   {
     uint64_t s[8 + 24];
-    size_t i, len;
+    size_t i;
+    uint64_t len; /* Pepecoin: 64-bit byte count, also on 32-bit platforms */
   } sha2_512_t;
 
   typedef sha2_512_t sha2_384_t;

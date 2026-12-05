@@ -90,6 +90,10 @@ public:
     //! any blocks)
     virtual Optional<int> getHeight() = 0;
 
+    //! Height of the best known block header (which can be above the tip, during a sync or after a reorg
+    //! back to a lower tip), nullopt if there is none.
+    virtual Optional<int> getBestHeaderHeight() = 0;
+
     //! Get block height above genesis block. Returns 0 for genesis block,
     //! 1 for following block, and so on. Returns nullopt for a block not
     //! included in the current chain.

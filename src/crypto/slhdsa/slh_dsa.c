@@ -508,7 +508,13 @@ int slh_keygen(uint8_t *sk, uint8_t *pk, int (*rbg)(uint8_t *x, size_t xlen),
   uint8_t pk_root[SLH_MAX_N];
   size_t n = prm->n;
 
-  rbg(sk, 3 * n);                   /* SK.seed || SK.prf || PK.seed */
+  /* Pepecoin: a failing random generator (non-zero return) gives no key */
+  if (rbg(sk, 3 * n) != 0)          /* SK.seed || SK.prf || PK.seed */
+  {
+    slh_memset_v(sk, 0, 4 * n);
+    slh_memset_v(pk, 0, 2 * n);
+    return -1;
+  }
   memcpy(pk, sk + 2 * n, n);        /* PK.seed */
   memset(sk + 3 * n, 0x00, n);      /* PK.root not generated yet */
   prm->mk_var(&var, NULL, sk, prm); /* fill in partial */
@@ -520,6 +526,7 @@ int slh_keygen(uint8_t *sk, uint8_t *pk, int (*rbg)(uint8_t *x, size_t xlen),
   /* fill pk_root */
   memcpy(sk + 3 * n, pk_root, n);
   memcpy(pk + n, pk_root, n);
+  slh_wipe_var(&var);
   return 0;
 }
 
@@ -666,14 +673,9 @@ static int slh_verify_digest(slh_var_t *var, const uint8_t *digest,
   uint64_t i_tree = 0;
   uint32_t i_leaf = 0;
 
+  (void)sig_sz; /* Pepecoin: the length is checked by the callers, before the signature is read */
   sig_fors = sig + prm->n;
   sig_ht = sig + ((1 + prm->k * (1 + prm->a)) * prm->n);
-
-  /* check signature length */
-  if (sig_sz != slh_sig_sz(prm))
-  {
-    return 0; /* false */
-  }
 
   split_digest(&i_tree, &i_leaf, digest, prm);
 
@@ -696,6 +698,12 @@ int slh_verify_internal(const uint8_t *m, size_t m_sz, const uint8_t *sig,
   slh_var_t var;
   uint8_t digest[SLH_MAX_M];
 
+  /* Pepecoin: check the signature length before any of it is read */
+  if (sig_sz != slh_sig_sz(prm))
+  {
+    return 0; /* false */
+  }
+
   /* use Hmsg directly */
   prm->mk_var(&var, pk, NULL, prm);
   prm->h_msg(&var, digest, sig, m, m_sz, NULL, SLH_CTX_SZ_NO_CONTEXT);
@@ -714,6 +722,12 @@ int slh_verify(const uint8_t *m, size_t m_sz, const uint8_t *sig, size_t sig_sz,
   uint8_t digest[SLH_MAX_M];
 
   if (ctx_sz > 255)
+  {
+    return 0; /* false */
+  }
+
+  /* Pepecoin: check the signature length before any of it is read */
+  if (sig_sz != slh_sig_sz(prm))
   {
     return 0; /* false */
   }

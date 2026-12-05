@@ -148,7 +148,10 @@ rebroadcast, or a restart, resubmits them later.
   was made plus the pool. If more than that many addresses were handed out
   after the backup, run `keypoolrefill` with a larger number and then
   `rescanblockchain`; coins on addresses beyond the pool are not seen until
-  then. Each post-quantum key takes tens of milliseconds to derive, for
+  then. An unlocked rescan that finds addresses in use extends the pool and
+  scans the same blocks again, until a pass finds no new one, so addresses
+  paid out of order are found as long as each is within the pool of one
+  found before it. Each post-quantum key takes tens of milliseconds to derive, for
   receive and change addresses alike, and the wallet (and the node's block
   processing, which waits for it) is busy meanwhile: `keypoolrefill 1000`
   takes about a minute; ask for what you need rather than the maximum
@@ -293,6 +296,13 @@ A post-quantum spend is non-standard, and not relayed, if it has an annex, a
 tree of depth 0, or (for script leaves) a stack item larger than 80 bytes.
 Unknown leaf versions are not relayed.
 
+Before activation a transaction that pays to a witness version 2 output is not
+relayed or mined (`p2mr-not-active`): such an output could be spent by anyone
+once it is in a block. This also applies on mainnet and testnet, where no
+heights are set, and is the one relay-policy difference from the previous
+version there. The dust threshold of a P2MR output counts the size of its
+spend (a 7,856-byte signature).
+
 ## Testing on regtest
 
 Heights can be set only on regtest:
@@ -304,7 +314,10 @@ pepecoind -regtest -pqheight=300 -pqphaseadelay=20 -pqecoffdelay=300
 `-pqphaseadelay` and `-pqecoffdelay` are counted from `-pqheight` and default
 to 40,320 and 129,600 blocks (four weeks and about three months of one-minute
 blocks). The guard window applies on regtest too: a block at a height in
-`[pqheight - 1440, pqheight)` cannot contain a post-quantum output.
+`[pqheight - 1440, pqheight)` cannot contain a post-quantum output. A block
+rejected under one schedule stays marked invalid when the schedule of an
+existing regtest chain is changed: clear it with `reconsiderblock`, or start a
+new chain. The values must be whole numbers (anything else is refused).
 The functional tests `feature_pq_wallet.py`, `feature_pq_edge.py` and
 `feature_pq_psbt.py` exercise the full life cycle; `feature_pq_rescan.py`,
 `feature_pq_getauxblock.py`, `feature_pq_upgrade.py` and
@@ -346,6 +359,15 @@ vectors for SLH-DSA-SHA2-128s (`slhdsa_acvp_tests`).
   enforced: the node only schedules it on a network where segwit is active
   first (PQHeight is never below the segwit height). Software that builds its
   own script flag sets must not use it without `SCRIPT_VERIFY_WITNESS`.
+- A P2MR script leaf (leaf version 0xc0, Tapscript rules) runs under the
+  block's script flags, so `OP_CHECKLOCKTIMEVERIFY` and
+  `OP_CHECKSEQUENCEVERIFY` would do nothing in it while BIP65 or CSV is not
+  active. A schedule is accepted only if both are active by PQHeight
+  (regtest only warns: its BIP65 height is 1351).
+- `-assumevalid` skips the script checks, P2MR ones included, of the given
+  block and its ancestors, as for any other script; the other post-quantum
+  rules are always checked. The block database marker records that the rules
+  were enforced in that sense.
 
 ## Before mainnet activation
 
