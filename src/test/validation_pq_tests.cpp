@@ -501,6 +501,20 @@ BOOST_AUTO_TEST_CASE(pepetestpq_params)
     const auto q = CreateChainParams(over, CBaseChainParams::PEPETESTPQ);
     BOOST_CHECK_EQUAL(q->GetConsensus().PQHeight, 300);
     BOOST_CHECK_EQUAL(q->GetConsensus().SegwitHeight, 1);
+    // They are not even read: a value regtest refuses does not stop this network, and -vbparams does
+    // not change its deployments.
+    ArgsManager bad;
+    bad.ForceSetArg("-pqheight", "-5");
+    bad.ForceSetArg("-segwitheight", "-7");
+    bad.ForceSetArg("-pqphaseadelay", "999999999");
+    BOOST_CHECK_THROW(CreateChainParams(bad, CBaseChainParams::REGTEST), std::runtime_error);
+    BOOST_CHECK_EQUAL(CreateChainParams(bad, CBaseChainParams::PEPETESTPQ)->GetConsensus().PQHeight, 300);
+    ArgsManager vb;
+    vb.ForceSetArg("-vbparams", "testdummy:1:2:777");
+    const auto v = CreateChainParams(vb, CBaseChainParams::PEPETESTPQ);
+    BOOST_CHECK_EQUAL(v->GetConsensus().vDeployments[Consensus::DEPLOYMENT_TESTDUMMY].min_activation_height,
+                      CreateChainParams(args, CBaseChainParams::PEPETESTPQ)->GetConsensus().vDeployments[Consensus::DEPLOYMENT_TESTDUMMY].min_activation_height);
+    BOOST_CHECK_EQUAL(CreateChainParams(vb, CBaseChainParams::REGTEST)->GetConsensus().vDeployments[Consensus::DEPLOYMENT_TESTDUMMY].min_activation_height, 777);
 
     // Mainnet and testnet: SegWit and every post-quantum stage stay disabled, and their magic differs.
     for (const std::string& chain : {CBaseChainParams::MAIN, CBaseChainParams::TESTNET}) {

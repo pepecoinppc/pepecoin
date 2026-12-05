@@ -48,6 +48,7 @@ static const int TOOLTIP_WRAP_THRESHOLD = 80;
 #define QAPP_APP_NAME_TESTNET "Pepecoin-Qt-testnet"
 #define QAPP_APP_NAME_SIGNET "Pepecoin-Qt-signet"
 #define QAPP_APP_NAME_REGTEST "Pepecoin-Qt-regtest"
+#define QAPP_APP_NAME_PEPETESTPQ "Pepecoin-Qt-pepetestpq"
 
 /* One gigabyte (GB) in bytes */
 static constexpr uint64_t GB_BYTES{1000000000};

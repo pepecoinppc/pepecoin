@@ -523,7 +523,9 @@ public:
 /** Dogecoin Core's regression test network: the base of Pepecoin's regtest. */
 class CDogecoinRegTestParams : public CChainParams {
 public:
-    explicit CDogecoinRegTestParams(const ArgsManager& args) {
+    /** apply_test_args: read the regtest-only overrides (-segwitheight, -pqheight, -pqphaseadelay,
+     *  -pqecoffdelay, -vbparams). A network built on these parameters with a fixed schedule passes false. */
+    explicit CDogecoinRegTestParams(const ArgsManager& args, bool apply_test_args = true) {
         strNetworkID =  CBaseChainParams::REGTEST;
         consensus.signet_blocks = false;
         consensus.signet_challenge.clear();
@@ -576,7 +578,7 @@ public:
         m_assumed_blockchain_size = 0;
         m_assumed_chain_state_size = 0;
 
-        UpdateActivationParametersFromArgs(args);
+        if (apply_test_args) UpdateActivationParametersFromArgs(args);
 
         genesis = CreateGenesisBlock(1296688602, 2, 0x207fffff, 1, 88 * COIN);
         consensus.hashGenesisBlock = genesis.GetHash();
@@ -775,7 +777,8 @@ public:
  */
 class CPepeTestPQParams : public CDogecoinRegTestParams {
 public:
-    explicit CPepeTestPQParams(const ArgsManager& args) : CDogecoinRegTestParams(args) {
+    // The regtest-only overrides are not read at all: the schedule and the deployments are fixed.
+    explicit CPepeTestPQParams(const ArgsManager& args) : CDogecoinRegTestParams(args, /*apply_test_args=*/false) {
         strNetworkID = CBaseChainParams::PEPETESTPQ;
         consensus.fPepecoin = true;
         consensus.fValidateAuxpow = true;
@@ -808,7 +811,7 @@ public:
         consensus.vDeployments[Consensus::DEPLOYMENT_TESTDUMMY].nStartTime = 0;
         consensus.vDeployments[Consensus::DEPLOYMENT_TESTDUMMY].nTimeout = 999999999999LL;
         consensus.vDeployments[Consensus::DEPLOYMENT_TAPROOT].nStartTime = Consensus::BIP9Deployment::NEVER_ACTIVE;
-        // Fixed here, whatever -pqheight, -pqphaseadelay or -segwitheight say (those are for regtest).
+        // Fixed here; -pqheight, -pqphaseadelay, -pqecoffdelay and -segwitheight are for regtest.
         consensus.PQHeight = 300;
         consensus.PQPhaseAHeight = 400;
         consensus.PQECOffHeight = consensus.PQPhaseAHeight + consensus.nCoinbaseMaturity + Consensus::Params::PQ_MIN_BLOCKS_AFTER_MATURITY;

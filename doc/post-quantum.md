@@ -418,7 +418,8 @@ classical coins exist to migrate before Phase A. The switch-off is 240 + 1,440
 blocks after Phase A, the minimum `IsPQScheduleSane` accepts, so the last
 classical coinbase (block 399) is spendable for at least 1,440 blocks before classical
 signatures stop. `-pqheight`, `-pqphaseadelay`, `-pqecoffdelay` and
-`-segwitheight` have no effect on this network. The network has no seed
+`-segwitheight` (and `-vbparams`) are not read on this network. The graphical
+wallet keeps its settings apart from the other networks (`Pepecoin-Qt-pepetestpq`). The network has no seed
 nodes yet; connect with `-addnode` or `-connect`.
 
 ## RPC summary
