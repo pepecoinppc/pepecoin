@@ -3901,7 +3901,9 @@ bool CWallet::SignPQInputs(CMutableTransaction& tx, const std::map<COutPoint, Co
         if (VerifyScript(tx.vin[i].scriptSig, spent_outputs[i].scriptPubKey, &tx.vin[i].scriptWitness, flags, checker, &serror)) {
             input_errors.erase(i);
         } else {
-            if (!input_errors.count(i)) input_errors[i] = ScriptErrorString(serror);
+            // Replace the generic note of the classical signer (it does not check P2MR inputs): this input was
+            // checked, and failed.
+            if (!input_errors.count(i) || input_errors[i] == PQ_INPUT_NOT_CHECKED) input_errors[i] = ScriptErrorString(serror);
             complete = false;
         }
     }

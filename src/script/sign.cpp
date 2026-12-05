@@ -470,6 +470,9 @@ bool IsSegWitOutput(const SigningProvider& provider, const CScript& script)
     return false;
 }
 
+const char* const PQ_INPUT_NOT_SIGNED = "Post-quantum (P2MR) input is not signed: sign it with the wallet that holds its key";
+const char* const PQ_INPUT_NOT_CHECKED = "Post-quantum (P2MR) input: not checked against the post-quantum rules";
+
 bool SignTransaction(CMutableTransaction& mtx, const SigningProvider* keystore, const std::map<COutPoint, Coin>& coins, int nHashType, std::map<int, std::string>& input_errors)
 {
     bool fHashSingle = ((nHashType & ~SIGHASH_ANYONECANPAY) == SIGHASH_SINGLE);
@@ -492,8 +495,7 @@ bool SignTransaction(CMutableTransaction& mtx, const SigningProvider* keystore, 
             // A post-quantum (P2MR) input is not signed here: its signature hash commits to the previous output
             // of every input, and the classical signer would clear a witness that is already there (made by the
             // wallet that holds its key). Keep the input as it is; VerifySignedInputs checks it.
-            input_errors[i] = txin.scriptWitness.IsNull() ? "Post-quantum (P2MR) input is not signed: sign it with the wallet that holds its key"
-                                                          : "Post-quantum (P2MR) input: not checked against the post-quantum rules";
+            input_errors[i] = txin.scriptWitness.IsNull() ? PQ_INPUT_NOT_SIGNED : PQ_INPUT_NOT_CHECKED;
             continue;
         }
 
@@ -544,12 +546,22 @@ bool VerifySignedInputs(const CMutableTransaction& mtx, const std::map<COutPoint
         }
         spent_outputs.push_back(it->second.out);
     }
+    // A post-quantum signature hash commits to the amount of every input: with one of them unknown (an
+    // input given without "amount", allowed for a classical one) a P2MR input cannot be checked.
+    bool amounts_known{true};
+    for (const CTxOut& out : spent_outputs) amounts_known &= out.nValue != MAX_MONEY;
     PrecomputedTransactionData txdata;
     txdata.Init(mtx, std::vector<CTxOut>{spent_outputs});
     bool complete = true;
     for (unsigned int i = 0; i < mtx.vin.size(); ++i) {
+        const bool is_p2mr = spent_outputs[i].scriptPubKey.IsPayToMerkleRoot();
         if (spent_outputs[i].nValue == MAX_MONEY && !mtx.vin[i].scriptWitness.IsNull()) {
             input_errors[i] = "Missing amount";
+            complete = false;
+            continue;
+        }
+        if (is_p2mr && !amounts_known && !mtx.vin[i].scriptWitness.IsNull()) {
+            input_errors[i] = "The amount of every input must be known to check a post-quantum input";
             complete = false;
             continue;
         }
@@ -558,9 +570,13 @@ bool VerifySignedInputs(const CMutableTransaction& mtx, const std::map<COutPoint
         if (VerifyScript(mtx.vin[i].scriptSig, spent_outputs[i].scriptPubKey, &mtx.vin[i].scriptWitness, STANDARD_SCRIPT_VERIFY_FLAGS | flags, checker, &serror)) {
             input_errors.erase(i);
         } else {
-            input_errors[i] = spent_outputs[i].scriptPubKey.IsPayToMerkleRoot() && mtx.vin[i].scriptWitness.IsNull()
-                                  ? "Post-quantum (P2MR) input is not signed: sign it with the wallet that holds its key"
-                                  : ScriptErrorString(serror);
+            if (is_p2mr) {
+                input_errors[i] = mtx.vin[i].scriptWitness.IsNull() ? PQ_INPUT_NOT_SIGNED : ScriptErrorString(serror);
+            } else if (!input_errors.count(i)) {
+                // Keep the classical signer's more specific message (for example a missing multisig signature);
+                // a classical input it found complete fails here only under the post-quantum rules.
+                input_errors[i] = ScriptErrorString(serror);
+            }
             complete = false;
         }
     }

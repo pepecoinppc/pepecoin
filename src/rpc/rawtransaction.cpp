@@ -713,8 +713,27 @@ static RPCHelpMan combinerawtransaction()
         }
         if (coin.out.scriptPubKey.IsPayToMerkleRoot()) {
             // A post-quantum (P2MR) witness cannot be merged or rebuilt from its parts (the classical signer
-            // would clear it): keep the first one any of the transactions carries.
+            // would clear it). Keep the first one that verifies (its signature hash commits to the previous
+            // output of every input, which are all known here); if none does, the first one there is.
+            std::vector<CTxOut> spent_outputs;
+            for (const CTxIn& in : mergedTx.vin) spent_outputs.push_back(view.AccessCoin(in.prevout).out);
+            bool found{false};
             for (const CMutableTransaction& txv : txVariants) {
+                if (txv.vin.size() <= i || txv.vin[i].scriptWitness.IsNull()) continue;
+                CMutableTransaction candidate{mergedTx};
+                candidate.vin[i].scriptWitness = txv.vin[i].scriptWitness;
+                PrecomputedTransactionData txdata;
+                txdata.Init(candidate, std::vector<CTxOut>{spent_outputs});
+                const MutableTransactionSignatureChecker checker(&candidate, i, coin.out.nValue, txdata);
+                if (VerifyScript(candidate.vin[i].scriptSig, coin.out.scriptPubKey, &candidate.vin[i].scriptWitness,
+                                 STANDARD_SCRIPT_VERIFY_FLAGS | SCRIPT_VERIFY_P2MR, checker)) {
+                    txin.scriptWitness = txv.vin[i].scriptWitness;
+                    found = true;
+                    break;
+                }
+            }
+            for (const CMutableTransaction& txv : txVariants) {
+                if (found) break;
                 if (txv.vin.size() > i && !txv.vin[i].scriptWitness.IsNull()) {
                     txin.scriptWitness = txv.vin[i].scriptWitness;
                     break;

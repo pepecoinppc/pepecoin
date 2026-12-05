@@ -11,8 +11,9 @@ never complete, however well it is signed.
 """
 from decimal import Decimal
 
+from test_framework.messages import CTransaction, FromHex
 from test_framework.test_framework import BitcoinTestFramework
-from test_framework.util import assert_equal
+from test_framework.util import assert_equal, assert_raises_rpc_error
 
 PQ_HEIGHT = 300
 PHASE_A = 305
@@ -43,7 +44,9 @@ class PQRawSignTest(BitcoinTestFramework):
         legacy = [other.getnewaddress("", "legacy") for _ in range(2)]
         keys = [other.dumpprivkey(a) for a in legacy]
         mining = w.getnewaddress("", "legacy")
+        assert_raises_rpc_error(-4, "not available before the post-quantum upgrade", w.getrawchangeaddress, "p2mr")
         node.generatetoaddress(PQ_HEIGHT + 1, mining)
+        assert w.getrawchangeaddress("p2mr").startswith("rpep1z")
         p2mr = w.getnewaddress()
         assert p2mr.startswith("rpep1z"), p2mr
         txid_p2mr = w.sendtoaddress(p2mr, 10)
@@ -72,6 +75,34 @@ class PQRawSignTest(BitcoinTestFramework):
         combined = node.combinerawtransaction([by_key["hex"], by_wallet["hex"]])
         assert_equal(node.decoderawtransaction(combined)["vin"][0].get("txinwitness"), pq_witness)
         assert_equal(combined, signed["hex"])
+        self.log.info("...and prefers a P2MR witness that verifies over one that does not, in any order")
+        bad_tx = FromHex(CTransaction(), by_wallet["hex"])
+        sig = bytearray(bad_tx.wit.vtxinwit[0].scriptWitness.stack[0])
+        sig[0] ^= 1
+        bad_tx.wit.vtxinwit[0].scriptWitness.stack[0] = bytes(sig)
+        bad = bad_tx.serialize().hex()
+        assert_equal(node.combinerawtransaction([bad, by_key["hex"], by_wallet["hex"]]), signed["hex"])
+        assert_equal(node.combinerawtransaction([by_key["hex"], bad, by_wallet["hex"]]), signed["hex"])
+
+        self.log.info("A P2MR witness that fails is reported as failing, not as unchecked")
+        for res in (node.signrawtransactionwithkey(bad, [keys[0]], [pq_coin, classical[0]]),
+                    other.signrawtransactionwithwallet(bad, [pq_coin, classical[0]])):
+            assert not res["complete"]
+            err = next(e["error"] for e in res["errors"] if e["vout"] == pq_coin["vout"] and e["txid"] == pq_coin["txid"])
+            assert "not checked" not in err and "not signed" not in err, err
+
+        self.log.info("With an input amount unknown, a P2MR input cannot be checked: said so")
+        no_amount = dict(classical[0])
+        del no_amount["amount"]
+        res = node.signrawtransactionwithkey(by_wallet["hex"], [keys[0]], [pq_coin, no_amount])
+        assert not res["complete"]
+        assert any("amount of every input must be known" in e["error"] for e in res["errors"]), res
+
+        self.log.info("After activation a classical input keeps the classical signer's message")
+        raw_c = node.createrawtransaction([{"txid": classical[1]["txid"], "vout": classical[1]["vout"]}], [{dest: Decimal("9.9")}])
+        res = node.signrawtransactionwithkey(raw_c, [keys[0]], [classical[1]])  # not its key
+        assert_equal(res["complete"], False)
+        assert "possibly missing key" in res["errors"][0]["error"], res
         assert_equal(node.testmempoolaccept([combined])[0]["allowed"], True)
         node.sendrawtransaction(combined)
         node.generatetoaddress(1, w.getnewaddress())

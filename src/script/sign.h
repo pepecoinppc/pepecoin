@@ -173,6 +173,10 @@ bool IsSegWitOutput(const SigningProvider& provider, const CScript& script);
 /** Sign the CMutableTransaction */
 bool SignTransaction(CMutableTransaction& mtx, const SigningProvider* provider, const std::map<COutPoint, Coin>& coins, int sighash, std::map<int, std::string>& input_errors);
 
+/** Errors SignTransaction reports for a post-quantum (P2MR) input, which it never signs itself. */
+extern const char* const PQ_INPUT_NOT_SIGNED;
+extern const char* const PQ_INPUT_NOT_CHECKED;
+
 /** Check every input of a signed transaction with the standard flags plus `flags` (the post-quantum flags of
  *  the next block: SCRIPT_VERIFY_P2MR, and SCRIPT_VERIFY_NO_EC after the switch-off). Post-quantum inputs are
  *  checked with the previous outputs of all inputs, which their signature hash needs. Sets or clears the
