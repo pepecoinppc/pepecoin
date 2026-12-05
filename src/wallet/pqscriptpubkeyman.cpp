@@ -125,7 +125,7 @@ bool PQScriptPubKeyMan::SetupGeneration(bool)
 
 void PQScriptPubKeyMan::SecretFromHDMaster(const CKey& master, CKeyingMaterial& secret)
 {
-    static const std::string TAG{"PEPE-PQ-SECRET-v1"};
+    static const std::string TAG{"PEP-PQ-SECRET-v1"};
     assert(master.IsValid() && master.size() == 32);
     std::vector<unsigned char, secure_allocator<unsigned char>> out(CHMAC_SHA512::OUTPUT_SIZE);
     CHMAC_SHA512 hmac(reinterpret_cast<const unsigned char*>(TAG.data()), TAG.size());

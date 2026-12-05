@@ -56,7 +56,7 @@ public:
     //! handed out twice; keys are derived up to those indexes plus the pool.
     bool SetupWithSecret(const CKeyingMaterial& secret, uint32_t next_receive = 0, uint32_t next_change = 0);
     //! The post-quantum secret of a wallet whose HD master private key is `master`:
-    //! the first 32 bytes of HMAC-SHA512(key = "PEPE-PQ-SECRET-v1", data = the 32-byte private key).
+    //! the first 32 bytes of HMAC-SHA512(key = "PEP-PQ-SECRET-v1", data = the 32-byte private key).
     //! Only ever fed with private material: nothing derivable from an extended public key.
     static void SecretFromHDMaster(const CKey& master, CKeyingMaterial& secret);
     //! The secret all post-quantum keys are derived from. Fails while the wallet is locked, and if the

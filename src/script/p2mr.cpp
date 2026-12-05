@@ -36,8 +36,8 @@ SingleKeyOutput BuildSingleKeyOutput(const slhdsa::PublicKey& pubkey)
 bool DeriveKey(Span<const unsigned char> secret, uint32_t account, uint32_t index, slhdsa::SecretKey& sk, slhdsa::PublicKey& pk)
 {
     if (secret.size() != 32) return false;
-    // Not std::string_view: this tree builds as C++11. The key is the 17 tag bytes, without the terminating NUL.
-    static constexpr char DERIVATION_TAG[] = "PEPE-PQ-SLHDSA-v1";
+    // Not std::string_view: this tree builds as C++11. The key is the 16 tag bytes, without the terminating NUL.
+    static constexpr char DERIVATION_TAG[] = "PEP-PQ-SLHDSA-v1";
     unsigned char path[8];
     WriteBE32(path, account);
     WriteBE32(path + 4, index);

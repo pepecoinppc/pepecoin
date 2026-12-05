@@ -36,7 +36,7 @@ SingleKeyOutput BuildSingleKeyOutput(const slhdsa::PublicKey& pubkey);
 
 /** Derive an SLH-DSA key pair from a 32-byte wallet secret and a two-level index.
  *
- *  seeds = HMAC-SHA512(key = "PEPE-PQ-SLHDSA-v1", msg = secret || be32(account) || be32(index))
+ *  seeds = HMAC-SHA512(key = "PEP-PQ-SLHDSA-v1", msg = secret || be32(account) || be32(index))
  *  SK.seed, SK.prf, PK.seed = seeds[0:16], seeds[16:32], seeds[32:48]
  *
  *  Only secret material enters the derivation: nothing about the key pair can be computed from

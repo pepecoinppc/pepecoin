@@ -43,10 +43,10 @@ BOOST_AUTO_TEST_CASE(derive_key)
     BOOST_REQUIRE(p2mr::DeriveKey(secret, 0, 5, sk, pk));
 
     // Seeds computed independently (Python hmac/hashlib):
-    //   HMAC-SHA512("PEPE-PQ-SLHDSA-v1", 0x11*32 || be32(0) || be32(5))
-    const auto sk_seed = ParseHex("f741ff7410aae34fee0dde4315ba11d1");
-    const auto sk_prf = ParseHex("686da9650804e80d7e2c94187353bd16");
-    const auto pk_seed = ParseHex("2274b25cf28120acd2b556f8a469d9a0");
+    //   HMAC-SHA512("PEP-PQ-SLHDSA-v1", 0x11*32 || be32(0) || be32(5))
+    const auto sk_seed = ParseHex("9804da92d4b9cefc9349ce6cf292e166");
+    const auto sk_prf = ParseHex("d565a6b2e2712e1a7b46745edd661632");
+    const auto pk_seed = ParseHex("d3b2714308280a5d9908d61db843e80a");
     slhdsa::SecretKey sk_expected;
     slhdsa::PublicKey pk_expected;
     BOOST_REQUIRE(slhdsa::KeyGen(sk_seed, sk_prf, pk_seed, sk_expected, pk_expected));
@@ -162,7 +162,7 @@ BOOST_AUTO_TEST_CASE(sign_inputs)
 }
 
 // The derivation of the post-quantum secret from the HD master key must never change: coins would be
-// lost. Known answer: HMAC-SHA512(key = "PEPE-PQ-SECRET-v1", data = 32 bytes of 0x01), first 32 bytes.
+// lost. Known answer: HMAC-SHA512(key = "PEP-PQ-SECRET-v1", data = 32 bytes of 0x01), first 32 bytes.
 BOOST_AUTO_TEST_CASE(pq_secret_from_hd_master_known_answer)
 {
     const std::vector<unsigned char> raw(32, 0x01);
@@ -171,7 +171,7 @@ BOOST_AUTO_TEST_CASE(pq_secret_from_hd_master_known_answer)
     BOOST_REQUIRE(master.IsValid());
     CKeyingMaterial secret;
     PQScriptPubKeyMan::SecretFromHDMaster(master, secret);
-    BOOST_CHECK_EQUAL(HexStr(secret), "4a42d839417bf7ea05de866517d451d03744bc4513b475cdba7252f66440f1a1");
+    BOOST_CHECK_EQUAL(HexStr(secret), "2e6f76df3f941b6f767570646c43e56e5f6cdfeffd8f23f197763dd53f09dfea");
 }
 
 BOOST_AUTO_TEST_SUITE_END()
