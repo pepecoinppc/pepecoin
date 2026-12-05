@@ -358,4 +358,62 @@ BOOST_AUTO_TEST_CASE(no_ec_flag)
     BOOST_CHECK_EQUAL(err, SCRIPT_ERR_EC_DISABLED);
 }
 
+// The shared classifier (PSBT finalize/analyze, the wallet's complete check, abandoning invalid transactions)
+// agrees with VerifyScript under SCRIPT_VERIFY_NO_EC on the witness shape.
+BOOST_AUTO_TEST_CASE(classify_spend_after_ec_off)
+{
+    using C = PQSpendAfterECOff;
+    const std::vector<unsigned char> leaf(1 + 32, 0x07);
+    const uint256 hleaf = ComputeTapleafHash(P2MR_LEAF_PQ, leaf);
+    const uint256 hsib = ComputeTapleafHash(TAPROOT_LEAF_TAPSCRIPT, Bytes({OP_TRUE}));
+    const CScript spk = P2MRScriptPubKey(ComputeTapbranchHash(hleaf, hsib));
+    CScriptWitness good;
+    good.stack = {std::vector<unsigned char>(64, 1), leaf, Control(P2MR_LEAF_PQ, {hsib})};
+    BOOST_CHECK(ClassifySpendAfterECOff(&spk, CScript(), good) == C::VALID);
+    // With an annex (three or more elements).
+    CScriptWitness annexed{good};
+    annexed.stack.push_back(Bytes({ANNEX_TAG, 0x00}));
+    BOOST_CHECK(ClassifySpendAfterECOff(&spk, CScript(), annexed) == C::VALID);
+    // Unknown spent output: the witness is a post-quantum leaf, so it cannot be told.
+    BOOST_CHECK(ClassifySpendAfterECOff(nullptr, CScript(), good) == C::UNKNOWN);
+    // Not final: unknown, never valid.
+    BOOST_CHECK(ClassifySpendAfterECOff(&spk, CScript(), CScriptWitness{}) == C::UNKNOWN);
+    BOOST_CHECK(ClassifySpendAfterECOff(nullptr, CScript(), CScriptWitness{}) == C::UNKNOWN);
+    // A classical output is frozen, final or not.
+    const CScript p2wpkh = CScript() << OP_0 << std::vector<unsigned char>(20, 1);
+    BOOST_CHECK(ClassifySpendAfterECOff(&p2wpkh, CScript(), CScriptWitness{}) == C::FROZEN);
+    // A classical-looking final witness or a final scriptSig is frozen even without the spent output.
+    CScriptWitness ec;
+    ec.stack = {std::vector<unsigned char>(71, 1), std::vector<unsigned char>(33, 0x02)};
+    BOOST_CHECK(ClassifySpendAfterECOff(nullptr, CScript(), ec) == C::FROZEN);
+    ec.stack.back()[0] = 0x03; // parity bit set, leaf version 0x02
+    BOOST_CHECK(ClassifySpendAfterECOff(nullptr, CScript(), ec) == C::FROZEN);
+    BOOST_CHECK(ClassifySpendAfterECOff(nullptr, CScript() << OP_TRUE, CScriptWitness{}) == C::FROZEN);
+    // Script leaf, depth 0, wrong root, bad control size, annex with two elements.
+    CScriptWitness script_leaf;
+    const uint256 hts = ComputeTapleafHash(TAPROOT_LEAF_TAPSCRIPT, Bytes({OP_TRUE}));
+    script_leaf.stack = {Bytes({OP_TRUE}), Control(TAPROOT_LEAF_TAPSCRIPT, {hleaf})};
+    const CScript spk2 = P2MRScriptPubKey(ComputeTapbranchHash(hts, hleaf));
+    BOOST_CHECK(ClassifySpendAfterECOff(&spk2, CScript(), script_leaf) == C::FROZEN);
+    CScriptWitness depth0;
+    depth0.stack = {std::vector<unsigned char>(64, 1), leaf, Control(P2MR_LEAF_PQ, {})};
+    const CScript spk0 = P2MRScriptPubKey(hleaf);
+    BOOST_CHECK(ClassifySpendAfterECOff(&spk0, CScript(), depth0) == C::FROZEN);
+    const CScript other = P2MRScriptPubKey(hsib);
+    BOOST_CHECK(ClassifySpendAfterECOff(&other, CScript(), good) == C::FROZEN);
+    CScriptWitness badsize{good};
+    badsize.stack.back().push_back(0);
+    BOOST_CHECK(ClassifySpendAfterECOff(&spk, CScript(), badsize) == C::FROZEN);
+    CScriptWitness two;
+    two.stack = {leaf, Bytes({ANNEX_TAG})};
+    BOOST_CHECK(ClassifySpendAfterECOff(&spk, CScript(), two) == C::FROZEN);
+    // The same verdicts as VerifyScript with NO_EC on the shape (the signature itself is not judged here).
+    ScriptError err;
+    BOOST_CHECK(Verify(spk2, script_leaf, P2MR_FLAGS, err)); // valid before the switch-off
+    BOOST_CHECK(!Verify(spk2, script_leaf, P2MR_FLAGS | SCRIPT_VERIFY_NO_EC, err));
+    BOOST_CHECK_EQUAL(err, SCRIPT_ERR_PQ_REQUIRED);
+    BOOST_CHECK(!Verify(spk0, depth0, P2MR_FLAGS | SCRIPT_VERIFY_NO_EC, err));
+    BOOST_CHECK_EQUAL(err, SCRIPT_ERR_PQ_REQUIRED);
+}
+
 BOOST_AUTO_TEST_SUITE_END()

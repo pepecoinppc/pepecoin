@@ -1392,17 +1392,14 @@ static RPCHelpMan finalizepsbt()
 
     UniValue result(UniValue::VOBJ);
     // Post-quantum upgrade: once secp256k1 signatures are switched off, an input that spends a classical
-    // output cannot be valid, however well it is signed. Do not call such a transaction complete.
+    // output, or a P2MR output through a script leaf, cannot be valid however well it is signed; an input
+    // without UTXO information cannot be checked. Do not call such a transaction complete.
     if (complete) {
         const int next_height = WITH_LOCK(cs_main, return ::ChainActive().Height() + 1);
         if (Params().GetConsensus().IsPQECOff(next_height)) {
-            for (unsigned int i = 0; i < psbtx.tx->vin.size(); ++i) {
-                CTxOut utxo;
-                if (psbtx.GetInputUTXO(utxo, i) && !utxo.scriptPubKey.IsPayToMerkleRoot()) {
-                    complete = false;
-                    result.pushKV("warning", "The transaction spends classical outputs, which are frozen: secp256k1 signatures are disabled by the post-quantum upgrade");
-                    break;
-                }
+            if (const Optional<PSBTECOffProblem> problem = PSBTInvalidAfterECOff(psbtx)) {
+                complete = false;
+                result.pushKV("warning", problem->message);
             }
         }
     }
@@ -1815,6 +1812,25 @@ static RPCHelpMan analyzepsbt()
     }
 
     PSBTAnalysis psbta = AnalyzePSBT(psbtx);
+    // Post-quantum upgrade: as in finalizepsbt, from the switch-off a PSBT that spends a classical output, or
+    // P2MR through a script leaf, can never become a valid transaction: never report it as ready to finalize
+    // or extract. Checked whatever the next role (a finalized PSBT without UTXO information answers
+    // "updater", and its final witness alone may already show that it is frozen). An error leaves no role to
+    // go on with (next: creator, as for the other invalid PSBTs); an input that cannot be judged yet caps the
+    // next role at updater (no UTXO) or finalizer (not final).
+    if (psbta.error.empty()) {
+        const int next_height = WITH_LOCK(cs_main, return ::ChainActive().Height() + 1);
+        if (Params().GetConsensus().IsPQECOff(next_height)) {
+            if (const Optional<PSBTECOffProblem> problem = PSBTInvalidAfterECOff(psbtx)) {
+                if (problem->kind == PSBTECOffProblem::INVALID) {
+                    psbta.SetInvalid(problem->message);
+                } else {
+                    const PSBTRole cap = problem->kind == PSBTECOffProblem::UNKNOWN_UTXO ? PSBTRole::UPDATER : PSBTRole::FINALIZER;
+                    if (psbta.next > cap) psbta.next = cap;
+                }
+            }
+        }
+    }
 
     UniValue result(UniValue::VOBJ);
     UniValue inputs_result(UniValue::VARR);
@@ -1865,18 +1881,6 @@ static RPCHelpMan analyzepsbt()
     result.pushKV("next", PSBTRoleName(psbta.next));
     if (!psbta.error.empty()) {
         result.pushKV("error", psbta.error);
-    } else {
-        // Post-quantum upgrade: after the switch-off a classical input can never be valid (see finalizepsbt).
-        const int next_height = WITH_LOCK(cs_main, return ::ChainActive().Height() + 1);
-        if (Params().GetConsensus().IsPQECOff(next_height)) {
-            for (unsigned int i = 0; i < psbtx.tx->vin.size(); ++i) {
-                CTxOut utxo;
-                if (psbtx.GetInputUTXO(utxo, i) && !utxo.scriptPubKey.IsPayToMerkleRoot()) {
-                    result.pushKV("error", "The transaction spends classical outputs, which are frozen: secp256k1 signatures are disabled by the post-quantum upgrade");
-                    break;
-                }
-            }
-        }
     }
 
     return result;

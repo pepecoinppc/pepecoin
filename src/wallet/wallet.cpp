@@ -1268,10 +1268,27 @@ void CWallet::AbandonTransactionsInvalidAfterPQStage(int next_height, bool at_lo
             }
         }
         if (!bad && params.IsPQECOff(next_height)) {
+            // Each input with the shared classifier (as for PSBTs). A parent the wallet does not have is
+            // looked up through the node (UTXO set and mempool); an input whose spent output stays unknown,
+            // and whose witness does not settle it, is left alone.
+            std::map<COutPoint, Coin> coins;
             for (const CTxIn& txin : wtx.tx->vin) {
+                if (!mapWallet.count(txin.prevout.hash)) coins[txin.prevout];
+            }
+            if (!coins.empty()) chain().findCoins(coins);
+            for (const CTxIn& txin : wtx.tx->vin) {
+                const CScript* spent = nullptr;
                 const auto prev = mapWallet.find(txin.prevout.hash);
-                if (prev == mapWallet.end() || txin.prevout.n >= prev->second.tx->vout.size()) continue;
-                if (!prev->second.tx->vout[txin.prevout.n].scriptPubKey.IsPayToMerkleRoot()) bad = true;
+                if (prev != mapWallet.end()) {
+                    if (txin.prevout.n < prev->second.tx->vout.size()) spent = &prev->second.tx->vout[txin.prevout.n].scriptPubKey;
+                } else {
+                    const auto coin = coins.find(txin.prevout);
+                    if (coin != coins.end() && !coin->second.IsSpent()) spent = &coin->second.out.scriptPubKey;
+                }
+                if (ClassifySpendAfterECOff(spent, txin.scriptSig, txin.scriptWitness) == PQSpendAfterECOff::FROZEN) {
+                    bad = true;
+                    break;
+                }
             }
         }
         if (bad) invalid.push_back(entry.first);
@@ -2773,11 +2790,12 @@ TransactionError CWallet::FillPSBT(PartiallySignedTransaction& psbtx, bool& comp
     for (const auto& input : psbtx.inputs) {
         complete &= PSBTInputSigned(input);
     }
-    // After the classical switch-off a classical input cannot be spent, however well it is signed.
-    if (complete && IsPQECOff()) {
-        for (unsigned int i = 0; i < psbtx.tx->vin.size(); ++i) {
-            CTxOut utxo;
-            if (psbtx.GetInputUTXO(utxo, i) && !utxo.scriptPubKey.IsPayToMerkleRoot()) complete = false;
+    // After the classical switch-off a classical input, or a P2MR input spent through a script leaf, makes
+    // the transaction invalid however well it is signed; an input without UTXO information cannot be checked.
+    if (complete && WITH_LOCK(cs_wallet, return IsPQECOff())) {
+        if (const Optional<PSBTECOffProblem> problem = PSBTInvalidAfterECOff(psbtx)) {
+            WalletLogPrintf("FillPSBT: not complete after the post-quantum switch-off: %s\n", problem->message);
+            complete = false;
         }
     }
 

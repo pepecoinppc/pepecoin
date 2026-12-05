@@ -2067,6 +2067,33 @@ static bool VerifyWitnessProgram(const CScriptWitness& witness, int witversion, 
     // There is intentionally no return statement here, to be able to use "control reaches end of non-void function" warnings to detect gaps in the logic above.
 }
 
+PQSpendAfterECOff ClassifySpendAfterECOff(const CScript* spent_script, const CScript& script_sig, const CScriptWitness& witness)
+{
+    if (spent_script && !spent_script->IsPayToMerkleRoot()) return PQSpendAfterECOff::FROZEN;
+    if (!script_sig.empty()) return PQSpendAfterECOff::FROZEN; // native P2MR needs an empty scriptSig
+    if (witness.IsNull()) return PQSpendAfterECOff::UNKNOWN;   // not final
+    // As VerifyWitnessProgram for P2MR under SCRIPT_VERIFY_NO_EC.
+    Span<const std::vector<unsigned char>> stack{witness.stack};
+    if (stack.size() < 2) return PQSpendAfterECOff::FROZEN;
+    if (!stack.back().empty() && stack.back()[0] == ANNEX_TAG) {
+        if (stack.size() == 2) return PQSpendAfterECOff::FROZEN;
+        stack = stack.first(stack.size() - 1);
+    }
+    const std::vector<unsigned char>& control = stack[stack.size() - 1];
+    const std::vector<unsigned char>& leaf = stack[stack.size() - 2];
+    if (control.size() < P2MR_CONTROL_BASE_SIZE || control.size() > P2MR_CONTROL_MAX_SIZE ||
+        (control.size() - P2MR_CONTROL_BASE_SIZE) % TAPROOT_CONTROL_NODE_SIZE != 0 || (control[0] & 1) != 1) {
+        return PQSpendAfterECOff::FROZEN;
+    }
+    const uint8_t leaf_version = control[0] & TAPROOT_LEAF_MASK;
+    // Depth 0 (no sibling) and every leaf version but the post-quantum one fail with SCRIPT_ERR_PQ_REQUIRED.
+    if (control.size() == P2MR_CONTROL_BASE_SIZE || leaf_version != P2MR_LEAF_PQ) return PQSpendAfterECOff::FROZEN;
+    if (!spent_script) return PQSpendAfterECOff::UNKNOWN;
+    const uint256 root = ComputeP2MRMerkleRoot(control, ComputeTapleafHash(leaf_version, leaf));
+    if (memcmp(root.begin(), spent_script->data() + 2, WITNESS_V2_P2MR_SIZE) != 0) return PQSpendAfterECOff::FROZEN;
+    return PQSpendAfterECOff::VALID;
+}
+
 bool VerifyScript(const CScript& scriptSig, const CScript& scriptPubKey, const CScriptWitness* witness, unsigned int flags, const BaseSignatureChecker& checker, ScriptError* serror)
 {
     static const CScriptWitness emptyWitness;

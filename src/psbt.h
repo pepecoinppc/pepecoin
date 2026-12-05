@@ -569,6 +569,20 @@ std::string PSBTRoleName(PSBTRole role);
 /** Checks whether a PSBTInput is already signed. */
 bool PSBTInputSigned(const PSBTInput& input);
 
+/** Why a PSBT cannot be reported complete from the post-quantum switch-off height. */
+struct PSBTECOffProblem {
+    enum Kind {
+        INVALID,       //!< an input is frozen (ClassifySpendAfterECOff): never valid
+        UNKNOWN_UTXO,  //!< an input has no UTXO information, and its final witness does not settle it
+        UNKNOWN_FINAL, //!< an input has no final scriptSig or witness yet
+    } kind;
+    std::string message;
+};
+/** The first problem that keeps the PSBT from being a valid transaction from the switch-off height, or
+ *  nothing (every input VALID). An invalid input wins over an unknown one. Callers apply it only when the next
+ *  block is at or past the switch-off; an unknown input is never complete. */
+Optional<PSBTECOffProblem> PSBTInvalidAfterECOff(const PartiallySignedTransaction& psbtx);
+
 /** Signs a PSBTInput, verifying that all provided data matches what is being signed. */
 bool SignPSBTInput(const SigningProvider& provider, PartiallySignedTransaction& psbt, int index, int sighash = SIGHASH_ALL, SignatureData* out_sigdata = nullptr, bool use_dummy = false);
 

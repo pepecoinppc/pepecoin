@@ -353,6 +353,19 @@ uint256 ComputeTapbranchHash(Span<const unsigned char> a, Span<const unsigned ch
 /** Compute the BIP 360 P2MR Merkle root from a P2MR control block (siblings start at byte 1) and a tapleaf hash. */
 uint256 ComputeP2MRMerkleRoot(Span<const unsigned char> control, const uint256& tapleaf_hash);
 
+/** How one input fares from the EC switch-off (SCRIPT_VERIFY_NO_EC), judged without running scripts. */
+enum class PQSpendAfterECOff {
+    VALID,   //!< a P2MR spend through a post-quantum signature leaf below the root
+    FROZEN,  //!< never valid any more: a classical output, or a P2MR spend that is not such a leaf
+    UNKNOWN, //!< cannot be told: no spent output known, or no final scriptSig/witness yet
+};
+/** Shared by finalizepsbt, analyzepsbt, the wallet's PSBT complete check and its abandoning of transactions a
+ *  stage made invalid. spent_script is the spent output's scriptPubKey, or nullptr when unknown; script_sig and
+ *  witness are the final ones (empty if not final). The witness is parsed as VerifyWitnessProgram does
+ *  (optional annex, control block, leaf). A final scriptSig, or a final witness that is not a post-quantum
+ *  leaf, is frozen whatever the spent output (a native P2MR spend has an empty scriptSig). */
+PQSpendAfterECOff ClassifySpendAfterECOff(const CScript* spent_script, const CScript& script_sig, const CScriptWitness& witness);
+
 bool VerifyScript(const CScript& scriptSig, const CScript& scriptPubKey, const CScriptWitness* witness, unsigned int flags, const BaseSignatureChecker& checker, ScriptError* serror = nullptr);
 
 size_t CountWitnessSigOps(const CScript& scriptSig, const CScript& scriptPubKey, const CScriptWitness* witness, unsigned int flags);

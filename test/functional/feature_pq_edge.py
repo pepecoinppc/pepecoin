@@ -8,6 +8,7 @@ boundary, damaged post-quantum wallet records, and wallets without private keys.
 Stages on this regtest chain: PQHeight 300, Phase A 305, EC switch-off 312.
 """
 from decimal import Decimal
+import base64
 import os
 import shutil
 import sqlite3
@@ -26,6 +27,52 @@ RAW_FEE = Decimal("0.1")
 
 def db_key(name, *ints):
     return bytes([len(name)]) + name.encode() + b"".join(struct.pack("<I", i) for i in ints)
+
+
+def strip_psbt_utxos(node, psbt_b64):
+    """The PSBT without its inputs' UTXO information (non_witness_utxo and witness_utxo records)."""
+    n_inputs = len(node.decodepsbt(psbt_b64)["inputs"])
+    data = base64.b64decode(psbt_b64)
+    assert data[:5] == b"psbt\xff"
+    pos = 5
+
+    def compact_size():
+        nonlocal pos
+        n = data[pos]
+        pos += 1
+        if n < 0xfd:
+            return n
+        size = {0xfd: 2, 0xfe: 4, 0xff: 8}[n]
+        n = int.from_bytes(data[pos:pos + size], "little")
+        pos += size
+        return n
+
+    def read_map():
+        """[(key type, raw bytes of the record)] up to the separator, which is consumed."""
+        nonlocal pos
+        entries = []
+        while True:
+            start = pos
+            key_len = compact_size()
+            if key_len == 0:
+                return entries
+            key_type = data[pos]
+            pos += key_len
+            value_len = compact_size()  # (not "pos += compact_size()": pos would be read before the call)
+            pos += value_len
+            entries.append((key_type, data[start:pos]))
+
+    out = bytearray(data[:5])
+    for _, raw in read_map():  # global map
+        out += raw
+    out += b"\x00"
+    for _ in range(n_inputs):
+        for key_type, raw in read_map():
+            if key_type not in (0x00, 0x01):  # PSBT_IN_NON_WITNESS_UTXO, PSBT_IN_WITNESS_UTXO
+                out += raw
+        out += b"\x00"
+    out += data[pos:]  # the output maps, unchanged
+    return base64.b64encode(bytes(out)).decode()
 
 
 class PQEdgeTest(BitcoinTestFramework):
@@ -160,6 +207,10 @@ class PQEdgeTest(BitcoinTestFramework):
         node.generatetoaddress(EC_OFF - 2 - node.getblockcount(), mining)  # 310
         utxos = [u for u in node.listunspent() if not self.is_p2mr(node, u["txid"], u["vout"]) and u["spendable"]]
         migrate_hex = self.spend(node, utxos[0], pq)
+        # Signed and finalized before the switch-off, never broadcast: frozen after it.
+        psbt = node.createpsbt([{"txid": utxos[1]["txid"], "vout": utxos[1]["vout"]}], [{pq: utxos[1]["amount"] - RAW_FEE}])
+        self.presigned_classical = node.walletprocesspsbt(psbt)
+        assert self.presigned_classical["complete"]
         migrate = node.sendrawtransaction(migrate_hex)
         node.generateblock(mining, [])  # 311, empty: the next block has EC switched off
         assert_equal(node.getrawmempool(), [])
@@ -179,10 +230,39 @@ class PQEdgeTest(BitcoinTestFramework):
         final = node.sendtoaddress(pq, 1)
         node.generatetoaddress(1, mining)
         assert_equal(node.gettransaction(final)["confirmations"], 1)
+        self.psbt_after_switch_off(node, pq)
 
         self.wallets_without_private_keys(node, pq)
         if self.is_sqlite_compiled():
             self.damaged_records(node)
+
+    def psbt_after_switch_off(self, node, pq):
+        self.log.info("After the switch-off, a finalized classical PSBT without UTXO information is never complete")
+        # Signed before the switch-off: final scriptSig/witness, and no UTXO information in the PSBT.
+        assert not node.finalizepsbt(self.presigned_classical["psbt"])["complete"]  # with its UTXO: frozen
+        stripped = strip_psbt_utxos(node, self.presigned_classical["psbt"])
+        final = node.finalizepsbt(stripped)
+        assert not final["complete"]
+        assert "does not spend a P2MR output" in final["warning"], final
+        analysis = node.analyzepsbt(stripped)
+        assert_equal(analysis["next"], "creator")
+        assert "does not spend a P2MR output" in analysis["error"], analysis
+        self.log.info("...and a signed P2MR PSBT without UTXO information needs an updater first")
+        coin = next(u for u in node.listunspent() if u["address"] == pq)
+        psbt = node.createpsbt([{"txid": coin["txid"], "vout": coin["vout"]}], [{pq: coin["amount"] - RAW_FEE}])
+        signed = node.walletprocesspsbt(psbt)
+        assert signed["complete"], signed
+        signed["hex"] = node.finalizepsbt(signed["psbt"])["hex"]
+        stripped = strip_psbt_utxos(node, signed["psbt"])
+        final = node.finalizepsbt(stripped)
+        assert not final["complete"]
+        assert "no UTXO information" in final["warning"], final
+        assert_equal(node.analyzepsbt(stripped)["next"], "updater")
+        updated = node.utxoupdatepsbt(stripped)
+        assert_equal(node.analyzepsbt(updated)["next"], "extractor")
+        final = node.finalizepsbt(updated)
+        assert final["complete"], final
+        assert_equal(final["hex"], signed["hex"])
 
     def wallets_without_private_keys(self, node, pq):
         self.log.info("A wallet without private keys cannot create post-quantum keys")
