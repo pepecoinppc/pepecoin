@@ -959,6 +959,14 @@ CChain& ChainActive();
 /** Global variable that points to the active block tree (protected by cs_main) */
 extern std::unique_ptr<CBlockTreeDB> pblocktree;
 
+/** Post-quantum "pqrules" marker. Armed at start (init.cpp) once this node is known to have validated its
+ *  whole active chain under the post-quantum rules; then FlushStateToDisk records each new coins tip in
+ *  the marker (synced) before the coins database is flushed. Never armed by a start that only warns. */
+extern bool g_pq_marker_armed GUARDED_BY(::cs_main);
+extern std::vector<int32_t> g_pq_marker_schedule GUARDED_BY(::cs_main);
+//! The tip last recorded in the marker (the coins tip on disk once the following flush has completed).
+extern uint256 g_pq_marker_tip GUARDED_BY(::cs_main);
+
 /**
  * Return the spend height, which is one more than the inputs.GetBestBlock().
  * While checking, GetBestBlock() refers to the parent block. (protected by cs_main)

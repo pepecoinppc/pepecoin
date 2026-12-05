@@ -103,6 +103,9 @@ bool CBlockIndexWorkComparator::operator()(const CBlockIndex *pa, const CBlockIn
 }
 
 ChainstateManager g_chainman;
+bool g_pq_marker_armed{false};
+std::vector<int32_t> g_pq_marker_schedule;
+uint256 g_pq_marker_tip;
 
 CChainState& ChainstateActive()
 {
@@ -2537,6 +2540,18 @@ bool CChainState::FlushStateToDisk(
             // overwrite one. Still, use a conservative safety factor of 2.
             if (!CheckDiskSpace(GetDataDir(), 48 * 2 * 2 * CoinsTip().GetCacheSize())) {
                 return AbortNode(state, "Disk space is too low!", _("Disk space is too low!"));
+            }
+            // Post-quantum rules: record the tip in the "pqrules" marker first (synced), so that the marker is
+            // never behind the coins database. A crash between the two writes leaves the coins at the
+            // previous recorded tip, which the marker also holds.
+            if (g_pq_marker_armed && this == &ChainstateActive()) {
+                const uint256 best{CoinsTip().GetBestBlock()};
+                if (best != g_pq_marker_tip) {
+                    if (!pblocktree->WritePQRulesMarker(g_pq_marker_schedule, best, g_pq_marker_tip)) {
+                        return AbortNode(state, "Failed to write the post-quantum rules marker");
+                    }
+                    g_pq_marker_tip = best;
+                }
             }
             // Flush the chainstate (which may refer to block index entries).
             if (!CoinsTip().Flush())

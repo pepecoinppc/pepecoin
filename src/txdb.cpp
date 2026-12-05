@@ -243,6 +243,26 @@ bool CBlockTreeDB::ReadFlag(const std::string &name, bool &fValue) {
     return true;
 }
 
+bool CBlockTreeDB::WritePQRulesMarker(const std::vector<int32_t>& schedule, const uint256& tip, const uint256& prev_tip)
+{
+    // One synced batch: the marker must be on disk before the coins database moves to `tip`.
+    CDBBatch batch(*this);
+    batch.Write(std::make_pair(DB_FLAG, std::string{"pqrules_schedule"}), schedule);
+    batch.Write(std::make_pair(DB_FLAG, std::string{"pqrules_tips"}), std::vector<uint256>{tip, prev_tip});
+    batch.Write(std::make_pair(DB_FLAG, std::string{"pqrules"}), '1');
+    return WriteBatch(batch, true);
+}
+
+bool CBlockTreeDB::ReadPQRulesSchedule(std::vector<int32_t>& schedule)
+{
+    return Read(std::make_pair(DB_FLAG, std::string{"pqrules_schedule"}), schedule);
+}
+
+bool CBlockTreeDB::ReadPQRulesTips(std::vector<uint256>& tips)
+{
+    return Read(std::make_pair(DB_FLAG, std::string{"pqrules_tips"}), tips);
+}
+
 bool CBlockTreeDB::LoadBlockIndexGuts(const Consensus::Params& consensusParams, std::function<CBlockIndex*(const uint256&)> insertBlockIndex)
 {
     std::unique_ptr<CDBIterator> pcursor(NewIterator());

@@ -105,6 +105,11 @@ public:
     void ReadReindexing(bool &fReindexing);
     bool WriteFlag(const std::string &name, bool fValue);
     bool ReadFlag(const std::string &name, bool &fValue);
+    //! The post-quantum "pqrules" marker (see init.cpp): the schedule it was written for and the last two
+    //! chain tips validated under it (the tip the coins database is moving to, and the one before).
+    bool WritePQRulesMarker(const std::vector<int32_t>& schedule, const uint256& tip, const uint256& prev_tip);
+    bool ReadPQRulesSchedule(std::vector<int32_t>& schedule);
+    bool ReadPQRulesTips(std::vector<uint256>& tips);
     bool LoadBlockIndexGuts(const Consensus::Params& consensusParams, std::function<CBlockIndex*(const uint256&)> insertBlockIndex);
 };
 
