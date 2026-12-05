@@ -1126,7 +1126,8 @@ static UniValue getauxblock(const JSONRPCRequest& request)
         const bool has_payout = it != auxrpc_pq_payouts.end() && it->second.wallet.lock() == wallet;
         const PQScriptPubKeyMan* pq_man = wallet->GetPQScriptPubKeyMan();
         const bool pq_keys = pq_man && pq_man->IsSetUp() && pq_man->CanGetAddresses();
-        if (!has_payout && !pq_keys && wallet->IsLocked() && !wallet->IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS)) {
+        // Only a wallet with classical (legacy) keys can fall back; a descriptor wallet is told to unlock.
+        if (!has_payout && !pq_keys && wallet->IsLocked() && !wallet->IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS) && wallet->GetLegacyScriptPubKeyMan()) {
             pq_payout = false;
             static std::atomic<bool> warned{false};
             if (!warned.exchange(true)) {

@@ -74,6 +74,10 @@ class PQGetAuxBlockTest(BitcoinTestFramework):
         assert coinbase["addresses"][0] != address  # the new receive address is another one
         assert_equal(m.getaddressinfo(coinbase["addresses"][0])["ismine"], True)
 
+        if self.options.descriptors:
+            self.log.info("A locked descriptor wallet without post-quantum keys is asked to unlock (no classical fallback)")
+            assert_raises_rpc_error(-12, "Mining to this wallet needs post-quantum keys", locked.getauxblock)
+            return
         self.log.info("A locked wallet without post-quantum keys keeps mining to classical keys until Phase A")
         paid = []
         for _ in range(2):
