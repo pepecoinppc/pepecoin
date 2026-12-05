@@ -149,11 +149,12 @@ rebroadcast, or a restart, resubmits them later.
   after the backup, run `keypoolrefill` with a larger number and then
   `rescanblockchain`; coins on addresses beyond the pool are not seen until
   then. An unlocked rescan that finds addresses in use extends the pool and
-  scans the same blocks again, until a pass finds no new one, so addresses
-  paid out of order are found as long as each is within the pool of one
-  found before it. Addresses the wallet hands out meanwhile do not start
-  another pass. After 8 extra passes it stops and records that a rescan is
-  still needed (see below). Each post-quantum key takes tens of milliseconds to derive, for
+  scans the same blocks again (addresses the wallet hands out meanwhile do
+  not count), until a pass finds no new one or 8 extra passes were made, so
+  addresses paid out of order are found as long as each is within the pool
+  of one found before it. If the passes end otherwise (the cap, an abort, a
+  shutdown, a failed scan), the wallet records that a rescan is still
+  needed (see below). Each post-quantum key takes tens of milliseconds to derive, for
   receive and change addresses alike, and the wallet (and the node's block
   processing, which waits for it) is busy meanwhile: `keypoolrefill 1000`
   takes about a minute; ask for what you need rather than the maximum
