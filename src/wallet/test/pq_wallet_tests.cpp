@@ -9,6 +9,7 @@
 #include <wallet/walletdb.h>
 
 #include <chainparams.h>
+#include <fs.h>
 #include <interfaces/chain.h>
 #include <key.h>
 #include <test/util/setup_common.h>
@@ -22,7 +23,16 @@ namespace {
 
 //! A small key pool: every post-quantum key takes tens of milliseconds to derive.
 struct PQWalletSetup : public TestChain240Setup {
-    PQWalletSetup() { gArgs.ForceSetArg("-pqkeypool", "2"); }
+    PQWalletSetup()
+    {
+        gArgs.ForceSetArg("-pqkeypool", "2");
+        // The default wallet is made in this test's own data directory. A suite that runs earlier
+        // (init_tests) can leave -walletdir set to a directory that no longer exists, and the wallet would
+        // then be made in the working directory, where a wallet of an earlier run may still be.
+        const fs::path wallet_dir{GetDataDir() / "wallets"};
+        fs::create_directories(wallet_dir);
+        gArgs.ForceSetArg("-walletdir", wallet_dir.string());
+    }
     ~PQWalletSetup() { gArgs.ForceSetArg("-pqkeypool", std::to_string(PQScriptPubKeyMan::DEFAULT_LOOKAHEAD)); }
 };
 
