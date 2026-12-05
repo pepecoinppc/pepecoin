@@ -405,6 +405,8 @@ BOOST_AUTO_TEST_CASE(pq_schedule_sanity)
     // A later stage cannot be scheduled while the first one is disabled.
     Consensus::Params q;
     q.SegwitHeight = 0;
+    q.BIP65Height = 0; // no default value: set every height the check reads
+    q.CSVHeight = 0;
     q.PQPhaseAHeight = 2000;
     BOOST_CHECK(!q.IsPQScheduleSane(COINBASE_MATURITY));
     q.PQPhaseAHeight = std::numeric_limits<int>::max();
