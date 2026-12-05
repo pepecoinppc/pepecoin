@@ -699,7 +699,7 @@ bool CWallet::EncryptWallet(const SecureString& strWalletPassphrase)
                 }
             } else if (pq->IsSetUp()) {
                 m_pq_encrypt_outcome = PQEncryptOutcome::KEPT;
-                WalletLogPrintf("Warning: post-quantum addresses of this wallet were already handed out, or the upgrade is active, so its post-quantum keys were not replaced. A copy of the unencrypted wallet can still spend its post-quantum coins.\n");
+                WalletLogPrintf("Warning: post-quantum addresses of this wallet were already handed out, the upgrade is active, or the node is still syncing, so its post-quantum keys were not replaced. A copy of the unencrypted wallet can still spend its post-quantum coins.\n");
             }
         }
         Lock();
@@ -1258,6 +1258,19 @@ void CWallet::blockConnected(const CBlock& block, int height)
     }
     NotePQBlockProcessed(height);
     AbandonTransactionsInvalidAfterPQStage(height + 1);
+    ResubmitAfterPQBoundary(height + 1);
+}
+
+void CWallet::ResubmitAfterPQBoundary(int next_height)
+{
+    AssertLockHeld(cs_wallet);
+    // The node empties its mempool when the next block starts a post-quantum stage (or, after a
+    // disconnect, no longer does). Submit and relay this wallet's pending transactions again at once:
+    // those still valid under the new rules go back in, so a migration sent just before Phase A is not
+    // left waiting for the periodic rebroadcast (12 to 36 hours) while the switch-off approaches.
+    if (!Params().GetConsensus().IsPQBoundary(next_height)) return;
+    if (chain().isInitialBlockDownload()) return;
+    ReacceptWalletTransactions(/* relay */ true);
 }
 
 void CWallet::AbandonTransactionsInvalidAfterPQStage(int next_height, bool at_load)
@@ -1331,6 +1344,8 @@ void CWallet::blockDisconnected(const CBlock& block, int height)
     for (const CTransactionRef& ptx : block.vtx) {
         SyncTransaction(ptx, {CWalletTx::Status::UNCONFIRMED, /* block height */ 0, /* block hash */ {}, /* index */ 0});
     }
+    // Disconnecting this block emptied the mempool if the next block was a stage boundary.
+    ResubmitAfterPQBoundary(height + 1);
 }
 
 void CWallet::updatedBlockTip()
@@ -1971,7 +1986,7 @@ CWallet::ScanResult CWallet::ScanForWalletTransactions(const uint256& start_bloc
     return result;
 }
 
-void CWallet::ReacceptWalletTransactions()
+void CWallet::ReacceptWalletTransactions(bool relay)
 {
     // If transactions aren't being broadcasted, don't let them into local mempool either
     if (!fBroadcastTransactions)
@@ -1995,7 +2010,7 @@ void CWallet::ReacceptWalletTransactions()
     for (const std::pair<const int64_t, CWalletTx*>& item : mapSorted) {
         CWalletTx& wtx = *(item.second);
         std::string unused_err_string;
-        wtx.SubmitMemoryPoolAndRelay(unused_err_string, false);
+        wtx.SubmitMemoryPoolAndRelay(unused_err_string, relay);
     }
 }
 

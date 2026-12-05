@@ -2183,7 +2183,7 @@ static RPCHelpMan encryptwallet()
         result += " The post-quantum keys were replaced too: an earlier output of exportpqsecret no longer covers this wallet's post-quantum addresses. Run exportpqsecret again, or back up the wallet.";
         break;
     case CWallet::PQEncryptOutcome::KEPT:
-        result += " WARNING: post-quantum addresses were already handed out, or the post-quantum upgrade is active, so the post-quantum keys were NOT replaced. An unencrypted backup made after they were created can still spend every post-quantum coin of this wallet, also future ones: destroy such backups, or move the coins to a new wallet.";
+        result += " WARNING: post-quantum addresses were already handed out, the post-quantum upgrade is active, or the node is still syncing, so the post-quantum keys were NOT replaced. An unencrypted backup made after they were created can still spend every post-quantum coin of this wallet, also future ones: destroy such backups, or move the coins to a new wallet.";
         break;
     case CWallet::PQEncryptOutcome::REPLACE_FAILED:
         result += " WARNING: the post-quantum keys could NOT be replaced (see the log). An unencrypted backup, or an earlier output of exportpqsecret, can still spend every post-quantum coin of this wallet, also future ones: move the coins to a new wallet that is encrypted before it is used.";

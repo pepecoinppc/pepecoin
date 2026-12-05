@@ -118,6 +118,7 @@ BASE_SCRIPTS = [
     'feature_pq_rules_marker.py',
     'feature_pq_rawsign.py',
     'feature_pq_change.py',
+    'feature_pq_resend.py',
     'feature_pq_pepecoin_policy.py',
     'feature_pq_rescan.py',
     'feature_pq_rescan.py --descriptors',

@@ -83,8 +83,10 @@ unless `-pqstrictupgrade` is given, so that tests can change the schedule.)
 heights are set.
 
 The mempool is emptied at each stage boundary, because transactions accepted
-under the previous rules may be invalid under the new ones. Wallets rebroadcast
-what is still valid.
+under the previous rules may be invalid under the new ones. The wallet submits
+and relays its pending transactions again as soon as the boundary block is
+connected (or disconnected): those still valid go back into the mempool, the
+others are abandoned at Phase A and at the switch-off.
 
 ## Wallet users
 
@@ -129,8 +131,9 @@ what is still valid.
   post-quantum coins: keep it offline, like a seed phrase.
 - **Encrypting a wallet** replaces its post-quantum keys together with the HD
   seed, as long as no post-quantum address was handed out yet (for example
-  when the keys were only prepared with `keypoolrefill`) and the upgrade is not
-  active yet; back up again after encrypting. Once an address was handed out,
+  when the keys were only prepared with `keypoolrefill`), the upgrade is not
+  active yet and the node has finished syncing (while it syncs it cannot tell
+  whether the upgrade is active); back up again after encrypting. Once an address was handed out,
   or from activation on, the keys may hold coins and are **not** replaced: any copy of
   the unencrypted file (or of an exported secret) can then still spend every
   post-quantum coin the wallet receives later. `encryptwallet` and the
@@ -182,7 +185,8 @@ what is still valid.
   once the upgrade is active.
 - A change address is used up only by a transaction that pays change. A
   transaction without change, and the alternative the wallet builds to
-  compare fees, do not move the change counter; `fundrawtransaction`,
+  compare fees reuses the change address of the first one (if the alternative
+  is sent and has no change, that address stays used up); `fundrawtransaction`,
   `walletcreatefundedpsbt` and a payment prepared in the graphical wallet keep
   their change address even if they are never sent, as a classical wallet
   does. The wallet looks 100 addresses ahead (`-pqkeypool`): after many
@@ -219,7 +223,9 @@ what is still valid.
   post-quantum keys, so the wallet can pay to them while locked. Without it
   `getauxblock` fails at activation. Each block found uses one address; if the
   pool of keys runs out while the wallet is locked, `getauxblock` keeps paying
-  the last address (and logs a warning) instead of stopping. Unlock and run
+  the last address (and logs a warning) instead of stopping, until the node
+  restarts or the wallet is loaded again: then it stops with an error until the
+  wallet is unlocked. Unlock and run
   `keypoolrefill` to get new addresses, and back up the wallet file after the
   keys are created. The payout address is kept until a block that pays it is
   accepted, and only for the wallet that handed it out: a wallet file
@@ -292,8 +298,9 @@ The functional tests `feature_pq_wallet.py`, `feature_pq_edge.py` and
 `feature_pq_psbt.py` exercise the full life cycle; `feature_pq_rescan.py`,
 `feature_pq_getauxblock.py`, `feature_pq_upgrade.py` and
 `feature_pq_rules_marker.py` cover the rescan record, the mining payout and
-the block database marker; `feature_pq_rawsign.py` and `feature_pq_change.py`
-cover raw-transaction signing and change addresses. The unit tests include the NIST ACVP known-answer
+the block database marker; `feature_pq_rawsign.py`, `feature_pq_change.py` and
+`feature_pq_resend.py` cover raw-transaction signing, change addresses and
+pending payments at a stage boundary. The unit tests include the NIST ACVP known-answer
 vectors for SLH-DSA-SHA2-128s (`slhdsa_acvp_tests`).
 
 ## RPC summary

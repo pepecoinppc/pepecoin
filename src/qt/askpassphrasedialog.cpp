@@ -98,7 +98,7 @@ static QString PQEncryptNotice(int outcome)
     case 1:
         return "<br><br>" + QObject::tr("The post-quantum keys were replaced too: a post-quantum secret exported earlier (exportpqsecret) no longer covers this wallet's post-quantum addresses. Export it again, or back up the wallet.");
     case 2:
-        return "<br><br><b>" + QObject::tr("This does not hold for post-quantum addresses: this wallet had already handed some out, or the post-quantum upgrade is active, so their keys were not replaced. An unencrypted backup made after this wallet got post-quantum keys can still spend all its post-quantum coins, including future ones. Destroy such backups, or move the coins to a new wallet.") + "</b>";
+        return "<br><br><b>" + QObject::tr("This does not hold for post-quantum addresses: this wallet had already handed some out, the post-quantum upgrade is active, or the node was still syncing, so their keys were not replaced. An unencrypted backup made after this wallet got post-quantum keys can still spend all its post-quantum coins, including future ones. Destroy such backups, or move the coins to a new wallet.") + "</b>";
     case 3:
         return "<br><br><b>" + QObject::tr("The post-quantum keys could not be replaced. An unencrypted backup, or a post-quantum secret exported earlier, can still spend all post-quantum coins of this wallet, including future ones. Move them to a new wallet that is encrypted before it is used.") + "</b>";
     default:

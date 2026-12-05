@@ -177,15 +177,17 @@ class PQEdgeTest(BitcoinTestFramework):
         self.log.info("A different chain crosses PQHeight; the same transactions confirm on it")
         node.generatetoaddress(1, node.getnewaddress())  # 299'
         assert node.getblockhash(PQ_HEIGHT - 1) != old_299
-        assert_equal(node.sendrawtransaction(pay_hex), pay)
+        # The next block is PQHeight: the wallet submits its pending payments again, and both are valid now.
+        self.wait_until(lambda: sorted(node.getrawmempool()) == sorted([pay, spend]))
         node.generatetoaddress(1, legacy)  # 300'
-        assert_equal(node.sendrawtransaction(spend_hex), spend)
         node.generatetoaddress(1, legacy)  # 301'
         assert_equal(node.gettransaction(pay)["confirmations"], 2)
-        assert_equal(node.gettransaction(spend)["confirmations"], 1)
-        self.log.info("Going back to the first chain is refused cleanly and changes nothing")
+        assert_equal(node.gettransaction(spend)["confirmations"], 2)
+        self.log.info("Making the first chain valid again (same length) keeps both transactions confirmed")
         node.reconsiderblock(old_299)
-        assert_equal(node.gettransaction(spend)["confirmations"], 1)
+        assert_equal(node.getblockcount(), PQ_HEIGHT + 1)
+        assert node.gettransaction(pay)["confirmations"] >= 1
+        assert node.gettransaction(spend)["confirmations"] >= 1
 
         self.log.info("Phase A boundary: a transaction with a classical output leaves the mempool")
         node.generatetoaddress(PHASE_A - 2 - node.getblockcount(), legacy)  # 303
