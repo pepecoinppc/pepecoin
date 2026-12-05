@@ -800,8 +800,9 @@ public:
         consensus.fSimplifiedRewards = true;
         consensus.BIP34Height = 100000000;
         consensus.BIP34Hash.SetNull();
-        consensus.BIP65Height = 1351;
-        consensus.BIP66Height = 1251;
+        // CHECKLOCKTIMEVERIFY, strict DER, CSV and SegWit from block 1: P2MR script leaves need the timelocks.
+        consensus.BIP65Height = 1;
+        consensus.BIP66Height = 1;
         consensus.CSVHeight = 1;
         consensus.SegwitHeight = 1;
         consensus.nRuleChangeActivationThreshold = 540;
@@ -816,6 +817,7 @@ public:
         consensus.PQPhaseAHeight = 400;
         consensus.PQECOffHeight = consensus.PQPhaseAHeight + consensus.nCoinbaseMaturity + Consensus::Params::PQ_MIN_BLOCKS_AFTER_MATURITY;
         assert(consensus.PQECOffHeight == 2080);
+        assert(consensus.IsPQScheduleSane(consensus.nCoinbaseMaturity));
         consensus.nMinimumChainWork.SetNull();
         consensus.defaultAssumeValid.SetNull();
         const char* stamp = "WSJ 1/22/24 - Fed Review Clears Central Bank Officials of Violating Rules";
@@ -832,7 +834,8 @@ public:
         base58Prefixes[EXT_PUBLIC_KEY] = {0x04,0x35,0x87,0xcf};
         base58Prefixes[EXT_SECRET_KEY] = {0x04,0x35,0x83,0x94};
         bech32_hrp = "tpepq"; // P2MR addresses start with tpepq1z
-        fRequireStandard = false;
+        // The relay policy of mainnet (P2MR witness limits included), so that it is tested here too.
+        fRequireStandard = true;
         vSeeds.clear(); vFixedSeeds.clear();
         fDefaultConsistencyChecks = false;
         // setmocktime is available (a node's own clock only), so that a private copy of the chain can be

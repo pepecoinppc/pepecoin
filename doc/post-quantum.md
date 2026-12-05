@@ -400,14 +400,14 @@ network or be confused with it:
 | Genesis | `c1d5bb32bda438a3b8c51616f117ba7cbc0384a8a73e0f45574638b95326e85b` (2026-12-01 00:00 UTC) |
 | Addresses | legacy `p…` (version 117), P2SH `Q…` (58), Bech32 `tpepq1…`, P2MR `tpepq1z…` |
 | Coinbase maturity | 240 blocks |
-| Merged mining | AuxPoW chain ID 63 from block 1; plain blocks are also accepted |
+| Merged mining | AuxPoW chain ID 63 from block 1 (as mainnet: a pool mines the two in separate parent jobs); plain blocks are also accepted |
 | Difficulty | DigiShield, one-minute blocks, limit `0x1f00ffff` |
 
 The heights are the lowest the schedule checks allow:
 
 | Height | Stage |
 |---|---|
-| 1 | SegWit and CSV active |
+| 1 | SegWit, CSV, CHECKLOCKTIMEVERIFY (BIP65) and strict DER (BIP66) active |
 | 300 | P2MR outputs valid (`pq`) |
 | 400 | Phase A: new outputs must be P2MR (`pq_phase_a`) |
 | 2080 | Classical signatures off (`pq_ec_off`) |
@@ -420,7 +420,11 @@ classical coinbase (block 399) is spendable for at least 1,440 blocks before cla
 signatures stop. `-pqheight`, `-pqphaseadelay`, `-pqecoffdelay` and
 `-segwitheight` (and `-vbparams`) are not read on this network. The graphical
 wallet keeps its settings apart from the other networks (`Pepecoin-Qt-pepetestpq`). The network has no seed
-nodes yet; connect with `-addnode` or `-connect`.
+nodes yet; connect with `-addnode` or `-connect`. Its relay policy is
+mainnet's (`-acceptnonstdtxn` is off by default). While the tip is more than
+24 hours old (at the start, or after a pause) nodes are in initial block
+download and `getauxblock` refuses to work: mine one block with
+`generatetoaddress`, or start the miners with `-maxtipage`.
 
 ## RPC summary
 

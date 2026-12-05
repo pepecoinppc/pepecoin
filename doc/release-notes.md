@@ -61,7 +61,9 @@ Public post-quantum test network
 `-chain=pepetestpq` is a public test network with the whole schedule fixed in
 its chain parameters: activation at block 300, Phase A at 400 and the
 switch-off at 2080. It uses its own message start, ports (P2P 44984, RPC
-44985) and data directory, and cannot connect to any other network. It has no
+44985) and data directory, and cannot connect to any other network. Its relay
+policy is mainnet's, and CHECKLOCKTIMEVERIFY, CSV and SegWit are active from
+block 1. It has no
 seed nodes yet; connect with `-addnode` or `-connect`. See the "Public test
 network" section of [post-quantum.md](post-quantum.md).
 

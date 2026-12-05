@@ -4,7 +4,7 @@
 # file COPYING or http://www.opensource.org/licenses/mit-license.php.
 """The public post-quantum test network (-chain=pepetestpq).
 
-Checks the fixed schedule (SegWit and CSV from block 1, P2MR at 300, Phase A at 400, classical signatures
+Checks the fixed schedule (SegWit, CSV, CHECKLOCKTIMEVERIFY and strict DER from block 1, P2MR at 300, Phase A at 400, classical signatures
 off at 2080), that the regtest overrides do not move it, the address formats, and that two nodes on the
 network merge-mine (AuxPoW chain ID 63) and sync at the network's real difficulty.
 
@@ -76,6 +76,8 @@ class PepetestPQTest(BitcoinTestFramework):
             forks = info["softforks"]
             assert_equal(forks["segwit"]["height"], 1)
             assert_equal(forks["csv"]["height"], 1)
+            assert_equal(forks["bip65"]["height"], 1)
+            assert_equal(forks["bip66"]["height"], 1)
             assert_equal(forks["pq"]["height"], PQ_HEIGHT)
             assert_equal(forks["pq_phase_a"]["height"], PHASE_A_HEIGHT)
             assert_equal(forks["pq_ec_off"]["height"], EC_OFF_HEIGHT)
@@ -87,6 +89,12 @@ class PepetestPQTest(BitcoinTestFramework):
         assert node.validateaddress(legacy)["isvalid"]
         # A regtest address is not valid here.
         assert not node.validateaddress("mjSk1Ny9spzU2fouzYgLqGUD8U41iR35QN")["isvalid"]
+
+        self.log.info("The relay policy is mainnet's: a non-standard transaction is refused")
+        raw = node.createrawtransaction([{"txid": "11" * 32, "vout": 0}], [{legacy: 1}])
+        assert raw.startswith("02000000")
+        res = node.testmempoolaccept(["03000000" + raw[8:]])[0]  # version 3 is not standard
+        assert_equal((res["allowed"], res["reject-reason"]), (False, "version"))
 
         self.log.info("Merge-mining three blocks at the network's difficulty, 60 seconds apart")
         bits = []
