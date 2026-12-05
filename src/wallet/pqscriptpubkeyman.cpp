@@ -123,17 +123,6 @@ bool PQScriptPubKeyMan::SetupGeneration(bool)
     return SetupWithSecret(secret);
 }
 
-void PQScriptPubKeyMan::SecretFromHDMaster(const CKey& master, CKeyingMaterial& secret)
-{
-    static const std::string TAG{"PEP-PQ-SECRET-v1"};
-    assert(master.IsValid() && master.size() == 32);
-    std::vector<unsigned char, secure_allocator<unsigned char>> out(CHMAC_SHA512::OUTPUT_SIZE);
-    CHMAC_SHA512 hmac(reinterpret_cast<const unsigned char*>(TAG.data()), TAG.size());
-    hmac.Write(master.begin(), master.size()).Finalize(out.data());
-    memory_cleanse(&hmac, sizeof(hmac));
-    secret.assign(out.begin(), out.begin() + SECRET_SIZE);
-}
-
 bool PQScriptPubKeyMan::ExportSecret(CKeyingMaterial& secret) const
 {
     LOCK(cs_pq);
@@ -165,21 +154,17 @@ bool PQScriptPubKeyMan::Fingerprint(const CKeyingMaterial& secret, std::string& 
 uint256 PQScriptPubKeyMan::ComputeKeysHash() const
 {
     CHashWriter hasher(SER_GETHASH, 0);
-    hasher << std::string{"Pepecoin post-quantum key records"};
+    hasher << std::string{"Pepecoin post-quantum key records v2"};
     hasher.write((const char*)m_check_pubkey.data(), m_check_pubkey.size());
+    // The encrypted secret is covered too: a locked wallet cannot decrypt it to check it, and a damaged one
+    // must not let it hand out addresses whose coins it could never sign for. (A plaintext secret is
+    // checked directly against the check key, and is never hashed into a record.)
+    hasher << m_crypted_secret;
     for (const auto& key : m_keys) { // ordered by (account, index)
         hasher << key.first.first << key.first.second;
         hasher.write((const char*)key.second.data(), key.second.size());
     }
     return hasher.GetSHA256();
-}
-
-bool PQScriptPubKeyMan::MarkHDDerived(bool hd_derived)
-{
-    WalletBatch batch(m_storage.GetDatabase());
-    if (!batch.WritePQHDDerived(hd_derived)) return false;
-    m_hd_derived = hd_derived;
-    return true;
 }
 
 bool PQScriptPubKeyMan::HasIssuedAddresses() const
@@ -252,6 +237,7 @@ bool PQScriptPubKeyMan::SetupInternal(const CKeyingMaterial& secret, uint32_t ne
         // Only ever reached for keys that were never handed out (ReplaceUnusedSecret).
         for (const auto& old : m_keys) ok = ok && batch.ErasePQKey(old.first.first, old.first.second);
         if (crypted.empty()) ok = ok && batch.ErasePQCryptedSecret();
+        if (m_secret_from_master) ok = ok && batch.ErasePQSecretFromMaster(); // the new secret is random
     }
     ok = ok && batch.WritePQCheckPubKey(ToBytes(check));
     ok = ok && (crypted.empty() ? batch.WritePQSecret(secret) : batch.WritePQCryptedSecret(crypted));
@@ -271,6 +257,7 @@ bool PQScriptPubKeyMan::SetupInternal(const CKeyingMaterial& secret, uint32_t ne
         CKeyingMaterial().swap(m_secret);
         m_crypted_secret.clear();
         m_keys_authentic = false;
+        m_secret_from_master = false;
     }
     m_check_pubkey = check;
     m_have_check_pubkey = true;
@@ -574,13 +561,17 @@ bool PQScriptPubKeyMan::Encrypt(const CKeyingMaterial& master_key, WalletBatch* 
     LOCK(cs_pq);
     if (!m_crypted_secret.empty()) return false;
     if (m_secret.empty()) return true; // not set up yet: nothing to encrypt
+    // The commitment written below vouches for the stored keys: check them against the secret first.
+    if (!VerifyUnissuedKeys(m_secret, *batch)) return false;
     std::vector<unsigned char> crypted;
     if (!EncryptSecret(master_key, m_secret, SecretIV(), crypted)) return false;
     if (!batch->WritePQCryptedSecret(crypted)) return false;
     m_crypted_secret = std::move(crypted);
     CKeyingMaterial().swap(m_secret); // release (and thereby cleanse) the plaintext buffer, not just empty it
     m_decryption_checked = true;
-    return true;
+    // The commitment covers the encrypted secret: write it again, in the same batch, for the new record.
+    m_keys_authentic = false;
+    return WriteKeysHash(*batch);
 }
 
 bool PQScriptPubKeyMan::LoadSecret(const std::vector<unsigned char>& secret)

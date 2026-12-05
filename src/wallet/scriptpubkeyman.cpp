@@ -1728,16 +1728,6 @@ void DescriptorScriptPubKeyMan::ReturnDestination(int64_t index, bool internal, 
     NotifyCanGetAddressesChanged();
 }
 
-bool DescriptorScriptPubKeyMan::GetSinglePrivateKey(CKey& key) const
-{
-    LOCK(cs_desc_man);
-    if (m_storage.HasEncryptionKeys() && m_storage.IsLocked()) return false;
-    const KeyMap keys = GetKeys();
-    if (keys.size() != 1 || !keys.begin()->second.IsValid()) return false;
-    key = keys.begin()->second;
-    return true;
-}
-
 std::map<CKeyID, CKey> DescriptorScriptPubKeyMan::GetKeys() const
 {
     AssertLockHeld(cs_desc_man);

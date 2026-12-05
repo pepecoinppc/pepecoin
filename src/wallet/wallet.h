@@ -1274,9 +1274,8 @@ public:
     //! Creates the post-quantum keys if the wallet has none and tops them up, without handing out an
     //! address. Lets an operator prepare a wallet (which may be locked later) before the upgrade activates.
     bool PreparePQKeys(unsigned int size, std::string& error);
-    //! The post-quantum secret that this wallet's HD master key derives. False if the wallet has no
-    //! single HD master key (not HD, imported descriptors only) or is locked.
-    bool DerivePQSecretFromHD(CKeyingMaterial& secret) const EXCLUSIVE_LOCKS_REQUIRED(cs_wallet);
+    //! Warning for a wallet whose post-quantum secret an earlier test build derived from the HD master key.
+    static bilingual_str PQSecretFromMasterWarning();
     //! The secret of the post-quantum keys, for a backup outside the wallet file. Needs an unlocked wallet.
     bool ExportPQSecret(CKeyingMaterial& secret, uint32_t& next_receive, uint32_t& next_change, std::string& error);
     //! Set up the post-quantum keys from an exported secret. Only for a wallet that has none.

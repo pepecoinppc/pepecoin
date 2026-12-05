@@ -460,12 +460,6 @@ public:
         const PQScriptPubKeyMan* pq = m_wallet->GetPQScriptPubKeyMan();
         return pq && pq->HasIssuedAddresses();
     }
-    bool pqKeysFromHD() override
-    {
-        LOCK(m_wallet->cs_wallet);
-        const PQScriptPubKeyMan* pq = m_wallet->GetPQScriptPubKeyMan();
-        return pq && pq->IsHDDerived();
-    }
     bool isPQActive() override
     {
         LOCK(m_wallet->cs_wallet);

@@ -252,7 +252,7 @@ void OverviewPage::showPQExplanation(bool frozen)
             text += tr("<p>From block %1 the network will no longer accept classical signatures. Coins that are still in classical addresses at that point are <b>frozen</b>: they stay at their addresses but cannot be spent.</p>").arg(m_balances.pq_ec_off_height);
         }
         text += tr("<p>\"Migrate now\" prepares a payment of your classical coins to a new post-quantum address of this wallet. You pay only the network fee.</p>"
-                   "<p>A new backup of the wallet file afterwards is recommended (File &gt; Backup Wallet). It is required if this is not an HD wallet: older backups then do not cover the post-quantum keys.</p>");
+                   "<p>Post-quantum keys are not covered by the wallet seed or by older backups: <b>make a new backup of the wallet file afterwards</b> (File &gt; Backup Wallet).</p>");
     }
     QMessageBox box(frozen ? QMessageBox::Warning : QMessageBox::Information, title, text, QMessageBox::Ok, this);
     box.setTextFormat(Qt::RichText);

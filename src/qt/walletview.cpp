@@ -197,7 +197,7 @@ void WalletView::migrateToPostQuantum()
     const auto answer = QMessageBox::question(this, tr("Migrate to post-quantum addresses"),
         tr("This prepares a payment of this wallet's classical coins to a new post-quantum address of this same wallet. "
            "You can review it on the Send page before anything is sent, and you pay only the network fee.\n\n"
-           "A new backup of the wallet file afterwards is recommended. It is required if this is not an HD wallet: older backups then do not cover the post-quantum keys.\n\n"
+           "Post-quantum keys are not covered by the wallet seed or by older backups: make a new backup of the wallet file afterwards.\n\n"
            "Prepare the payment now?"),
         QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Yes);
     if (answer != QMessageBox::Yes) return;

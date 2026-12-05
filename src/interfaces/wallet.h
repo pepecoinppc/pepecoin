@@ -258,9 +258,6 @@ public:
     //! Return whether the wallet holds post-quantum (P2MR) keys.
     virtual bool hasPQKeys() = 0;
 
-    //! Whether the post-quantum keys were derived from the HD master key (earlier backups recover them).
-    virtual bool pqKeysFromHD() = 0;
-
     //! Whether a post-quantum address was ever handed out (such keys are not replaced by encryption).
     virtual bool pqAddressesIssued() = 0;
 

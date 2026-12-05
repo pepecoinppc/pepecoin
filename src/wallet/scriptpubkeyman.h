@@ -579,9 +579,6 @@ public:
 
     //! Setup descriptors based on the given CExtkey
     bool SetupDescriptorGeneration(const CExtKey& master_key, OutputType addr_type);
-    //! The private key of this descriptor, when it holds exactly one (a descriptor made by the wallet
-    //! holds its HD master key). Fails while the wallet is locked.
-    bool GetSinglePrivateKey(CKey& key) const;
 
     bool HavePrivateKeys() const override;
 

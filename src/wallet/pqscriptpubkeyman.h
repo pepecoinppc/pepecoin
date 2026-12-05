@@ -18,8 +18,11 @@
 
 /** Keys and addresses for single-key post-quantum (P2MR + SLH-DSA) outputs.
  *
- *  One 32-byte secret per wallet, generated from fresh entropy (it is NOT derived from the HD seed, so a
- *  wallet backup made before this manager was created does not contain it). Keys are derived with
+ *  One 32-byte secret per wallet, generated from fresh entropy and stored with the wallet's other private
+ *  keys (encrypted if the wallet is). It is never derived from the HD seed or master key: their public key
+ *  is in clear in the wallet file and in descriptor and xpub exports, and a quantum attacker who has it can
+ *  compute the private key and everything derived from it. So a wallet backup made before this manager was
+ *  created does not contain the secret: back up again, or use exportpqsecret. Keys are derived with
  *  p2mr::DeriveKey(secret, account, index): account 0 for receiving, account 1 for change.
  *
  *  The public key of every derived index is stored, so addresses can be recognised and handed out while
@@ -55,10 +58,6 @@ public:
     //! next_receive / next_change restore how many addresses were already handed out, so that none is
     //! handed out twice; keys are derived up to those indexes plus the pool.
     bool SetupWithSecret(const CKeyingMaterial& secret, uint32_t next_receive = 0, uint32_t next_change = 0);
-    //! The post-quantum secret of a wallet whose HD master private key is `master`:
-    //! the first 32 bytes of HMAC-SHA512(key = "PEP-PQ-SECRET-v1", data = the 32-byte private key).
-    //! Only ever fed with private material: nothing derivable from an extended public key.
-    static void SecretFromHDMaster(const CKey& master, CKeyingMaterial& secret);
     //! The secret all post-quantum keys are derived from. Fails while the wallet is locked, and if the
     //! secret does not derive this wallet's first key (a damaged record must not pass as a backup).
     bool ExportSecret(CKeyingMaterial& secret) const;
@@ -120,11 +119,10 @@ public:
     bool LoadKey(uint32_t account, uint32_t index, const std::vector<unsigned char>& pubkey);
     bool LoadNextIndex(uint32_t account, uint32_t next);
     void LoadKeysHash(const uint256& hash);
-    void LoadHDDerived(bool hd_derived) { m_hd_derived = hd_derived; }
-    //! Whether the secret was derived from the wallet's HD master key when the keys were created
-    //! (an earlier backup of that HD seed then recovers them). Informative only.
-    bool IsHDDerived() const { return m_hd_derived; }
-    bool MarkHDDerived(bool hd_derived = true);
+    //! A test build before this one could derive the secret from the HD master key ("pqhd" record). Such a
+    //! secret is not safe against a quantum attacker (the master public key is in clear): the wallet warns.
+    void LoadSecretFromMaster(bool from_master) { m_secret_from_master = from_master; }
+    bool SecretFromMaster() const { return m_secret_from_master; }
     //! Whether any address was handed out or seen in use.
     bool HasIssuedAddresses() const;
     //! Replace the secret and all keys of a manager that never handed out an address (wallet
@@ -152,7 +150,7 @@ private:
     uint256 m_loaded_keys_hash GUARDED_BY(cs_pq);
     bool m_have_keys_hash GUARDED_BY(cs_pq){false};
     bool m_keys_authentic GUARDED_BY(cs_pq){false};
-    std::atomic<bool> m_hd_derived{false};
+    std::atomic<bool> m_secret_from_master{false};
     uint256 ComputeKeysHash() const EXCLUSIVE_LOCKS_REQUIRED(cs_pq);
     bool WriteKeysHash(WalletBatch& batch) EXCLUSIVE_LOCKS_REQUIRED(cs_pq);
 

@@ -285,9 +285,9 @@ bool WalletBatch::WritePQNextIndex(uint32_t account, uint32_t next)
     return WriteIC(std::make_pair(DBKeys::PQ_NEXT, account), next);
 }
 
-bool WalletBatch::WritePQHDDerived(bool hd_derived)
+bool WalletBatch::ErasePQSecretFromMaster()
 {
-    return WriteIC(DBKeys::PQ_HD, hd_derived);
+    return EraseIC(DBKeys::PQ_HD);
 }
 
 bool WalletBatch::ErasePQKey(uint32_t account, uint32_t index)
@@ -739,9 +739,10 @@ ReadKeyValue(CWallet* pwallet, CDataStream& ssKey, CDataStream& ssValue,
                 return false;
             }
         } else if (strType == DBKeys::PQ_HD) {
-            bool hd_derived;
-            ssValue >> hd_derived;
-            pwallet->LoadPQScriptPubKeyMan().LoadHDDerived(hd_derived);
+            // Written by earlier test builds that derived the secret from the HD master key.
+            bool from_master;
+            ssValue >> from_master;
+            pwallet->LoadPQScriptPubKeyMan().LoadSecretFromMaster(from_master);
         } else if (strType == DBKeys::PQ_KEYSHASH) {
             uint256 hash;
             ssValue >> hash;

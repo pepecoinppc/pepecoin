@@ -272,7 +272,8 @@ public:
     bool WritePQKeysHash(const uint256& hash);
     bool ErasePQKey(uint32_t account, uint32_t index);
     bool ErasePQCryptedSecret();
-    bool WritePQHDDerived(bool hd_derived);
+    //! Erase the "pqhd" record of earlier test builds (their secret came from the HD master key).
+    bool ErasePQSecretFromMaster();
 
     DBErrors LoadWallet(CWallet* pwallet);
     DBErrors FindWalletTx(std::vector<uint256>& vTxHash, std::list<CWalletTx>& vWtx);

@@ -1,0 +1,130 @@
+// Copyright (c) 2026 The Pepecoin Core developers
+// Distributed under the MIT software license, see the accompanying
+// file COPYING or http://www.opensource.org/licenses/mit-license.php.
+
+// Post-quantum (P2MR) key manager of the wallet: how the secret is made and how its records are protected.
+
+#include <wallet/pqscriptpubkeyman.h>
+#include <wallet/wallet.h>
+#include <wallet/walletdb.h>
+
+#include <interfaces/chain.h>
+#include <key.h>
+#include <test/util/setup_common.h>
+#include <util/system.h>
+#include <util/translation.h>
+#include <validation.h>
+
+#include <boost/test/unit_test.hpp>
+
+namespace {
+
+//! A small key pool: every post-quantum key takes tens of milliseconds to derive.
+struct PQWalletSetup : public TestChain240Setup {
+    PQWalletSetup() { gArgs.ForceSetArg("-pqkeypool", "2"); }
+    ~PQWalletSetup() { gArgs.ForceSetArg("-pqkeypool", std::to_string(PQScriptPubKeyMan::DEFAULT_LOOKAHEAD)); }
+};
+
+std::shared_ptr<CWallet> LoadDefaultWallet(interfaces::Chain& chain)
+{
+    DatabaseOptions options;
+    DatabaseStatus status;
+    bilingual_str error;
+    std::vector<bilingual_str> warnings;
+    auto database = MakeWalletDatabase("", options, status, error);
+    BOOST_REQUIRE(database);
+    auto wallet = CWallet::Create(chain, "", std::move(database), options.create_flags, error, warnings);
+    BOOST_REQUIRE(wallet);
+    wallet->postInitProcess();
+    return wallet;
+}
+
+void UnloadDefaultWallet(std::shared_ptr<CWallet>&& wallet)
+{
+    SyncWithValidationInterfaceQueue();
+    wallet->m_chain_notifications_handler.reset();
+    UnloadWallet(std::move(wallet));
+}
+
+CKeyingMaterial ExportSecret(CWallet& wallet)
+{
+    CKeyingMaterial secret;
+    uint32_t next_receive, next_change;
+    std::string error;
+    BOOST_REQUIRE_MESSAGE(wallet.ExportPQSecret(secret, next_receive, next_change, error), error);
+    return secret;
+}
+
+} // namespace
+
+BOOST_FIXTURE_TEST_SUITE(pq_wallet_tests, PQWalletSetup)
+
+// The post-quantum secret is random. It must not come from the HD seed or master key: their public key is
+// in clear in the wallet file and in exports, and a quantum attacker who has it computes the private key.
+// Two wallets with the same HD seed therefore get different post-quantum keys.
+BOOST_AUTO_TEST_CASE(pq_secret_not_from_hd_seed)
+{
+    CKey seed;
+    seed.MakeNewKey(true);
+    std::vector<CKeyingMaterial> secrets;
+    for (int i = 0; i < 2; ++i) {
+        CWallet wallet(m_node.chain.get(), "", CreateMockWalletDatabase());
+        wallet.SetupLegacyScriptPubKeyMan();
+        LegacyScriptPubKeyMan* legacy = wallet.GetLegacyScriptPubKeyMan();
+        BOOST_REQUIRE(legacy);
+        {
+            LOCK2(wallet.cs_wallet, legacy->cs_KeyStore);
+            legacy->SetHDSeed(legacy->DeriveNewSeed(seed));
+        }
+        BOOST_REQUIRE(legacy->IsHDEnabled());
+        std::string error;
+        BOOST_REQUIRE_MESSAGE(wallet.PreparePQKeys(0, error), error);
+        secrets.push_back(ExportSecret(wallet));
+        BOOST_CHECK_EQUAL(secrets.back().size(), 32U);
+    }
+    BOOST_CHECK(secrets[0] != secrets[1]);
+}
+
+// A locked wallet cannot decrypt its post-quantum secret to check it. The commitment to the key records
+// covers the encrypted secret, so a damaged one stops the locked wallet from handing out addresses whose
+// coins it could never sign for.
+BOOST_AUTO_TEST_CASE(pq_commitment_covers_encrypted_secret)
+{
+    const SecureString passphrase{"pass"};
+    {
+        auto wallet = LoadDefaultWallet(*m_node.chain);
+        BOOST_REQUIRE(wallet->EncryptWallet(passphrase));
+        BOOST_REQUIRE(wallet->Unlock(passphrase));
+        std::string error;
+        BOOST_REQUIRE_MESSAGE(wallet->PreparePQKeys(0, error), error);
+        BOOST_REQUIRE(wallet->Lock());
+        UnloadDefaultWallet(std::move(wallet));
+    }
+    {
+        // Intact records: the locked wallet hands out an address.
+        auto wallet = LoadDefaultWallet(*m_node.chain);
+        BOOST_REQUIRE(wallet->IsLocked());
+        PQScriptPubKeyMan* pq = WITH_LOCK(wallet->cs_wallet, return wallet->GetPQScriptPubKeyMan());
+        BOOST_REQUIRE(pq);
+        CTxDestination dest;
+        std::string error;
+        BOOST_CHECK_MESSAGE(pq->GetNewDestination(OutputType::LEGACY, dest, error), error);
+        // Damage the encrypted secret on disk (same length, other bytes).
+        const std::vector<unsigned char> damaged(48, 0x5a);
+        BOOST_REQUIRE(WalletBatch(wallet->GetDatabase()).WritePQCryptedSecret(damaged));
+        UnloadDefaultWallet(std::move(wallet));
+    }
+    {
+        auto wallet = LoadDefaultWallet(*m_node.chain);
+        BOOST_REQUIRE(wallet->IsLocked());
+        PQScriptPubKeyMan* pq = WITH_LOCK(wallet->cs_wallet, return wallet->GetPQScriptPubKeyMan());
+        BOOST_REQUIRE(pq);
+        CTxDestination dest;
+        std::string error;
+        BOOST_CHECK(!pq->GetNewDestination(OutputType::LEGACY, dest, error));
+        BOOST_CHECK(error.find("have to be checked") != std::string::npos);
+        UnloadDefaultWallet(std::move(wallet));
+    }
+}
+
+BOOST_AUTO_TEST_SUITE_END()

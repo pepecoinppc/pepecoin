@@ -90,8 +90,7 @@ void WalletModel::pollBalanceChanged()
     // created them (a new receiving address, change of a payment, mining), an older backup is incomplete.
     if (!m_cached_pq_keys && m_wallet->hasPQKeys()) {
         m_cached_pq_keys = true;
-        // Keys derived from the HD master key are recovered by earlier backups: no alarm for those.
-        if (!m_wallet->pqKeysFromHD()) Q_EMIT message(tr("Back up your wallet again"),
+        Q_EMIT message(tr("Back up your wallet again"),
             tr("This wallet now holds post-quantum keys. They cannot be recovered from the wallet seed or from "
                "an earlier backup: coins sent to post-quantum addresses can only be restored from a copy of "
                "the wallet file made from now on.\n\nMake a new backup now (File > Backup Wallet) and keep "

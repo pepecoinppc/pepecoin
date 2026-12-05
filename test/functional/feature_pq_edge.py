@@ -62,12 +62,11 @@ class PQEdgeTest(BitcoinTestFramework):
         rot = node.get_wallet_rpc("rot")
         rot.keypoolrefill()
         before = rot.exportpqsecret()
-        assert_equal((before["hd_derived"], before["next_receive"], before["next_change"]), (True, 0, 0))
+        assert_equal((before["next_receive"], before["next_change"]), (0, 0))
         assert "NOT replaced" not in rot.encryptwallet("pass")
         rot.walletpassphrase("pass", 600)
         after = rot.exportpqsecret()
-        assert after["secret"] != before["secret"]
-        assert_equal(after["hd_derived"], True)  # from the HD seed that encryption created
+        assert after["secret"] != before["secret"]  # a new random secret
         rot.walletlock()
         node.generatetoaddress(1, legacy)  # 299: the next block is the first post-quantum one
         self.log.info("...but not keys of addresses that were handed out: they may hold coins")
@@ -85,7 +84,7 @@ class PQEdgeTest(BitcoinTestFramework):
         rot.walletpassphrase("pass", 600)
         rot.importpqsecret(before["secret"], 0, 0, before["fingerprint"], False)
         assert_equal(rot.exportpqsecret()["secret"], before["secret"])
-        assert_equal(rot.getwalletinfo()["pq_hd_derived"], False)
+        assert "pq_secret_warning" not in rot.getwalletinfo()
         node.unloadwallet("norot")
         node.unloadwallet("rot")
         pq = node.getnewaddress()

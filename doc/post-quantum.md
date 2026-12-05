@@ -85,26 +85,20 @@ what is still valid.
   activation and `sendtoaddress` works as usual. Before activation the wallet
   hands out no post-quantum address at all (`getnewaddress "" p2mr` is
   refused), because coins sent to one could be spent by anyone until then.
-- **HD wallets:** the post-quantum keys are derived from the wallet's HD
-  master private key (HMAC-SHA512 with the tag `PEP-PQ-SECRET-v1`, then the
-  per-address derivation). A backup of the wallet made before the
-  post-quantum keys existed therefore recovers them: when such a backup is
-  loaded after activation, an unencrypted wallet creates the keys and scans
-  for their coins by itself; an encrypted one has to be unlocked, then
-  `keypoolrefill` and `rescanblockchain` (`getwalletinfo` shows
-  `pq_rescan_needed: true` until that rescan is done). The keys come from the HD master
-  key in use when they were first created and do not change afterwards. A
-  backup that holds a different HD seed (made before `sethdseed`, or, for a
-  legacy wallet, before it was encrypted, which replaces the seed) does not
-  derive them.
-- **Wallets without an HD master key** (HD disabled, or only imported
-  descriptors) use a random secret instead. For these, **make a new backup of
-  the wallet file after the first post-quantum address is created**: older
-  backups cannot recover post-quantum coins.
-- `getwalletinfo` reports `pq_keys: true` once the wallet holds post-quantum
-  keys; `exportpqsecret` reports `hd_derived`.
-- A new backup after the first post-quantum addresses is still good practice
-  for every wallet: it records how many addresses were handed out.
+- **Back up after the first post-quantum key.** The post-quantum keys come
+  from a random 32-byte secret, stored with the wallet's other private keys
+  (encrypted if the wallet is). It is never derived from the HD seed or
+  master key: their public key is in clear in the wallet file and in
+  descriptor and xpub exports, and a quantum attacker who has it can compute
+  the private key, and with it anything derived from it. So **an older backup
+  or the HD seed alone does not recover post-quantum coins.** As soon as the
+  wallet has its post-quantum keys (`getwalletinfo` reports `pq_keys: true`;
+  the graphical wallet asks for a new backup at that moment), make a new
+  backup of the wallet file, or keep the output of `exportpqsecret` in a safe
+  place. A later backup also records how many addresses were handed out.
+- Encrypting a wallet (`encryptwallet`) replaces post-quantum keys that never
+  handed out an address by new random ones, as it replaces the HD seed: back
+  up again after encrypting.
 - `exportpqsecret` reveals the secret the post-quantum keys are derived from
   (32 bytes, hex), for a backup outside the wallet file, together with a
   short `fingerprint` and the counters `next_receive` and `next_change`.
