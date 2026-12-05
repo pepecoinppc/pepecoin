@@ -3341,8 +3341,13 @@ bool CWallet::CreateTransactionInternal(
     }
 
     // Before we return success, we assume any change key will be used to prevent
-    // accidental re-use.
-    reservedest.KeepDestination();
+    // accidental re-use. A transaction without change gives the reserved address back (a post-quantum
+    // change index would otherwise be used up by every transaction built).
+    if (nChangePosInOut == -1) {
+        reservedest.ReturnDestination();
+    } else {
+        reservedest.KeepDestination();
+    }
     fee_calc_out = feeCalc;
 
     WalletLogPrintf("Fee Calculation: Fee:%d Bytes:%u Needed:%d Tgt:%d (requested %d) Reason:\"%s\" Decay %.5f: Estimation: (%g - %g) %.2f%% %.1f/(%.1f %d mem %.1f out) Fail: (%g - %g) %.2f%% %.1f/(%.1f %d mem %.1f out)\n",
@@ -3386,6 +3391,13 @@ bool CWallet::CreateTransaction(
     if (res && nFeeRet > 0 /* 0 means non-functional fee rate estimation */ && m_max_aps_fee > -1 && !coin_control.m_avoid_partial_spends) {
         CCoinControl tmp_cc = coin_control;
         tmp_cc.m_avoid_partial_spends = true;
+        // Only one of the two transactions is used: let the alternative pay change to the same address
+        // instead of reserving (and keeping) another one.
+        CTxDestination first_change;
+        if (nChangePosInOut != -1 && boost::get<CNoDestination>(&coin_control.destChange) &&
+            ExtractDestination(tx->vout[nChangePosInOut].scriptPubKey, first_change)) {
+            tmp_cc.destChange = first_change;
+        }
         CAmount nFeeRet2;
         int nChangePosInOut2 = nChangePosIn;
         bilingual_str error2; // fired and forgotten; if an error occurs, we discard the results

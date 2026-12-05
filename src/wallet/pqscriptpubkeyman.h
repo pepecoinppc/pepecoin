@@ -76,7 +76,11 @@ public:
     std::string ValidateLoadedState() const;
 
     bool GetNewDestination(const OutputType type, CTxDestination& dest, std::string& error) override;
+    //! Reserves the next unused index of the account in memory only: KeepDestination records it as used,
+    //! ReturnDestination gives it back (a transaction built without change, or not committed).
     bool GetReservedDestination(const OutputType type, bool internal, CTxDestination& address, int64_t& index, CKeyPool& keypool) override;
+    void KeepDestination(int64_t index, const OutputType& type) override;
+    void ReturnDestination(int64_t index, bool internal, const CTxDestination& addr) override;
     isminetype IsMine(const CScript& script) const override;
     bool CheckDecryptionKey(const CKeyingMaterial& master_key, bool accept_no_keys = false) override;
     bool Encrypt(const CKeyingMaterial& master_key, WalletBatch* batch) override;
@@ -165,6 +169,8 @@ private:
     std::map<KeyId, slhdsa::PublicKey> m_keys GUARDED_BY(cs_pq);
     std::map<CScript, KeyId> m_scripts GUARDED_BY(cs_pq);
     uint32_t m_next[2] GUARDED_BY(cs_pq){0, 0};
+    //! Indexes at or after m_next handed out by GetReservedDestination, not kept or returned yet (memory only).
+    std::set<uint32_t> m_reserved[2] GUARDED_BY(cs_pq);
     bool m_rescan_pending GUARDED_BY(cs_pq){false};     //!< noticed, not recorded yet
     Optional<int> m_rescan_noticed_at GUARDED_BY(cs_pq); //!< recorded ("pqrescan")
     uint64_t m_rescan_epoch GUARDED_BY(cs_pq){0};        //!< counts MarkRescanPending calls
@@ -185,7 +191,10 @@ private:
     //! itself does not match the check key.
     bool VerifyUnissuedKeys(const CKeyingMaterial& secret, WalletBatch& batch) EXCLUSIVE_LOCKS_REQUIRED(cs_pq);
     bool SetupInternal(const CKeyingMaterial& secret, uint32_t next_receive, uint32_t next_change, bool replace) EXCLUSIVE_LOCKS_REQUIRED(cs_pq);
-    bool NextDestination(uint32_t account, CTxDestination& dest, std::string& error, uint32_t* index_out = nullptr) EXCLUSIVE_LOCKS_REQUIRED(cs_pq);
+    //! reserve: do not record the index as used, only hold it in m_reserved until it is kept or returned.
+    bool NextDestination(uint32_t account, CTxDestination& dest, std::string& error, uint32_t* index_out = nullptr, bool reserve = false) EXCLUSIVE_LOCKS_REQUIRED(cs_pq);
+    //! Record index as used (the next index becomes index + 1, if that is higher). Returns false on a write error.
+    bool MarkIndexUsed(uint32_t account, uint32_t index) EXCLUSIVE_LOCKS_REQUIRED(cs_pq);
 };
 
 #endif // BITCOIN_WALLET_PQSCRIPTPUBKEYMAN_H

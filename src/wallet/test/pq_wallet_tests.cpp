@@ -153,4 +153,45 @@ BOOST_AUTO_TEST_CASE(pq_counters_stay_importable)
     BOOST_CHECK_EQUAL(pq->GetNextIndex(PQScriptPubKeyMan::ACCOUNT_RECEIVE), bound);
 }
 
+// A change address reserved for a transaction is recorded as used only when it is kept; a returned one is
+// handed out again. Otherwise every transaction built (fee quotes, sends without change, the alternative
+// built for avoid-partial-spends) would use up a change index.
+BOOST_AUTO_TEST_CASE(pq_change_reservation)
+{
+    CWallet wallet(m_node.chain.get(), "", CreateMockWalletDatabase());
+    wallet.SetupLegacyScriptPubKeyMan();
+    std::string error;
+    BOOST_REQUIRE_MESSAGE(wallet.PreparePQKeys(0, error), error);
+    PQScriptPubKeyMan* pq = WITH_LOCK(wallet.cs_wallet, return wallet.GetPQScriptPubKeyMan());
+    BOOST_REQUIRE(pq);
+    const auto change = PQScriptPubKeyMan::ACCOUNT_CHANGE;
+    BOOST_CHECK_EQUAL(pq->GetNextIndex(change), 0U);
+
+    CTxDestination a, b, c;
+    int64_t ia, ib, ic;
+    CKeyPool keypool;
+    BOOST_REQUIRE(pq->GetReservedDestination(OutputType::LEGACY, true, a, ia, keypool));
+    BOOST_REQUIRE(pq->GetReservedDestination(OutputType::LEGACY, true, b, ib, keypool));
+    BOOST_CHECK(a != b); // two transactions being built at once get different addresses
+    BOOST_CHECK_EQUAL(pq->GetNextIndex(change), 0U);
+
+    // Returned: nothing is recorded, and the address is handed out again.
+    pq->ReturnDestination(ia, true, a);
+    BOOST_CHECK_EQUAL(pq->GetNextIndex(change), 0U);
+    BOOST_REQUIRE(pq->GetReservedDestination(OutputType::LEGACY, true, c, ic, keypool));
+    BOOST_CHECK(c == a);
+
+    // Kept: recorded as used, never handed out again.
+    pq->KeepDestination(ib, OutputType::LEGACY);
+    BOOST_CHECK_EQUAL(pq->GetNextIndex(change), 2U);
+    pq->ReturnDestination(ic, true, c); // below the next index now: nothing changes
+    BOOST_CHECK_EQUAL(pq->GetNextIndex(change), 2U);
+    CTxDestination d;
+    int64_t id;
+    BOOST_REQUIRE(pq->GetReservedDestination(OutputType::LEGACY, true, d, id, keypool));
+    BOOST_CHECK(d != a && d != b);
+    // The receive account is not touched.
+    BOOST_CHECK_EQUAL(pq->GetNextIndex(PQScriptPubKeyMan::ACCOUNT_RECEIVE), 0U);
+}
+
 BOOST_AUTO_TEST_SUITE_END()
