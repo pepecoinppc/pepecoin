@@ -176,8 +176,8 @@ rebroadcast, or a restart, resubmits them later.
   `rescanblockchain` from the activation height or lower, without a stop
   height; only such a rescan, started and finished while unlocked, that
   derives no key while it runs clears the record.
-  `pq_rescan_noticed_at` can also be the start of a rescan that found
-  addresses in use (see above).
+  `pq_rescan_noticed_at` can also be the start of a rescan during which
+  keys were derived (see above).
   Unlocking also tops the keys up.
 - After a restart, a locked encrypted wallet hands out post-quantum addresses
   only if its stored public keys match a checksum written the last time it
