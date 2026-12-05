@@ -191,6 +191,43 @@ BOOST_AUTO_TEST_CASE(pq_counters_stay_importable)
     BOOST_CHECK_EQUAL(pq->GetNextIndex(PQScriptPubKeyMan::ACCOUNT_RECEIVE), bound);
 }
 
+// A rescan makes another pass only when it found addresses in use beyond the next index: addresses the
+// wallet hands out while it scans must not count, or a busy wallet would rescan without end.
+BOOST_AUTO_TEST_CASE(pq_found_in_use_counts_only_addresses_seen_in_use)
+{
+    CWallet wallet(m_node.chain.get(), "", CreateMockWalletDatabase());
+    wallet.SetupLegacyScriptPubKeyMan();
+    std::string error;
+    BOOST_REQUIRE_MESSAGE(wallet.PreparePQKeys(0, error), error);
+    PQScriptPubKeyMan* pq = WITH_LOCK(wallet.cs_wallet, return wallet.GetPQScriptPubKeyMan());
+    BOOST_REQUIRE(pq);
+    const uint64_t start = pq->GetFoundInUseCount();
+
+    // Handed out by the wallet: a new receive address, a change address kept by a transaction.
+    CTxDestination dest, kept, seen;
+    BOOST_REQUIRE_MESSAGE(pq->GetNewDestination(OutputType::LEGACY, dest, error), error);
+    int64_t id;
+    CKeyPool keypool;
+    BOOST_REQUIRE(pq->GetReservedDestination(OutputType::LEGACY, true, kept, id, keypool));
+    pq->KeepDestination(id, OutputType::LEGACY);
+    BOOST_CHECK_EQUAL(pq->GetNextIndex(PQScriptPubKeyMan::ACCOUNT_RECEIVE), 1U);
+    BOOST_CHECK_EQUAL(pq->GetNextIndex(PQScriptPubKeyMan::ACCOUNT_CHANGE), 1U);
+    BOOST_CHECK_EQUAL(pq->GetFoundInUseCount(), start);
+    // Seen in use again (the wallet's own transactions): already below the next index.
+    pq->MarkUnusedAddresses(GetScriptForDestination(dest));
+    pq->MarkUnusedAddresses(GetScriptForDestination(kept));
+    BOOST_CHECK_EQUAL(pq->GetFoundInUseCount(), start);
+
+    // A pool address not handed out by this wallet (another copy did) found in use: counted once.
+    BOOST_REQUIRE(pq->GetReservedDestination(OutputType::LEGACY, true, seen, id, keypool));
+    pq->ReturnDestination(id, true, seen);
+    pq->MarkUnusedAddresses(GetScriptForDestination(seen));
+    BOOST_CHECK_EQUAL(pq->GetNextIndex(PQScriptPubKeyMan::ACCOUNT_CHANGE), 2U);
+    BOOST_CHECK_EQUAL(pq->GetFoundInUseCount(), start + 1);
+    pq->MarkUnusedAddresses(GetScriptForDestination(seen));
+    BOOST_CHECK_EQUAL(pq->GetFoundInUseCount(), start + 1);
+}
+
 // A change address reserved for a transaction is recorded as used only when it is kept; a returned one is
 // handed out again. Otherwise every transaction built (fee quotes, sends without change, the alternative
 // built for avoid-partial-spends) would use up a change index.

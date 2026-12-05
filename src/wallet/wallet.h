@@ -950,6 +950,12 @@ public:
         uint256 last_failed_block;
     };
     ScanResult ScanForWalletTransactions(const uint256& start_block, int start_height, Optional<int> max_height, const WalletRescanReserver& reserver, bool fUpdate);
+    //! Extra passes a rescan makes at most when it finds post-quantum addresses in use beyond the key pool.
+    static constexpr unsigned int MAX_PQ_RESCAN_PASSES = 8;
+private:
+    //! One pass of ScanForWalletTransactions; pq_pass counts the passes made again for post-quantum addresses.
+    ScanResult ScanForWalletTransactionsPass(const uint256& start_block, int start_height, Optional<int> max_height, const WalletRescanReserver& reserver, bool fUpdate, unsigned int pq_pass);
+public:
     void transactionRemovedFromMempool(const CTransactionRef& tx, MemPoolRemovalReason reason, uint64_t mempool_sequence) override;
     void ReacceptWalletTransactions(bool relay = false) EXCLUSIVE_LOCKS_REQUIRED(cs_wallet);
     /** If next_height starts a post-quantum stage, submit and relay the pending transactions again. */

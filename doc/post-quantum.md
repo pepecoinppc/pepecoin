@@ -151,7 +151,9 @@ rebroadcast, or a restart, resubmits them later.
   then. An unlocked rescan that finds addresses in use extends the pool and
   scans the same blocks again, until a pass finds no new one, so addresses
   paid out of order are found as long as each is within the pool of one
-  found before it. Each post-quantum key takes tens of milliseconds to derive, for
+  found before it. Addresses the wallet hands out meanwhile do not start
+  another pass. After 8 extra passes it stops and records that a rescan is
+  still needed (see below). Each post-quantum key takes tens of milliseconds to derive, for
   receive and change addresses alike, and the wallet (and the node's block
   processing, which waits for it) is busy meanwhile: `keypoolrefill 1000`
   takes about a minute; ask for what you need rather than the maximum

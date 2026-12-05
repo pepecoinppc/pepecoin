@@ -139,6 +139,9 @@ public:
     bool IsHandedOut(const CScript& script) const;
     //! Next index that will be handed out for an account.
     uint32_t GetNextIndex(uint32_t account) const;
+    //! How many times a transaction showed an address at or after its account's next index in use (each
+    //! one moves the next index and extends the pool). Addresses handed out by the wallet are not counted.
+    uint64_t GetFoundInUseCount() const;
 
     // Loading from the wallet database.
     bool LoadSecret(const std::vector<unsigned char>& secret);
@@ -172,6 +175,7 @@ private:
     std::map<KeyId, slhdsa::PublicKey> m_keys GUARDED_BY(cs_pq);
     std::map<CScript, KeyId> m_scripts GUARDED_BY(cs_pq);
     uint32_t m_next[2] GUARDED_BY(cs_pq){0, 0};
+    uint64_t m_found_in_use GUARDED_BY(cs_pq){0}; //!< see GetFoundInUseCount (memory only)
     //! Indexes at or after m_next handed out by GetReservedDestination, not kept or returned yet (memory only).
     std::set<uint32_t> m_reserved[2] GUARDED_BY(cs_pq);
     bool m_rescan_pending GUARDED_BY(cs_pq){false};     //!< noticed, not recorded yet

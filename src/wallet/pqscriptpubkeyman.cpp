@@ -498,6 +498,7 @@ void PQScriptPubKeyMan::MarkUnusedAddresses(const CScript& script)
             LogPrintf("ERROR: could not record that post-quantum address %u/%u was used.\n", account, index);
         }
         m_next[account] = index + 1;
+        ++m_found_in_use;
         if (!TopUp()) {
             // Locked: the pool cannot follow the addresses that are being found in use. Coins on
             // addresses beyond the stored keys are not seen until the wallet is unlocked and rescanned.
@@ -597,6 +598,12 @@ uint32_t PQScriptPubKeyMan::GetNextIndex(uint32_t account) const
 {
     LOCK(cs_pq);
     return account < 2 ? m_next[account] : 0;
+}
+
+uint64_t PQScriptPubKeyMan::GetFoundInUseCount() const
+{
+    LOCK(cs_pq);
+    return m_found_in_use;
 }
 
 std::unique_ptr<SigningProvider> PQScriptPubKeyMan::GetSolvingProvider(const CScript& script) const
