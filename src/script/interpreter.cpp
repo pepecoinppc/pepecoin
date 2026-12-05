@@ -1991,10 +1991,11 @@ static bool VerifyWitnessProgram(const CScriptWitness& witness, int witversion, 
         }
     } else if (witversion == P2MR_WITNESS_VERSION && program.size() == WITNESS_V2_P2MR_SIZE && !is_p2sh && (flags & (SCRIPT_VERIFY_P2MR | SCRIPT_VERIFY_NO_EC))) {
         // BIP 360 Pay-to-Merkle-Root. Script path only; there is no key path.
-        if (stack.size() < 2) return set_error(serror, SCRIPT_ERR_WITNESS_PROGRAM_WITNESS_EMPTY);
+        if (stack.empty()) return set_error(serror, SCRIPT_ERR_WITNESS_PROGRAM_WITNESS_EMPTY);
+        if (stack.size() < 2) return set_error(serror, SCRIPT_ERR_P2MR_WITNESS_SIZE);
         if (stack.size() == 2 && !stack.back().empty() && stack.back()[0] == ANNEX_TAG) {
             // Exactly two elements with an annex-tagged last element is invalid (BIP 360).
-            return set_error(serror, SCRIPT_ERR_WITNESS_PROGRAM_MISMATCH);
+            return set_error(serror, SCRIPT_ERR_P2MR_WITNESS_SIZE);
         }
         if (stack.size() >= 3 && !stack.back().empty() && stack.back()[0] == ANNEX_TAG) {
             const valtype& annex = SpanPopBack(stack);

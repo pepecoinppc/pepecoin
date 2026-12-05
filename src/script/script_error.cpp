@@ -125,6 +125,8 @@ std::string ScriptErrorString(const ScriptError serror)
             return "secp256k1 signatures are disabled (post-quantum upgrade); output is frozen";
         case SCRIPT_ERR_PQ_REQUIRED:
             return "A post-quantum signature leaf is required to spend (post-quantum upgrade)";
+        case SCRIPT_ERR_P2MR_WITNESS_SIZE:
+            return "A P2MR spend needs a leaf script and a control block (and no annex without them)";
         case SCRIPT_ERR_OP_CODESEPARATOR:
             return "Using OP_CODESEPARATOR in non-witness script";
         case SCRIPT_ERR_SIG_FINDANDDELETE:

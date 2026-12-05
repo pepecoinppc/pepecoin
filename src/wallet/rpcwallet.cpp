@@ -1918,12 +1918,20 @@ static RPCHelpMan keypoolrefill()
     // Once post-quantum heights are scheduled, this is also how an operator prepares the post-quantum
     // keys ahead of time, so that a wallet that is locked afterwards can still hand out addresses
     // (getauxblock, for instance) when the upgrade activates.
+    bool pq_prepared = false;
     if (Params().GetConsensus().PQHeight != std::numeric_limits<int>::max() && !pwallet->IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS)) {
         std::string pq_error;
         if (!pwallet->PreparePQKeys(kpSize, pq_error)) throw JSONRPCError(RPC_WALLET_ERROR, pq_error);
+        pq_prepared = true;
     }
 
-    if (pwallet->GetKeyPoolSize() < kpSize) {
+    // A wallet without classical keys (a blank wallet with an imported post-quantum secret) has no
+    // classical pool to fill: its post-quantum keys were derived above.
+    bool classical = false;
+    for (auto spk_man : pwallet->GetActiveScriptPubKeyMans()) {
+        if (spk_man->CanGetAddresses() || spk_man->CanGetAddresses(/* internal */ true)) classical = true;
+    }
+    if ((classical || !pq_prepared) && pwallet->GetKeyPoolSize() < kpSize) {
         throw JSONRPCError(RPC_WALLET_ERROR, "Error refreshing keypool.");
     }
 

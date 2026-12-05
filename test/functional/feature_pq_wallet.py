@@ -310,6 +310,8 @@ class PQWalletTest(BitcoinTestFramework):
         blank.importpqsecret(exported["secret"], exported["next_receive"], exported["next_change"], exported["fingerprint"])
         assert blank.getnewaddress().startswith(P2MR_PREFIX)
         assert blank.getrawchangeaddress().startswith(P2MR_PREFIX)
+        blank.keypoolrefill(20)  # derives post-quantum keys; there is no classical pool to fill
+        assert_equal(blank.exportpqsecret()["fingerprint"], exported["fingerprint"])
         other.unloadwallet("blank")
         node.walletlock()
         assert_raises_rpc_error(-13, "Please enter the wallet passphrase", node.exportpqsecret)

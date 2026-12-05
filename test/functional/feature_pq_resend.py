@@ -32,7 +32,8 @@ class PQResendTest(BitcoinTestFramework):
         assert txid in node.getrawmempool()
         node.generateblock(mine_to, [])
         self.wait_until(lambda: txid in node.getrawmempool())
-        assert_equal(self.w.getwalletinfo()["unconfirmed_balance"] >= 0, True)
+        assert_equal(self.w.gettransaction(txid)["confirmations"], 0)
+        assert not any(d.get("abandoned") for d in self.w.gettransaction(txid)["details"])
 
     def run_test(self):
         node = self.nodes[0]

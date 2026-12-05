@@ -86,7 +86,9 @@ The mempool is emptied at each stage boundary, because transactions accepted
 under the previous rules may be invalid under the new ones. The wallet submits
 and relays its pending transactions again as soon as the boundary block is
 connected (or disconnected): those still valid go back into the mempool, the
-others are abandoned at Phase A and at the switch-off.
+others are abandoned at Phase A and at the switch-off. It does not do this
+while the node is still syncing or with `-walletbroadcast=0`; the periodic
+rebroadcast, or a restart, resubmits them later.
 
 ## Wallet users
 
@@ -146,7 +148,11 @@ others are abandoned at Phase A and at the switch-off.
   was made plus the pool. If more than that many addresses were handed out
   after the backup, run `keypoolrefill` with a larger number and then
   `rescanblockchain`; coins on addresses beyond the pool are not seen until
-  then.
+  then. Each post-quantum key takes tens of milliseconds to derive, for
+  receive and change addresses alike, and the wallet (and the node's block
+  processing, which waits for it) is busy meanwhile: `keypoolrefill 1000`
+  takes about a minute; ask for what you need rather than the maximum
+  (10000).
 - **A locked wallet can fall behind its own addresses.** It cannot derive new
   post-quantum keys, so when a block pays its last stored key, coins on the
   addresses after it are not seen. The wallet records this in its file:
@@ -221,7 +227,8 @@ others are abandoned at Phase A and at the switch-off.
 - **Pools that mine to a locked wallet with `getauxblock`:** before
   activation, unlock the wallet once and run `keypoolrefill`. This creates the
   post-quantum keys, so the wallet can pay to them while locked. Without it
-  `getauxblock` fails at activation. Each block found uses one address; if the
+  `getauxblock` keeps paying classical keys from activation (and logs a
+  warning) and fails from Phase A, when classical payouts are no longer valid. Each block found uses one address; if the
   pool of keys runs out while the wallet is locked, `getauxblock` keeps paying
   the last address (and logs a warning) instead of stopping, until the node
   restarts or the wallet is loaded again: then it stops with an error until the

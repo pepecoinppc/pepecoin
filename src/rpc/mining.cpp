@@ -48,6 +48,7 @@
 #endif
 
 
+#include <atomic>
 #include <memory>
 #include <stdint.h>
 
@@ -1114,7 +1115,26 @@ static UniValue getauxblock(const JSONRPCRequest& request)
     // The payout follows the post-quantum stage of the block being built: classical before PQHeight, P2MR
     // from PQHeight. The wallet must have processed the current tip to know which one applies.
     if (request.params.empty()) wallet->BlockUntilSyncedToCurrentChain();
-    if (WITH_LOCK(wallet->cs_wallet, return wallet->IsPQActive())) {
+    const bool pq_active = WITH_LOCK(wallet->cs_wallet, return wallet->IsPQActive());
+    bool pq_payout = pq_active;
+    if (pq_payout && WITH_LOCK(wallet->cs_wallet, return !wallet->IsPQPhaseA())) {
+        // Between PQHeight and Phase A a classical payout is still valid. A locked wallet that never set up
+        // its post-quantum keys (and has no payout address from this load) keeps mining to classical keys
+        // instead of refusing, until it is unlocked or Phase A begins.
+        LOCK2(cs_auxrpc_pq, wallet->cs_wallet);
+        const auto it = auxrpc_pq_payouts.find(wallet->GetName());
+        const bool has_payout = it != auxrpc_pq_payouts.end() && it->second.wallet.lock() == wallet;
+        const PQScriptPubKeyMan* pq_man = wallet->GetPQScriptPubKeyMan();
+        const bool pq_keys = pq_man && pq_man->IsSetUp() && pq_man->CanGetAddresses();
+        if (!has_payout && !pq_keys && wallet->IsLocked() && !wallet->IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS)) {
+            pq_payout = false;
+            static std::atomic<bool> warned{false};
+            if (!warned.exchange(true)) {
+                LogPrintf("WARNING: getauxblock pays wallet \"%s\" classically: it is locked and has no post-quantum keys. Unlock it and call keypoolrefill before Phase A, when classical payouts end.\n", wallet->GetName());
+            }
+        }
+    }
+    if (pq_payout) {
         if (request.params.empty()) {
             CScript payout;
             {
@@ -1159,6 +1179,38 @@ static UniValue getauxblock(const JSONRPCRequest& request)
             const auto it = auxrpc_pq_payouts.find(wallet->GetName());
             if (it != auxrpc_pq_payouts.end() && it->second.wallet.lock() == wallet) it->second.paid = true;
         }
+        return result;
+    }
+    if (pq_active) {
+        // The classical fallback between PQHeight and Phase A (above). The wallet's reservations hand out
+        // post-quantum addresses from PQHeight, so the classical key is reserved from its manager directly:
+        // returned after a template, kept once a block pays it.
+        LOCK(wallet->cs_wallet);
+        LegacyScriptPubKeyMan* legacy = wallet->GetLegacyScriptPubKeyMan();
+        CTxDestination destination;
+        int64_t index = -1;
+        CKeyPool keypool;
+        CPubKey pubkey;
+        if (!legacy || !legacy->GetReservedDestination(OutputType::LEGACY, false, destination, index, keypool)) throw JSONRPCError(RPC_WALLET_KEYPOOL_RAN_OUT, "Error: Keypool ran out, please call keypoolrefill first");
+        const auto key = boost::get<PKHash>(&destination);
+        if (!key || !legacy->GetPubKey(ToKeyID(*key), pubkey)) {
+            legacy->ReturnDestination(index, false, destination);
+            throw JSONRPCError(RPC_INTERNAL_ERROR, "No coinbase script available (mining requires a wallet)");
+        }
+        if (request.params.empty()) {
+            legacy->ReturnDestination(index, false, destination);
+            return AuxRPCCreate(request, CScript() << ToByteVector(pubkey) << OP_CHECKSIG);
+        }
+        bool accepted = false;
+        UniValue result;
+        try {
+            result = AuxRPCSubmit(request, true, &accepted);
+        } catch (...) {
+            legacy->ReturnDestination(index, false, destination);
+            throw;
+        }
+        if (accepted) legacy->KeepDestination(index, OutputType::LEGACY);
+        else legacy->ReturnDestination(index, false, destination);
         return result;
     }
     ReserveDestination reserve(wallet.get(), OutputType::LEGACY);

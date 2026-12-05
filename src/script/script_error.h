@@ -86,6 +86,7 @@ typedef enum ScriptError_t
     SCRIPT_ERR_PQ_SIG,
     SCRIPT_ERR_EC_DISABLED,
     SCRIPT_ERR_PQ_REQUIRED,
+    SCRIPT_ERR_P2MR_WITNESS_SIZE,
 
     /* Constant scriptCode */
     SCRIPT_ERR_OP_CODESEPARATOR,

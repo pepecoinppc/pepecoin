@@ -140,12 +140,16 @@ BOOST_AUTO_TEST_CASE(p2mr_script_path_rules)
     CScriptWitness one;
     one.stack = {leaf_true};
     BOOST_CHECK(!Verify(spk, one, P2MR_FLAGS, err));
+    BOOST_CHECK_EQUAL(err, SCRIPT_ERR_P2MR_WITNESS_SIZE);
+    CScriptWitness none;
+    BOOST_CHECK(!Verify(spk, none, P2MR_FLAGS, err));
+    BOOST_CHECK_EQUAL(err, SCRIPT_ERR_WITNESS_PROGRAM_WITNESS_EMPTY);
 
     // Exactly two elements with an annex-tagged last element is invalid.
     CScriptWitness annex2;
     annex2.stack = {leaf_true, Bytes({ANNEX_TAG, 0x00})};
     BOOST_CHECK(!Verify(spk, annex2, P2MR_FLAGS, err));
-    BOOST_CHECK_EQUAL(err, SCRIPT_ERR_WITNESS_PROGRAM_MISMATCH);
+    BOOST_CHECK_EQUAL(err, SCRIPT_ERR_P2MR_WITNESS_SIZE);
 
     // With an annex as a third element the spend is valid.
     CScriptWitness annex3 = ok;

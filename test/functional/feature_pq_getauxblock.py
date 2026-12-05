@@ -4,6 +4,8 @@
 # file COPYING or http://www.opensource.org/licenses/mit-license.php.
 """getauxblock keeps one post-quantum payout address per wallet instance.
 
+A locked wallet without post-quantum keys keeps mining to classical keys from PQHeight until Phase A.
+
 From PQHeight getauxblock pays the coinbase to a P2MR address of the wallet and keeps it until a block that
 pays it is accepted. The address is remembered for the wallet that handed it out, not for its name: a wallet
 file loaded again under the same name (a restored backup) whose records do not show the address as handed
@@ -14,22 +16,27 @@ import shutil
 
 from test_framework.auxpow import compute_auxpow, reverse_hex
 from test_framework.test_framework import BitcoinTestFramework
-from test_framework.util import assert_equal
+from test_framework.util import assert_equal, assert_raises_rpc_error
 
 PQ_HEIGHT = 300
+PHASE_A = 310
 
 
 class PQGetAuxBlockTest(BitcoinTestFramework):
     def set_test_params(self):
         self.setup_clean_chain = True
         self.num_nodes = 1
-        self.extra_args = [["-pqheight=%d" % PQ_HEIGHT, "-pqkeypool=4"]]
+        self.extra_args = [["-pqheight=%d" % PQ_HEIGHT, "-pqphaseadelay=%d" % (PHASE_A - PQ_HEIGHT), "-pqkeypool=4", "-keypool=10"]]
 
     def skip_test_if_missing_module(self):
         self.skip_if_no_wallet()
 
     def run_test(self):
         node = self.nodes[0]
+        # A pool wallet encrypted (and locked) before the upgrade, without post-quantum keys.
+        node.createwallet(wallet_name="locked")
+        locked = node.get_wallet_rpc("locked")
+        locked.encryptwallet("pass")
         node.generatetoaddress(PQ_HEIGHT, node.get_wallet_rpc(self.default_wallet_name).getnewaddress())
         node.createwallet(wallet_name="m")
         m = node.get_wallet_rpc("m")
@@ -66,6 +73,24 @@ class PQGetAuxBlockTest(BitcoinTestFramework):
         assert_equal(coinbase["type"], "witness_v2_p2mr")
         assert coinbase["addresses"][0] != address  # the new receive address is another one
         assert_equal(m.getaddressinfo(coinbase["addresses"][0])["ismine"], True)
+
+        self.log.info("A locked wallet without post-quantum keys keeps mining to classical keys until Phase A")
+        paid = []
+        for _ in range(2):
+            aux = locked.getauxblock()
+            assert locked.getauxblock(aux["hash"], compute_auxpow(aux["hash"], reverse_hex(aux["target"]), True))
+            coinbase = node.getblock(aux["hash"], 2)["tx"][0]["vout"][0]["scriptPubKey"]
+            assert_equal(coinbase["type"], "pubkey")
+            paid.append(coinbase["hex"])
+        assert paid[0] != paid[1]  # a key that was paid is kept, not handed out again
+        node.generatetoaddress(PHASE_A - 1 - node.getblockcount(), node.get_wallet_rpc(self.default_wallet_name).getnewaddress())
+        assert_raises_rpc_error(-12, "Mining to this wallet needs post-quantum keys", locked.getauxblock)
+        locked.walletpassphrase("pass", 60)
+        locked.keypoolrefill()
+        locked.walletlock()
+        aux = locked.getauxblock()
+        assert locked.getauxblock(aux["hash"], compute_auxpow(aux["hash"], reverse_hex(aux["target"]), True))
+        assert_equal(node.getblock(aux["hash"], 2)["tx"][0]["vout"][0]["scriptPubKey"]["type"], "witness_v2_p2mr")
 
 
 if __name__ == '__main__':
