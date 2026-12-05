@@ -4,6 +4,8 @@
 
 #include <crypto/hmac_sha512.h>
 
+#include <support/cleanse.h>
+
 #include <string.h>
 
 CHMAC_SHA512::CHMAC_SHA512(const unsigned char* key, size_t keylen)
@@ -23,12 +25,13 @@ CHMAC_SHA512::CHMAC_SHA512(const unsigned char* key, size_t keylen)
 
     for (int n = 0; n < 128; n++)
         rkey[n] ^= 0x5c ^ 0x36;
-    inner.Write(rkey, 128);
+    inner.Write(rkey, 128);    // The padded key is the HMAC key itself (a secret, for example a wallet seed): do not leave it on the stack.
+    memory_cleanse(rkey, sizeof(rkey));
 }
 
 void CHMAC_SHA512::Finalize(unsigned char hash[OUTPUT_SIZE])
 {
     unsigned char temp[64];
     inner.Finalize(temp);
-    outer.Write(temp, 64).Finalize(hash);
+    outer.Write(temp, 64).Finalize(hash);    memory_cleanse(temp, sizeof(temp));
 }

@@ -156,6 +156,11 @@ static void sha2_512_adrsc(sha2_512_t *sha2, const slh_var_t *var)
 /* Trunc_n(SHA-256(PK.seed || toByte(0, 64 − n) || ADRSc || */
 /* SK.seed)) */
 
+/* Pepecoin: wipe the stack copies of secret material (SK.seed, SK.prf) when a function returns. Through a
+   volatile pointer so that the compiler cannot drop the stores. */
+static void *(*const volatile slh_sha2_memset_v)(void *, int, size_t) = memset;
+#define SLH_SHA2_WIPE(x) slh_sha2_memset_v(&(x), 0, sizeof(x))
+
 static void sha2_256_prf(slh_var_t *var, uint8_t *h)
 {
   sha2_256_t sha2;
@@ -166,7 +171,7 @@ static void sha2_256_prf(slh_var_t *var, uint8_t *h)
   sha2_256_update(&sha2, var->sk_seed, n);
   sha2_256_final_pad(&sha2);
   sha2_256_compress(sha2.s);
-  memcpy(h, sha2.s, n);
+  memcpy(h, sha2.s, n);  SLH_SHA2_WIPE(sha2);
 }
 
 /* Cat 1: PRFmsg(SK.prf, opt_rand, M) = */
@@ -213,7 +218,9 @@ static void sha2_256_prf_msg(slh_var_t *var, uint8_t *h,
   sha2_256_init(&sha2);
   sha2_256_update(&sha2, pad, 64);
   sha2_256_update(&sha2, buf, 32);
-  sha2_256_final_len(&sha2, h, n);
+  sha2_256_final_len(&sha2, h, n);  SLH_SHA2_WIPE(sha2);
+  SLH_SHA2_WIPE(pad);
+  SLH_SHA2_WIPE(buf);
 }
 
 /* Cat 3, 5: PRFmsg(SK.prf, opt_rand, M) = */
@@ -260,7 +267,9 @@ static void sha2_512_prf_msg(slh_var_t *var, uint8_t *h,
   sha2_512_init(&sha2);
   sha2_512_update(&sha2, pad, 128);
   sha2_512_update(&sha2, buf, 64);
-  sha2_512_final_len(&sha2, h, n);
+  sha2_512_final_len(&sha2, h, n);  SLH_SHA2_WIPE(sha2);
+  SLH_SHA2_WIPE(pad);
+  SLH_SHA2_WIPE(buf);
 }
 
 /* Cat 1: T_l(PK.seed, ADRS, M1 ) = */
