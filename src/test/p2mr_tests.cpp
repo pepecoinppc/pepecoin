@@ -6,6 +6,7 @@
 // Pepecoin uses leaf version P2MR_LEAF_PQ (0xc4) for the post-quantum leaf; 0xc2 is an unknown version.
 
 #include <coins.h>
+#include <crypto/slhdsa.h>
 #include <key.h>
 #include <policy/policy.h>
 #include <primitives/transaction.h>
@@ -363,12 +364,14 @@ BOOST_AUTO_TEST_CASE(no_ec_flag)
 BOOST_AUTO_TEST_CASE(classify_spend_after_ec_off)
 {
     using C = PQSpendAfterECOff;
-    const std::vector<unsigned char> leaf(1 + 32, 0x07);
+    std::vector<unsigned char> leaf(1 + slhdsa::PUBLIC_KEY_SIZE, 0x07);
+    leaf[0] = PQ_ALG_SLHDSA_SHA2_128S;
+    const std::vector<unsigned char> sig(slhdsa::SIGNATURE_SIZE, 1);
     const uint256 hleaf = ComputeTapleafHash(P2MR_LEAF_PQ, leaf);
     const uint256 hsib = ComputeTapleafHash(TAPROOT_LEAF_TAPSCRIPT, Bytes({OP_TRUE}));
     const CScript spk = P2MRScriptPubKey(ComputeTapbranchHash(hleaf, hsib));
     CScriptWitness good;
-    good.stack = {std::vector<unsigned char>(64, 1), leaf, Control(P2MR_LEAF_PQ, {hsib})};
+    good.stack = {sig, leaf, Control(P2MR_LEAF_PQ, {hsib})};
     BOOST_CHECK(ClassifySpendAfterECOff(&spk, CScript(), good) == C::VALID);
     // With an annex (three or more elements).
     CScriptWitness annexed{good};
@@ -396,7 +399,7 @@ BOOST_AUTO_TEST_CASE(classify_spend_after_ec_off)
     const CScript spk2 = P2MRScriptPubKey(ComputeTapbranchHash(hts, hleaf));
     BOOST_CHECK(ClassifySpendAfterECOff(&spk2, CScript(), script_leaf) == C::FROZEN);
     CScriptWitness depth0;
-    depth0.stack = {std::vector<unsigned char>(64, 1), leaf, Control(P2MR_LEAF_PQ, {})};
+    depth0.stack = {sig, leaf, Control(P2MR_LEAF_PQ, {})};
     const CScript spk0 = P2MRScriptPubKey(hleaf);
     BOOST_CHECK(ClassifySpendAfterECOff(&spk0, CScript(), depth0) == C::FROZEN);
     const CScript other = P2MRScriptPubKey(hsib);
@@ -407,6 +410,31 @@ BOOST_AUTO_TEST_CASE(classify_spend_after_ec_off)
     CScriptWitness two;
     two.stack = {leaf, Bytes({ANNEX_TAG})};
     BOOST_CHECK(ClassifySpendAfterECOff(&spk, CScript(), two) == C::FROZEN);
+    // The post-quantum leaf itself: an extra stack element, another key length or algorithm, another
+    // signature size all fail in consensus (SCRIPT_ERR_PQ_LEAF_FORMAT / SCRIPT_ERR_PQ_SIG_SIZE).
+    const auto variant = [&](std::vector<unsigned char> s, std::vector<unsigned char> l, bool extra) {
+        const uint256 h = ComputeTapleafHash(P2MR_LEAF_PQ, l);
+        const CScript spk_v = P2MRScriptPubKey(ComputeTapbranchHash(h, hsib));
+        CScriptWitness w;
+        if (extra) w.stack.push_back(Bytes({0x01}));
+        w.stack.push_back(s);
+        w.stack.push_back(l);
+        w.stack.push_back(Control(P2MR_LEAF_PQ, {hsib}));
+        ScriptError e;
+        const bool shape_ok = !Verify(spk_v, w, P2MR_FLAGS | SCRIPT_VERIFY_NO_EC, e) && e == SCRIPT_ERR_PQ_SIG;
+        return std::make_pair(ClassifySpendAfterECOff(&spk_v, CScript(), w), shape_ok);
+    };
+    std::vector<unsigned char> leaf_alg{leaf};
+    leaf_alg[0] = 0x02;
+    for (const auto& [verdict, shape_ok] : {variant(sig, leaf, true), variant(sig, std::vector<unsigned char>(leaf.begin(), leaf.end() - 1), false),
+                                            variant(sig, leaf_alg, false), variant(std::vector<unsigned char>(sig.size() - 1, 1), leaf, false)}) {
+        BOOST_CHECK(verdict == C::FROZEN);
+        BOOST_CHECK(!shape_ok); // consensus refuses it before the signature check
+    }
+    // The well-formed one reaches the signature check.
+    const auto [verdict_ok, shape_ok] = variant(sig, leaf, false);
+    BOOST_CHECK(verdict_ok == C::VALID);
+    BOOST_CHECK(shape_ok);
     // The same verdicts as VerifyScript with NO_EC on the shape (the signature itself is not judged here).
     ScriptError err;
     BOOST_CHECK(Verify(spk2, script_leaf, P2MR_FLAGS, err)); // valid before the switch-off

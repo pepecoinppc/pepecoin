@@ -2088,6 +2088,11 @@ PQSpendAfterECOff ClassifySpendAfterECOff(const CScript* spent_script, const CSc
     const uint8_t leaf_version = control[0] & TAPROOT_LEAF_MASK;
     // Depth 0 (no sibling) and every leaf version but the post-quantum one fail with SCRIPT_ERR_PQ_REQUIRED.
     if (control.size() == P2MR_CONTROL_BASE_SIZE || leaf_version != P2MR_LEAF_PQ) return PQSpendAfterECOff::FROZEN;
+    // The post-quantum leaf: one signature of the right size for a key of a known algorithm (as consensus).
+    if (stack.size() != 3 || leaf.size() != 1 + slhdsa::PUBLIC_KEY_SIZE || leaf[0] != PQ_ALG_SLHDSA_SHA2_128S ||
+        stack[0].size() != slhdsa::SIGNATURE_SIZE) {
+        return PQSpendAfterECOff::FROZEN;
+    }
     if (!spent_script) return PQSpendAfterECOff::UNKNOWN;
     const uint256 root = ComputeP2MRMerkleRoot(control, ComputeTapleafHash(leaf_version, leaf));
     if (memcmp(root.begin(), spent_script->data() + 2, WITNESS_V2_P2MR_SIZE) != 0) return PQSpendAfterECOff::FROZEN;
