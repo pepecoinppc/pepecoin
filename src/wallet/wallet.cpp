@@ -1519,6 +1519,14 @@ bool CWallet::IsHDEnabled() const
 bool CWallet::CanGetAddresses(bool internal) const
 {
     LOCK(cs_wallet);
+    if (IsPQActive()) {
+        // From PQHeight every new address is post-quantum. A wallet whose post-quantum keys are set up
+        // (an imported secret, also in a blank wallet) can hand them out without classical keys; one whose
+        // keys are not set up yet creates them from its classical seed, as below.
+        if (const PQScriptPubKeyMan* pq = GetPQScriptPubKeyMan(); pq && pq->IsSetUp()) {
+            return pq->CanGetAddresses(internal) || !IsLocked();
+        }
+    }
     if (m_spk_managers.empty()) return false;
     for (OutputType t : OUTPUT_TYPES) {
         auto spk_man = GetScriptPubKeyMan(t, internal);
