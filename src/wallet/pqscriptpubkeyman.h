@@ -64,7 +64,9 @@ public:
     bool ExportSecret(CKeyingMaterial& secret) const;
     //! Short identifier of a secret (from its first public key), to detect a mistyped or wrong secret.
     static bool Fingerprint(const CKeyingMaterial& secret, std::string& fingerprint);
-    //! Upper bound for the address counters accepted by an import (each key takes tens of milliseconds).
+    //! Upper bound for the address counters: indexes below it are handed out, and an import accepts counters
+    //! up to it (it derives every key below them, each taking tens of milliseconds). The same bound for both,
+    //! so that what exportpqsecret reports can always be imported.
     static const uint32_t MAX_IMPORT_INDEX;
     bool IsSetUp() const;
     //! True if any post-quantum record was loaded or created (complete or not).

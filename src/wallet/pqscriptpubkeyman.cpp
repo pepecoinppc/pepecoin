@@ -30,7 +30,9 @@ const uint32_t PQScriptPubKeyMan::ACCOUNT_CHANGE = 1;
 
 namespace {
 const size_t SECRET_SIZE = 32;
-const uint32_t MAX_INDEX = std::numeric_limits<uint32_t>::max();
+//! No address index at or above this is derived or handed out, so that the counters exportpqsecret
+//! reports are always accepted by importpqsecret.
+const uint32_t MAX_INDEX = PQScriptPubKeyMan::MAX_IMPORT_INDEX;
 
 slhdsa::PublicKey ToPubKey(const std::vector<unsigned char>& v)
 {
@@ -216,7 +218,8 @@ bool PQScriptPubKeyMan::SetupInternal(const CKeyingMaterial& secret, uint32_t ne
     slhdsa::PublicKey check{};
     std::vector<std::pair<KeyId, slhdsa::PublicKey>> keys;
     for (uint32_t account : {ACCOUNT_RECEIVE, ACCOUNT_CHANGE}) {
-        for (uint32_t index = 0; index < next[account] + lookahead; ++index) {
+        const uint32_t end = std::min<uint64_t>(uint64_t{next[account]} + lookahead, MAX_INDEX);
+        for (uint32_t index = 0; index < end; ++index) {
             slhdsa::SecretKey sk;
             slhdsa::PublicKey pk;
             if (!p2mr::DeriveKey(secret, account, index, sk, pk)) return false;
@@ -316,7 +319,7 @@ bool PQScriptPubKeyMan::TopUp(unsigned int size)
         // An explicit size (keypoolrefill) is honoured; 0 means the configured pool. Keys are only ever added.
         const uint32_t lookahead = size > 0 ? std::min<uint32_t>(size, MAX_LOOKAHEAD) : LookAhead();
         const uint64_t end = uint64_t{m_next[account]} + lookahead; // 64-bit: no wrap near the top of the index range
-        for (uint64_t i = m_next[account]; i < end && i <= MAX_INDEX; ++i) {
+        for (uint64_t i = m_next[account]; i < end && i < MAX_INDEX; ++i) {
             const uint32_t index = static_cast<uint32_t>(i);
             if (m_keys.count(KeyId(account, index))) continue;
             slhdsa::SecretKey sk;
@@ -359,6 +362,10 @@ bool PQScriptPubKeyMan::NextDestination(uint32_t account, CTxDestination& dest, 
             }
         }
     }
+    if (m_next[account] >= MAX_INDEX) {
+        error = strprintf(_("Error: post-quantum address indexes are exhausted (%u per account). Create a new wallet for new addresses.").translated, MAX_INDEX);
+        return false;
+    }
     auto it = m_keys.find(KeyId(account, m_next[account]));
     if (it == m_keys.end()) {
         TopUp();
@@ -369,10 +376,6 @@ bool PQScriptPubKeyMan::NextDestination(uint32_t account, CTxDestination& dest, 
         }
     }
     const uint32_t index = m_next[account];
-    if (index == MAX_INDEX) {
-        error = _("Error: post-quantum address indexes are exhausted.").translated;
-        return false;
-    }
     const CScript script = p2mr::BuildSingleKeyOutput(it->second).script_pubkey;
     CTxDestination result;
     if (!ExtractDestination(script, result)) {

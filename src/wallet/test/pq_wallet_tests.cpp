@@ -127,4 +127,30 @@ BOOST_AUTO_TEST_CASE(pq_commitment_covers_encrypted_secret)
     }
 }
 
+// The wallet hands out no address index that importpqsecret would refuse: the counters exportpqsecret
+// reports are always importable.
+BOOST_AUTO_TEST_CASE(pq_counters_stay_importable)
+{
+    CWallet wallet(m_node.chain.get(), "", CreateMockWalletDatabase());
+    wallet.SetupLegacyScriptPubKeyMan();
+    std::string error;
+    BOOST_REQUIRE_MESSAGE(wallet.PreparePQKeys(0, error), error);
+    PQScriptPubKeyMan* pq = WITH_LOCK(wallet.cs_wallet, return wallet.GetPQScriptPubKeyMan());
+    BOOST_REQUIRE(pq);
+    // Jump the receive counter to just below the bound (the pool is derived from the counter on).
+    const uint32_t bound = PQScriptPubKeyMan::MAX_IMPORT_INDEX;
+    BOOST_REQUIRE(pq->LoadNextIndex(PQScriptPubKeyMan::ACCOUNT_RECEIVE, bound - 1));
+    BOOST_REQUIRE(pq->TopUp());
+    CTxDestination dest;
+    BOOST_CHECK_MESSAGE(pq->GetNewDestination(OutputType::LEGACY, dest, error), error);
+    BOOST_CHECK(!pq->GetNewDestination(OutputType::LEGACY, dest, error));
+    BOOST_CHECK(error.find("exhausted") != std::string::npos);
+    CKeyingMaterial secret;
+    uint32_t next_receive, next_change;
+    BOOST_REQUIRE_MESSAGE(wallet.ExportPQSecret(secret, next_receive, next_change, error), error);
+    BOOST_CHECK_EQUAL(next_receive, bound);
+    BOOST_CHECK(next_receive <= PQScriptPubKeyMan::MAX_IMPORT_INDEX);
+    BOOST_CHECK_EQUAL(pq->GetNextIndex(PQScriptPubKeyMan::ACCOUNT_RECEIVE), bound);
+}
+
 BOOST_AUTO_TEST_SUITE_END()
