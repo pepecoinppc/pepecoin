@@ -311,7 +311,7 @@ BOOST_FIXTURE_TEST_CASE(pq_mining_rpcs_at_phase_a, PQChainSetup)
     CTxDestination dest;
     BOOST_REQUIRE(ExtractDestination(p2mr, dest));
     const std::string address = EncodeDestination(dest);
-    BOOST_CHECK_EQUAL(address.substr(0, 7), "rpep1z"); // regtest hrp + witness v2
+    BOOST_CHECK_EQUAL(address.substr(0, 6), "rpep1z"); // regtest hrp + witness v2
     UniValue aux;
     try {
         aux = CallRPC("createauxblock " + address);

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Copyright (c) 2026 The Pepecoin developers
+# Copyright (c) 2026 The Pepecoin Core developers
 # Distributed under the MIT software license, see the accompanying
 # file COPYING or http://www.opensource.org/licenses/mit-license.php.
 """A node that learns the post-quantum rules only after they started to apply did not check the blocks

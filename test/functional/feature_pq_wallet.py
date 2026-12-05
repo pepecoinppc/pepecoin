@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 The Pepecoin developers
-# Copyright (c) 2026 The Pepecoin developers
+# Copyright (c) 2026 The Pepecoin Core developers
 # Distributed under the MIT software license, see the accompanying
 # file COPYING or http://www.opensource.org/licenses/mit-license.php.
 """Post-quantum upgrade end to end with the wallet: migrate coins to post-quantum (P2MR) addresses and

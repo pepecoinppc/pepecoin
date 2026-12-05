@@ -96,10 +96,10 @@ BOOST_AUTO_TEST_CASE(single_key_output_and_address)
     BOOST_REQUIRE(ExtractDestination(out.script_pubkey, dest));
     SelectParams(CBaseChainParams::MAIN);
     const std::string main_address = EncodeDestination(dest);
-    BOOST_CHECK_EQUAL(main_address.substr(0, 6), "pep1z");
+    BOOST_CHECK_EQUAL(main_address.substr(0, 5), "pep1z");
     BOOST_CHECK(GetScriptForDestination(DecodeDestination(main_address)) == out.script_pubkey);
     SelectParams(CBaseChainParams::REGTEST);
-    BOOST_CHECK_EQUAL(EncodeDestination(dest).substr(0, 7), "rpep1z");
+    BOOST_CHECK_EQUAL(EncodeDestination(dest).substr(0, 6), "rpep1z");
     SelectParams(CBaseChainParams::MAIN);
 }
 
