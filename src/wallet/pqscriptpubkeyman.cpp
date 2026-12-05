@@ -315,6 +315,8 @@ bool PQScriptPubKeyMan::TopUp(unsigned int size)
     if (!GetSecret(secret)) return false; // locked: cannot verify or derive keys now
     WalletBatch batch(m_storage.GetDatabase());
     if (!VerifyUnissuedKeys(secret, batch)) return false;
+    // Derive first, outside the database transaction (each key takes tens of milliseconds).
+    std::vector<std::pair<KeyId, slhdsa::PublicKey>> added;
     for (uint32_t account : {ACCOUNT_RECEIVE, ACCOUNT_CHANGE}) {
         // An explicit size (keypoolrefill) is honoured; 0 means the configured pool. Keys are only ever added.
         const uint32_t lookahead = size > 0 ? std::min<uint32_t>(size, MAX_LOOKAHEAD) : LookAhead();
@@ -326,12 +328,40 @@ bool PQScriptPubKeyMan::TopUp(unsigned int size)
             slhdsa::PublicKey pk;
             if (!p2mr::DeriveKey(secret, account, index, sk, pk)) return false;
             memory_cleanse(sk.data(), sk.size());
-            if (!batch.WritePQKey(account, index, ToBytes(pk))) return false;
-            AddKey(account, index, pk);
+            added.emplace_back(KeyId(account, index), pk);
         }
     }
-    // Every stored key that can still be handed out is now known to come from the secret.
-    WriteKeysHash(batch);
+    if (added.empty()) {
+        // Every stored key that can still be handed out is known to come from the secret.
+        WriteKeysHash(batch);
+        return true;
+    }
+    // The new keys and the commitment that covers them in one transaction: a key record must never be on
+    // disk without the commitment (a locked wallet would refuse to hand out addresses), nor the commitment
+    // without its keys. On failure the in-memory state is put back as it was.
+    const uint256 old_hash = m_loaded_keys_hash;
+    const bool old_have_hash = m_have_keys_hash;
+    const bool old_authentic = m_keys_authentic;
+    bool ok = batch.TxnBegin();
+    for (size_t i = 0; ok && i < added.size(); ++i) {
+        ok = batch.WritePQKey(added[i].first.first, added[i].first.second, ToBytes(added[i].second));
+        if (ok) AddKey(added[i].first.first, added[i].first.second, added[i].second);
+    }
+    ok = ok && WriteKeysHash(batch) && batch.TxnCommit();
+    if (!ok) {
+        batch.TxnAbort();
+        for (const auto& key : added) {
+            const auto it = m_keys.find(key.first);
+            if (it == m_keys.end()) continue;
+            m_scripts.erase(p2mr::BuildSingleKeyOutput(it->second).script_pubkey);
+            m_keys.erase(it);
+        }
+        m_loaded_keys_hash = old_hash;
+        m_have_keys_hash = old_have_hash;
+        m_keys_authentic = old_authentic;
+        LogPrintf("ERROR: could not write new post-quantum keys to the wallet database.\n");
+        return false;
+    }
     return true;
 }
 
