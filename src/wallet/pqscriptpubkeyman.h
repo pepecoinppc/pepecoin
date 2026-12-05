@@ -84,6 +84,9 @@ public:
     isminetype IsMine(const CScript& script) const override;
     bool CheckDecryptionKey(const CKeyingMaterial& master_key, bool accept_no_keys = false) override;
     bool Encrypt(const CKeyingMaterial& master_key, WalletBatch* batch) override;
+    /** Whether Encrypt can succeed: the secret must match its check key (a damaged file must not stop the
+     *  node half-way through encrypting). Also repairs stored unissued public keys, as TopUp does. */
+    bool CheckCanEncrypt(std::string& error);
     bool TopUp(unsigned int size = 0) override;
     void MarkUnusedAddresses(const CScript& script) override;
     bool CanGetAddresses(bool internal = false) const override;

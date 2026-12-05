@@ -431,8 +431,11 @@ bool PQScriptPubKeyMan::NextDestination(uint32_t account, CTxDestination& dest, 
 bool PQScriptPubKeyMan::MarkIndexUsed(uint32_t account, uint32_t index)
 {
     AssertLockHeld(cs_pq);
-    m_reserved[account].erase(index);
-    if (index < m_next[account]) return true;
+    if (index < m_next[account]) {
+        m_reserved[account].erase(index);
+        return true;
+    }
+    // On a failed write the index stays reserved, so that this session does not hand it out again.
     if (!WalletBatch(m_storage.GetDatabase()).WritePQNextIndex(account, index + 1)) return false;
     m_next[account] = index + 1;
     // Reservations below the new next index are covered by it (such an address is never handed out again).
@@ -665,6 +668,22 @@ bool PQScriptPubKeyMan::CheckDecryptionKey(const CKeyingMaterial& master_key, bo
     memory_cleanse(sk.data(), sk.size());
     if (pk != m_check_pubkey) return false;
     m_decryption_checked = true;
+    return true;
+}
+
+bool PQScriptPubKeyMan::CheckCanEncrypt(std::string& error)
+{
+    LOCK(cs_pq);
+    if (!m_crypted_secret.empty()) {
+        error = "the wallet file holds an encrypted post-quantum secret, but the wallet is not encrypted";
+        return false;
+    }
+    if (m_secret.empty()) return true;
+    WalletBatch batch(m_storage.GetDatabase());
+    if (!VerifyUnissuedKeys(m_secret, batch)) {
+        error = "the post-quantum secret does not match its check key: the wallet file may be damaged";
+        return false;
+    }
     return true;
 }
 

@@ -194,4 +194,43 @@ BOOST_AUTO_TEST_CASE(pq_change_reservation)
     BOOST_CHECK_EQUAL(pq->GetNextIndex(PQScriptPubKeyMan::ACCOUNT_RECEIVE), 0U);
 }
 
+// A damaged unencrypted wallet whose post-quantum secret does not match its check key is not encrypted, and
+// the node does not stop (encryption used to fail half-way, which ends in an assertion).
+BOOST_AUTO_TEST_CASE(pq_encrypt_refuses_damaged_secret)
+{
+    {
+        auto wallet = LoadDefaultWallet(*m_node.chain);
+        std::string error;
+        BOOST_REQUIRE_MESSAGE(wallet->PreparePQKeys(0, error), error);
+        CKeyingMaterial other(32, 0x42);
+        BOOST_REQUIRE(WalletBatch(wallet->GetDatabase()).WritePQSecret(other));
+        UnloadDefaultWallet(std::move(wallet));
+    }
+    auto wallet = LoadDefaultWallet(*m_node.chain);
+    std::string error;
+    BOOST_CHECK(!wallet->CheckPQCanEncrypt(error));
+    BOOST_CHECK(error.find("does not match its check key") != std::string::npos);
+    BOOST_CHECK(!wallet->EncryptWallet(SecureString{"pass"}));
+    BOOST_CHECK(!wallet->IsCrypted());
+    UnloadDefaultWallet(std::move(wallet));
+}
+
+// A wallet file with post-quantum records but without the flag (a salvaged file keeps only key records)
+// gets the flag back when it is loaded.
+BOOST_AUTO_TEST_CASE(pq_flag_restored_at_load)
+{
+    {
+        auto wallet = LoadDefaultWallet(*m_node.chain);
+        std::string error;
+        BOOST_REQUIRE_MESSAGE(wallet->PreparePQKeys(0, error), error);
+        BOOST_REQUIRE(wallet->IsWalletFlagSet(WALLET_FLAG_PQ_KEYS));
+        wallet->UnsetWalletFlag(WALLET_FLAG_PQ_KEYS); // also on disk
+        BOOST_REQUIRE(!wallet->IsWalletFlagSet(WALLET_FLAG_PQ_KEYS));
+        UnloadDefaultWallet(std::move(wallet));
+    }
+    auto wallet = LoadDefaultWallet(*m_node.chain);
+    BOOST_CHECK(wallet->IsWalletFlagSet(WALLET_FLAG_PQ_KEYS));
+    UnloadDefaultWallet(std::move(wallet));
+}
+
 BOOST_AUTO_TEST_SUITE_END()

@@ -900,6 +900,8 @@ public:
     bool Unlock(const SecureString& strWalletPassphrase, bool accept_no_keys = false);
     bool ChangeWalletPassphrase(const SecureString& strOldWalletPassphrase, const SecureString& strNewWalletPassphrase);
     bool EncryptWallet(const SecureString& strWalletPassphrase);
+    /** Whether the post-quantum records allow encrypting the wallet (see PQScriptPubKeyMan::CheckCanEncrypt). */
+    bool CheckPQCanEncrypt(std::string& error);
     //! What the last EncryptWallet did with the post-quantum keys.
     enum class PQEncryptOutcome { NO_KEYS, REPLACED, KEPT, REPLACE_FAILED };
     PQEncryptOutcome m_pq_encrypt_outcome GUARDED_BY(cs_wallet){PQEncryptOutcome::NO_KEYS};

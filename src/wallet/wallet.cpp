@@ -584,10 +584,22 @@ void CWallet::AddToSpends(const uint256& wtxid)
         AddToSpends(txin.prevout, wtxid);
 }
 
+bool CWallet::CheckPQCanEncrypt(std::string& error)
+{
+    PQScriptPubKeyMan* pq = WITH_LOCK(cs_wallet, return GetPQScriptPubKeyMan());
+    return !pq || pq->CheckCanEncrypt(error);
+}
+
 bool CWallet::EncryptWallet(const SecureString& strWalletPassphrase)
 {
     if (IsCrypted())
         return false;
+    // Checked before anything is written: a failure in the middle of encrypting stops the node.
+    std::string pq_error;
+    if (!CheckPQCanEncrypt(pq_error)) {
+        WalletLogPrintf("Error: the wallet was not encrypted: %s\n", pq_error);
+        return false;
+    }
 
     CKeyingMaterial _vMasterKey;
 
@@ -3355,10 +3367,13 @@ bool CWallet::CreateTransactionInternal(
     // Before we return success, we assume any change key will be used to prevent
     // accidental re-use. A transaction without change gives the reserved address back (a post-quantum
     // change index would otherwise be used up by every transaction built).
-    if (nChangePosInOut == -1) {
-        reservedest.ReturnDestination();
-    } else {
-        reservedest.KeepDestination();
+    {
+        LOCK(cs_wallet); // the post-quantum manager takes cs_wallet after its own lock: keep the usual order
+        if (nChangePosInOut == -1) {
+            reservedest.ReturnDestination();
+        } else {
+            reservedest.KeepDestination();
+        }
     }
     fee_calc_out = feeCalc;
 
@@ -3493,6 +3508,12 @@ DBErrors CWallet::LoadWallet(bool& fFirstRunRet)
 
     if (nLoadWalletRet != DBErrors::LOAD_OK)
         return nLoadWalletRet;
+
+    // A wallet with post-quantum records carries the flag that makes software without them refuse it. A
+    // salvaged file keeps the records but not the flags: set it again.
+    if (const PQScriptPubKeyMan* pq = GetPQScriptPubKeyMan(); pq && pq->HasAnyState() && !IsWalletFlagSet(WALLET_FLAG_PQ_KEYS)) {
+        SetWalletFlag(WALLET_FLAG_PQ_KEYS);
+    }
 
     return DBErrors::LOAD_OK;
 }
