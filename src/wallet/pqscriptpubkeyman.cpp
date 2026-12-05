@@ -546,7 +546,6 @@ void PQScriptPubKeyMan::RecordRescanIfPending(int height)
 uint64_t PQScriptPubKeyMan::StartRescan()
 {
     LOCK(cs_pq);
-    m_rescan_pending = false;
     return m_rescan_epoch;
 }
 
@@ -604,6 +603,16 @@ uint64_t PQScriptPubKeyMan::GetFoundInUseCount() const
 {
     LOCK(cs_pq);
     return m_found_in_use;
+}
+
+uint32_t PQScriptPubKeyMan::GetKeyEnd(uint32_t account) const
+{
+    LOCK(cs_pq);
+    if (account > 1) return 0;
+    const auto it = m_keys.lower_bound(KeyId(account + 1, 0));
+    if (it == m_keys.begin()) return 0;
+    const auto last = std::prev(it);
+    return last->first.first == account ? last->first.second + 1 : 0;
 }
 
 std::unique_ptr<SigningProvider> PQScriptPubKeyMan::GetSolvingProvider(const CScript& script) const

@@ -124,8 +124,9 @@ public:
     void MarkRescanPending(const std::string& reason);
     //! If the flag is pending, record it with `height` (the lowest recorded height is kept).
     void RecordRescanIfPending(int height);
-    //! Called when a rescan starts with the wallet unlocked (it can derive keys as it goes): clears the
-    //! pending flag and returns a token for FinishRescan.
+    //! Called when a rescan starts with the wallet unlocked (it can derive keys as it goes): returns a token
+    //! for FinishRescan. A need flagged but not recorded yet stays pending: it is recorded at the next block at
+    //! or after PQHeight, and keeps FinishRescan from clearing the record.
     uint64_t StartRescan();
     //! Called when a rescan that started unlocked completed successfully, without a stop height, from at or
     //! below PQHeight, with the wallet still unlocked (the caller checks these): the record is erased if
@@ -142,6 +143,8 @@ public:
     //! How many times a transaction showed an address at or after its account's next index in use (each
     //! one moves the next index and extends the pool). Addresses handed out by the wallet are not counted.
     uint64_t GetFoundInUseCount() const;
+    //! One past the highest index whose key is stored for an account (0 if none).
+    uint32_t GetKeyEnd(uint32_t account) const;
 
     // Loading from the wallet database.
     bool LoadSecret(const std::vector<unsigned char>& secret);

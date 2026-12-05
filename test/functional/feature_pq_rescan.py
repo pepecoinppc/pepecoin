@@ -113,7 +113,8 @@ class PQRescanTest(BitcoinTestFramework):
         assert_equal(self.info(locked), (False, None, None))
         assert_equal(locked.getbalance(), Decimal("3"))
 
-        self.log.info("A rescan sees a payment to an address beyond the pool that only a later payment extends it to")
+        self.log.info("A payment to an address beyond the pool that only a later payment extends it to: the rescan records")
+        self.log.info("that another rescan is needed, and the next rescan sees the payment")
         miner = node.get_wallet_rpc(self.default_wallet_name)  # a new connection after the restarts
         node.createwallet(wallet_name="orig")
         orig = node.get_wallet_rpc("orig")
@@ -128,8 +129,25 @@ class PQRescanTest(BitcoinTestFramework):
         node.createwallet(wallet_name="restored")
         restored = node.get_wallet_rpc("restored")
         restored.importpqsecret(secret["secret"], 0, 0, secret["fingerprint"], False)
+        assert_equal(self.info(restored), (False, None, None))
         restored.rescanblockchain(start)
+        # Index 3 was paid before index 1 extended the pool to it: the first rescan missed it and says so.
+        assert_equal(restored.getbalance(), Decimal("7"))
+        assert_equal(self.info(restored), (True, PQ_HEIGHT, start))
+        # The second rescan starts with the keys up to index 3 and sees the payment to it. Finding it derives
+        # keys again, so it asks for one more rescan.
+        restored.rescanblockchain(PQ_HEIGHT)
         assert_equal(restored.getbalance(), Decimal("12"))
+        assert_equal(self.info(restored), (True, PQ_HEIGHT, PQ_HEIGHT))
+        self.log.info("A rescan that finds no new address in use clears the record")
+        restored.rescanblockchain(PQ_HEIGHT)
+        assert_equal(restored.getbalance(), Decimal("12"))
+        assert_equal(self.info(restored), (False, None, None))
+        self.log.info("Addresses handed out during or before a rescan do not count as found")
+        for _ in range(3):
+            restored.getnewaddress("", "p2mr")
+        restored.rescanblockchain(PQ_HEIGHT)
+        assert_equal(self.info(restored), (False, None, None))
 
 
 if __name__ == '__main__':

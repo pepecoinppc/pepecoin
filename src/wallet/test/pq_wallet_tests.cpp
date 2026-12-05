@@ -191,8 +191,9 @@ BOOST_AUTO_TEST_CASE(pq_counters_stay_importable)
     BOOST_CHECK_EQUAL(pq->GetNextIndex(PQScriptPubKeyMan::ACCOUNT_RECEIVE), bound);
 }
 
-// A rescan makes another pass only when it found addresses in use beyond the next index: addresses the
-// wallet hands out while it scans must not count, or a busy wallet would rescan without end.
+// A rescan records that another one is needed only when it found addresses in use beyond the next index:
+// addresses the wallet hands out while it scans must not count, or every rescan of a busy wallet would ask
+// for another one.
 BOOST_AUTO_TEST_CASE(pq_found_in_use_counts_only_addresses_seen_in_use)
 {
     CWallet wallet(m_node.chain.get(), "", CreateMockWalletDatabase());
