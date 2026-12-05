@@ -67,6 +67,17 @@ height did not check the blocks it accepted in the meantime against these
 rules: it refuses to start and asks for the block database to be rebuilt
 (`-reindex`).
 
+The node keeps a marker in its block database that records the schedule it
+enforced (the three heights and the guard window) and the last chain tips it
+validated under the rules; it is written before every flush of the coins
+database. At start, blocks of the active chain above the last validated tip
+were accepted by software without the rules: an upgrade after the guard window
+started, or a temporary **downgrade** to an older version. The same rule
+applies to them: below activation they are checked, from activation on the
+node refuses to start until `-reindex`. A marker written for another schedule
+counts as missing. (On regtest a chain past activation only gets a warning,
+unless `-pqstrictupgrade` is given, so that tests can change the schedule.)
+
 `getblockchaininfo` reports the three stages under `softforks` (`pq`,
 `pq_phase_a`, `pq_ec_off`) with their heights and whether each is active, once
 heights are set.
@@ -96,25 +107,31 @@ what is still valid.
   the graphical wallet asks for a new backup at that moment), make a new
   backup of the wallet file, or keep the output of `exportpqsecret` in a safe
   place. A later backup also records how many addresses were handed out.
-- Encrypting a wallet (`encryptwallet`) replaces post-quantum keys that never
-  handed out an address by new random ones, as it replaces the HD seed: back
-  up again after encrypting.
 - `exportpqsecret` reveals the secret the post-quantum keys are derived from
   (32 bytes, hex), for a backup outside the wallet file, together with a
   short `fingerprint` and the counters `next_receive` and `next_change`.
   `importpqsecret "secret" next_receive next_change "fingerprint"` restores
-  the keys in a wallet that has none, or whose post-quantum keys never handed
-  out an address (such keys hold no coins and are replaced), and rescans. Write the three values
+  the keys in a wallet that has none, and rescans. Before activation it also
+  replaces post-quantum keys that never handed out an address (they hold no
+  coins). From activation on, and while the node is still syncing, it does
+  not: another copy of the same wallet may have handed out addresses that this
+  file does not record. Import into a new wallet instead, or, only if no copy
+  ever handed out a post-quantum address, pass `replace_unused=true` (the sixth
+  argument). Write the three values
   down with the secret: the fingerprint catches a mistyped secret, and
   without the counters the restored wallet would hand out addresses that were
   already given to someone and might not see coins on later ones. Counters
   from an old export are a lower bound; if more addresses were handed out
-  since, give larger numbers. Anyone who learns the secret can spend the
-  wallet's post-quantum coins: keep it offline, like a seed phrase.
+  since, give larger numbers. The counters go up to 100,000 addresses per
+  account (receive and change); a wallet that reaches that number stops
+  handing out post-quantum addresses, so that every exported counter can be
+  imported again. Anyone who learns the secret can spend the wallet's
+  post-quantum coins: keep it offline, like a seed phrase.
 - **Encrypting a wallet** replaces its post-quantum keys together with the HD
   seed, as long as no post-quantum address was handed out yet (for example
-  when the keys were only prepared with `keypoolrefill`). Once an address was
-  handed out the keys may hold coins and are **not** replaced: any copy of
+  when the keys were only prepared with `keypoolrefill`) and the upgrade is not
+  active yet; back up again after encrypting. Once an address was handed out,
+  or from activation on, the keys may hold coins and are **not** replaced: any copy of
   the unencrypted file (or of an exported secret) can then still spend every
   post-quantum coin the wallet receives later. `encryptwallet` and the
   graphical wallet say so when it applies. If such a copy may exist somewhere
@@ -124,9 +141,16 @@ what is still valid.
   was made plus the pool. If more than that many addresses were handed out
   after the backup, run `keypoolrefill` with a larger number and then
   `rescanblockchain`; coins on addresses beyond the pool are not seen until
-  then. `getwalletinfo` reports `pq_rescan_needed: true` when a locked wallet
-  saw payments near the end of its pool during a rescan and could not derive
-  more keys: unlock it and rescan again.
+  then.
+- **A locked wallet can fall behind its own addresses.** It cannot derive new
+  post-quantum keys, so when a block pays its last stored key, coins on the
+  addresses after it are not seen. The wallet records this in its file:
+  `getwalletinfo` reports `pq_rescan_needed: true`, `pq_rescan_from` (the
+  activation height) and `pq_rescan_noticed_at` (the lowest block where it was
+  noticed), and the wallet warns every time it is loaded. Unlock it and run
+  `rescanblockchain` from the activation height or lower, without a stop
+  height; only such a rescan, finished while unlocked, clears the record.
+  Unlocking also tops the keys up.
 - After a restart, a locked encrypted wallet hands out post-quantum addresses
   only if its stored public keys match a checksum written the last time it
   was unlocked. If they do not (a damaged or altered file), it asks to be
@@ -171,7 +195,10 @@ what is still valid.
   pool of keys runs out while the wallet is locked, `getauxblock` keeps paying
   the last address (and logs a warning) instead of stopping. Unlock and run
   `keypoolrefill` to get new addresses, and back up the wallet file after the
-  keys are created.
+  keys are created. The payout address is kept until a block that pays it is
+  accepted, and only for the wallet that handed it out: a wallet file
+  replaced by a backup under the same name gets a new address recorded in its
+  own file, so it does not hand that address out again.
 - Blocks built by `getauxblock` / `createauxblock` include SegWit and
   post-quantum transactions.
 - Merge mining (AuxPoW, chain ID 63, required from block 42,000) is
@@ -179,12 +206,12 @@ what is still valid.
 - Block weight limits are unchanged. Post-quantum witnesses are large, so a
   block holds fewer post-quantum spends than classical ones.
 - Validation cost: one post-quantum input takes about 8,150 weight units, so
-  a block holds at most about 490 of them. Verifying one signature takes
-  about 0.45 ms on a 2023 desktop CPU (Apple M2, one thread; see
-  `bench/slhdsa.cpp`), so a block full of post-quantum spends verifies in
-  about 0.2 s on one thread, and verified signatures are cached between the
-  mempool and the block. This is below the worst case of classical scripts
-  under the existing signature-operation limit.
+  a block holds at most about 490 of them. Verifying one input (signature
+  hash and SLH-DSA check) takes about 0.44 ms on a 2023 desktop CPU (Apple M2
+  Ultra, one thread; `bench_dogecoin -filter='P2MR.*'`), and 490 of them take
+  about 0.41 s on one thread (`P2MRVerifyBlock490`). Script checks run on
+  `-par` threads, and verified signatures are cached between the mempool and
+  the block.
 
 ## Exchanges and services
 
@@ -200,7 +227,11 @@ what is still valid.
   (under `watchonly`); after the switch-off they are not counted as trusted.
 - `finalizepsbt` does not report a transaction complete after the switch-off
   if it spends a classical output, and says why in `warning`; `analyzepsbt`
-  reports the same in `error`.
+  reports the same in `error`. This includes PSBTs signed before the
+  switch-off. The PSBT RPCs, the wallet's signer and the automatic abandoning
+  of wallet transactions use one rule to decide which inputs can no longer be
+  spent: anything but a post-quantum leaf, including classical inputs whose
+  previous output the PSBT does not carry (the wallet then looks it up).
 - PSBT workflows are supported for post-quantum inputs when the wallet that
   signs holds the key and the PSBT carries the UTXO of every input.
 - After the switch-off, the wallet RPCs do not report a transaction or PSBT
@@ -232,7 +263,26 @@ to 40,320 and 129,600 blocks (four weeks and about three months of one-minute
 blocks). The guard window applies on regtest too: a block at a height in
 `[pqheight - 1440, pqheight)` cannot contain a post-quantum output.
 The functional tests `feature_pq_wallet.py`, `feature_pq_edge.py` and
-`feature_pq_psbt.py` exercise the full life cycle.
+`feature_pq_psbt.py` exercise the full life cycle; `feature_pq_rescan.py`,
+`feature_pq_getauxblock.py`, `feature_pq_upgrade.py` and
+`feature_pq_rules_marker.py` cover the rescan record, the mining payout and
+the block database marker. The unit tests include the NIST ACVP known-answer
+vectors for SLH-DSA-SHA2-128s (`slhdsa_acvp_tests`).
+
+## RPC summary
+
+| RPC | Post-quantum fields and arguments |
+|---|---|
+| `getblockchaininfo` | `softforks`: `pq`, `pq_phase_a`, `pq_ec_off` |
+| `getblocktemplate` | `coinbase_p2mr_allowed`, `coinbase_p2mr_required`, `pq_phase_a_height` |
+| `getwalletinfo` | `pq_keys`, `pq_rescan_needed`, `pq_rescan_from`, `pq_rescan_noticed_at` |
+| `getbalances` | `classical`, `classical_immature`, `frozen`, `classical_switchoff_height`, `classical_blocks_left` |
+| `getnewaddress` | address type `p2mr` (the default from activation on) |
+| `exportpqsecret` | `secret`, `fingerprint`, `next_receive`, `next_change` |
+| `importpqsecret` | `secret`, `next_receive`, `next_change`, `fingerprint`, `rescan`, `replace_unused` |
+| `finalizepsbt` / `analyzepsbt` | `warning` / `error` for inputs that cannot be spent after the switch-off |
+| `encryptwallet` | says when the post-quantum keys were not replaced |
+| `decodescript`, `decoderawtransaction` | output type `witness_v2_p2mr` |
 
 ## Before mainnet activation
 
