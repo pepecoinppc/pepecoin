@@ -591,7 +591,9 @@ void SendCoinsDialog::pasteEntry(const SendCoinsRecipient &rv)
     updateTabsAndLabels();
 }
 
-// Classical coins that can be spent now (immature block rewards are not listed).
+// Classical coins that can be spent now (immature block rewards are not listed). Coins the user locked
+// (lockunspent, or the coin control dialog) are left out: they are kept aside on purpose, and the wallet
+// would not spend them anyway, so the payment could never be built.
 static std::vector<std::pair<CAmount, COutPoint>> ClassicalCoins(WalletModel* model)
 {
     std::vector<std::pair<CAmount, COutPoint>> classical;
@@ -600,6 +602,7 @@ static std::vector<std::pair<CAmount, COutPoint>> ClassicalCoins(WalletModel* mo
         for (const auto& coin : group.second) {
             const interfaces::WalletTxOut& out = std::get<1>(coin);
             if (out.is_spent || out.txout.scriptPubKey.IsPayToMerkleRoot()) continue;
+            if (model->wallet().isLockedCoin(std::get<0>(coin))) continue;
             classical.emplace_back(out.txout.nValue, std::get<0>(coin));
         }
     }
