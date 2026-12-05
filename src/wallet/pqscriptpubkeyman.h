@@ -154,11 +154,14 @@ public:
         uint64_t found{0};
     };
     ScanMark GetScanMark() const;
-    //! True if, since `mark`, an address was found in use and keys were derived past the key ends of then.
-    //! Keys derived for addresses the wallet hands out alone do not count; neither does an address found in
-    //! use whose key, and the look-ahead after it, were already stored at the mark (a pool filled with
-    //! keypoolrefill). If the wallet hands out addresses past the mark's key ends during a scan that also
-    //! finds one, this is true too: one extra rescan, never a missed payment.
+    //! True if keys were derived past the mark's key ends, for any reason (an address found in use, handed
+    //! out, or a top-up). A rescan during which this happened looked for those keys only in the blocks after
+    //! it, so it does not clear a recorded need for a rescan.
+    bool KeysDerivedSince(const ScanMark& mark) const;
+    //! True if, since `mark`, an address was found in use and keys were derived past the key ends of then: the
+    //! rescan records a need for another. Keys derived for addresses the wallet hands out alone do not count
+    //! (such a rescan records nothing, but does not clear either); neither does an address found in use whose
+    //! key, and the look-ahead after it, were already stored at the mark (a pool filled with keypoolrefill).
     bool FoundNewKeysSince(const ScanMark& mark) const;
 
     // Loading from the wallet database.

@@ -2005,7 +2005,13 @@ CWallet::ScanResult CWallet::ScanForWalletTransactions(const uint256& start_bloc
     if (complete && pq_rescan_token && !max_height && start_height <= Params().GetConsensus().PQHeight) {
         LOCK(cs_wallet);
         PQScriptPubKeyMan* pq = GetPQScriptPubKeyMan();
-        if (pq && !IsLocked()) pq->FinishRescan(*pq_rescan_token);
+        // Keys derived during the scan (also for addresses handed out meanwhile) were not looked for in the blocks
+        // scanned before them: an address handed out may hide a found one, so such a scan clears nothing.
+        if (pq && !IsLocked() && !pq->KeysDerivedSince(pq_mark)) {
+            pq->FinishRescan(*pq_rescan_token);
+        } else if (pq && pq->RescanRecommended()) {
+            WalletLogPrintf("Post-quantum keys: the wallet derived keys during the rescan; run rescanblockchain again to clear the need for a rescan.\n");
+        }
     }
     return result;
 }

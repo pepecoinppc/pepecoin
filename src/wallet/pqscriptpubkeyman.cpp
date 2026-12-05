@@ -614,10 +614,14 @@ PQScriptPubKeyMan::ScanMark PQScriptPubKeyMan::GetScanMark() const
     return mark;
 }
 
+bool PQScriptPubKeyMan::KeysDerivedSince(const ScanMark& mark) const
+{
+    return GetKeyEnd(ACCOUNT_RECEIVE) > mark.receive_end || GetKeyEnd(ACCOUNT_CHANGE) > mark.change_end;
+}
+
 bool PQScriptPubKeyMan::FoundNewKeysSince(const ScanMark& mark) const
 {
-    return GetFoundInUseCount() != mark.found &&
-           (GetKeyEnd(ACCOUNT_RECEIVE) > mark.receive_end || GetKeyEnd(ACCOUNT_CHANGE) > mark.change_end);
+    return GetFoundInUseCount() != mark.found && KeysDerivedSince(mark);
 }
 
 uint32_t PQScriptPubKeyMan::GetKeyEnd(uint32_t account) const

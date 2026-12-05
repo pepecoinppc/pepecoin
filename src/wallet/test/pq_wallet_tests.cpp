@@ -220,8 +220,10 @@ BOOST_AUTO_TEST_CASE(pq_found_in_use_counts_only_addresses_seen_in_use)
     pq->MarkUnusedAddresses(GetScriptForDestination(dest));
     pq->MarkUnusedAddresses(GetScriptForDestination(kept));
     BOOST_CHECK_EQUAL(pq->GetFoundInUseCount(), start);
-    // The hand-outs derived keys past the mark's key ends, but nothing was found: a rescan records nothing.
+    // The hand-outs derived keys past the mark's key ends, but nothing was found: a rescan records nothing,
+    // and does not clear either (a hand-out can hide an address found in use).
     BOOST_CHECK(pq->GetKeyEnd(PQScriptPubKeyMan::ACCOUNT_RECEIVE) > mark.receive_end);
+    BOOST_CHECK(pq->KeysDerivedSince(mark));
     BOOST_CHECK(!pq->FoundNewKeysSince(mark));
 
     // A pool address not handed out by this wallet (another copy did) found in use: counted once.
@@ -236,6 +238,7 @@ BOOST_AUTO_TEST_CASE(pq_found_in_use_counts_only_addresses_seen_in_use)
     pq->MarkUnusedAddresses(GetScriptForDestination(seen));
     BOOST_CHECK_EQUAL(pq->GetFoundInUseCount(), start + 1);
     BOOST_CHECK(!pq->FoundNewKeysSince(later));
+    BOOST_CHECK(!pq->KeysDerivedSince(later));
 
     // Found in use deep inside a pool filled beforehand (keypoolrefill): counted, but its key and the keys
     // after it were stored when the scan started, so every block was searched for them: nothing new.
@@ -262,6 +265,7 @@ BOOST_AUTO_TEST_CASE(pq_found_in_use_counts_only_addresses_seen_in_use)
     BOOST_CHECK_EQUAL(pq->GetFoundInUseCount(), start + 2);
     BOOST_CHECK_EQUAL(pq->GetKeyEnd(PQScriptPubKeyMan::ACCOUNT_RECEIVE), filled.receive_end);
     BOOST_CHECK_EQUAL(pq->GetKeyEnd(PQScriptPubKeyMan::ACCOUNT_CHANGE), filled.change_end);
+    BOOST_CHECK(!pq->KeysDerivedSince(filled));
     BOOST_CHECK(!pq->FoundNewKeysSince(filled));
 }
 

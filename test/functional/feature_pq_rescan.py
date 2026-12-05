@@ -9,8 +9,7 @@ addresses after it are not seen; a locked wallet records the need whenever a blo
 handed out. The need for a rescan is kept in the wallet file (it must survive a restart,
 after which the wallet's locator has moved past the block), reported at every load and by getwalletinfo, and
 cleared only by a rescan that starts at or below PQHeight, has no stop height, starts and ends with the wallet
-unlocked, could extend the key pool before it started, and does not both find an address in use and extend the
-key pool past what it held when it started.
+unlocked, could extend the key pool before it started, and derives no post-quantum key while it runs.
 A rescan that finds addresses in use and derives keys as it goes records the need too (an earlier block may pay one of those keys): the user rescans again.
 """
 from decimal import Decimal
