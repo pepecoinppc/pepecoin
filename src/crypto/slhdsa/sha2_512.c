@@ -10,7 +10,6 @@
 #include "sha2_api.h"
 
 #ifdef SLH_EXPERIMENTAL
-uint64_t sha2_512_compress_count = 0; /* instrumentation */
 #endif
 
 /* processing step, sets "d" and "h" as a function of all 8 inputs */
@@ -87,7 +86,6 @@ void sha2_512_compress(void *v)
   const uint64_t *kp = ck;
 
 #ifdef SLH_EXPERIMENTAL
-  sha2_512_compress_count++; /* instrumentation */
 #endif
 
   /* get state */

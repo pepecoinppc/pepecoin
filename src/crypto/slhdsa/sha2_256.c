@@ -10,7 +10,6 @@
 #include "sha2_api.h"
 
 #ifdef SLH_EXPERIMENTAL
-uint64_t sha2_256_compress_count = 0; /* instrumentation */
 #endif
 
 /* processing step, sets "d" and "h" as a function of all 8 inputs */
@@ -56,7 +55,6 @@ void sha2_256_compress(void *v)
   const uint32_t *kp = ck;
 
 #ifdef SLH_EXPERIMENTAL
-  sha2_256_compress_count++; /* instrumentation */
 #endif
 
   a = sp[0] = rev8_be32(sp[0]);
