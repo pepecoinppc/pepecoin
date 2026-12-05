@@ -1184,31 +1184,34 @@ static UniValue getauxblock(const JSONRPCRequest& request)
     if (pq_active) {
         // The classical fallback between PQHeight and Phase A (above). The wallet's reservations hand out
         // post-quantum addresses from PQHeight, so the classical key is reserved from its manager directly:
-        // returned after a template, kept once a block pays it.
-        LOCK(wallet->cs_wallet);
-        LegacyScriptPubKeyMan* legacy = wallet->GetLegacyScriptPubKeyMan();
+        // returned after a template, kept once a block pays it (the wallet also marks a paid pool key as used
+        // when it sees the coinbase). As below, the wallet lock is not held while a block is built or
+        // submitted: validation waits for the wallet's notifications, which take that lock.
+        LegacyScriptPubKeyMan* legacy = nullptr;
         CTxDestination destination;
         int64_t index = -1;
-        CKeyPool keypool;
         CPubKey pubkey;
-        if (!legacy || !legacy->GetReservedDestination(OutputType::LEGACY, false, destination, index, keypool)) throw JSONRPCError(RPC_WALLET_KEYPOOL_RAN_OUT, "Error: Keypool ran out, please call keypoolrefill first");
-        const auto key = boost::get<PKHash>(&destination);
-        if (!key || !legacy->GetPubKey(ToKeyID(*key), pubkey)) {
-            legacy->ReturnDestination(index, false, destination);
-            throw JSONRPCError(RPC_INTERNAL_ERROR, "No coinbase script available (mining requires a wallet)");
+        {
+            LOCK(wallet->cs_wallet);
+            legacy = wallet->GetLegacyScriptPubKeyMan();
+            CKeyPool keypool;
+            if (!legacy || !legacy->GetReservedDestination(OutputType::LEGACY, false, destination, index, keypool)) throw JSONRPCError(RPC_WALLET_KEYPOOL_RAN_OUT, "Error: Keypool ran out, please call keypoolrefill first");
+            const auto key = boost::get<PKHash>(&destination);
+            const bool found = key && legacy->GetPubKey(ToKeyID(*key), pubkey);
+            if (!found || request.params.empty()) legacy->ReturnDestination(index, false, destination);
+            if (!found) throw JSONRPCError(RPC_INTERNAL_ERROR, "No coinbase script available (mining requires a wallet)");
         }
-        if (request.params.empty()) {
-            legacy->ReturnDestination(index, false, destination);
-            return AuxRPCCreate(request, CScript() << ToByteVector(pubkey) << OP_CHECKSIG);
-        }
+        if (request.params.empty()) return AuxRPCCreate(request, CScript() << ToByteVector(pubkey) << OP_CHECKSIG);
         bool accepted = false;
         UniValue result;
         try {
             result = AuxRPCSubmit(request, true, &accepted);
         } catch (...) {
+            LOCK(wallet->cs_wallet);
             legacy->ReturnDestination(index, false, destination);
             throw;
         }
+        LOCK(wallet->cs_wallet);
         if (accepted) legacy->KeepDestination(index, OutputType::LEGACY);
         else legacy->ReturnDestination(index, false, destination);
         return result;
