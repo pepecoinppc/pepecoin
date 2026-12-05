@@ -1195,11 +1195,20 @@ static UniValue getauxblock(const JSONRPCRequest& request)
             LOCK(wallet->cs_wallet);
             legacy = wallet->GetLegacyScriptPubKeyMan();
             CKeyPool keypool;
-            if (!legacy || !legacy->GetReservedDestination(OutputType::LEGACY, false, destination, index, keypool)) throw JSONRPCError(RPC_WALLET_KEYPOOL_RAN_OUT, "Error: Keypool ran out, please call keypoolrefill first");
-            const auto key = boost::get<PKHash>(&destination);
-            const bool found = key && legacy->GetPubKey(ToKeyID(*key), pubkey);
-            if (!found || request.params.empty()) legacy->ReturnDestination(index, false, destination);
-            if (!found) throw JSONRPCError(RPC_INTERNAL_ERROR, "No coinbase script available (mining requires a wallet)");
+            if (!legacy || !legacy->GetReservedDestination(OutputType::LEGACY, false, destination, index, keypool)) {
+                // A template needs a key. A found block is submitted anyway: the key is only bookkeeping, and
+                // the block may pay another script (one made before the wallet was loaded again, say).
+                if (request.params.empty()) throw JSONRPCError(RPC_WALLET_KEYPOOL_RAN_OUT, "Error: Keypool ran out, please call keypoolrefill first");
+                index = -1;
+            } else {
+                const auto key = boost::get<PKHash>(&destination);
+                const bool found = key && legacy->GetPubKey(ToKeyID(*key), pubkey);
+                if (!found || request.params.empty()) legacy->ReturnDestination(index, false, destination);
+                if (!found) {
+                    if (request.params.empty()) throw JSONRPCError(RPC_INTERNAL_ERROR, "No coinbase script available (mining requires a wallet)");
+                    index = -1;
+                }
+            }
         }
         if (request.params.empty()) return AuxRPCCreate(request, CScript() << ToByteVector(pubkey) << OP_CHECKSIG);
         bool accepted = false;
@@ -1207,13 +1216,17 @@ static UniValue getauxblock(const JSONRPCRequest& request)
         try {
             result = AuxRPCSubmit(request, true, &accepted);
         } catch (...) {
-            LOCK(wallet->cs_wallet);
-            legacy->ReturnDestination(index, false, destination);
+            if (index != -1) {
+                LOCK(wallet->cs_wallet);
+                legacy->ReturnDestination(index, false, destination);
+            }
             throw;
         }
-        LOCK(wallet->cs_wallet);
-        if (accepted) legacy->KeepDestination(index, OutputType::LEGACY);
-        else legacy->ReturnDestination(index, false, destination);
+        if (index != -1) {
+            LOCK(wallet->cs_wallet);
+            if (accepted) legacy->KeepDestination(index, OutputType::LEGACY);
+            else legacy->ReturnDestination(index, false, destination);
+        }
         return result;
     }
     ReserveDestination reserve(wallet.get(), OutputType::LEGACY);
