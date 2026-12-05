@@ -154,7 +154,9 @@ public:
     ScanMark GetScanMark() const;
     //! True if, since `mark`, an address was found in use and keys were derived past the key ends of then.
     //! Keys derived for addresses the wallet hands out alone do not count; neither does an address found in
-    //! use whose key was already stored.
+    //! use whose key, and the look-ahead after it, were already stored at the mark (a pool filled with
+    //! keypoolrefill). If the wallet hands out addresses past the mark's key ends during a scan that also
+    //! finds one, this is true too: one extra rescan, never a missed payment.
     bool FoundNewKeysSince(const ScanMark& mark) const;
 
     // Loading from the wallet database.

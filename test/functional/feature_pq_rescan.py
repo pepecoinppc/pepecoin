@@ -8,8 +8,8 @@ A locked wallet cannot derive new post-quantum keys. When a block pays its last 
 addresses after it are not seen. The need for a rescan is kept in the wallet file (it must survive a restart,
 after which the wallet's locator has moved past the block), reported at every load and by getwalletinfo, and
 cleared only by a rescan that starts at or below PQHeight, has no stop height, starts and ends with the wallet
-unlocked, and finds no address in use that makes it derive keys it did not hold when it started. A rescan that finds addresses in use and derives keys
-as it goes records the need too (an earlier block may pay one of those keys): the user rescans again.
+unlocked, and does not both find an address in use and extend the key pool past what it held when it started.
+A rescan that finds addresses in use and derives keys as it goes records the need too (an earlier block may pay one of those keys): the user rescans again.
 """
 from decimal import Decimal
 import os

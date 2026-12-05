@@ -327,6 +327,34 @@ BOOST_AUTO_TEST_CASE(pq_encrypt_refuses_damaged_secret)
     UnloadDefaultWallet(std::move(wallet));
 }
 
+// A rescan that cannot extend the key pool before it starts (here: a damaged secret) looks for no key past the
+// stored ones, so it must not clear a recorded need for a rescan.
+BOOST_AUTO_TEST_CASE(pq_rescan_without_topup_keeps_record)
+{
+    {
+        auto wallet = LoadDefaultWallet(*m_node.chain);
+        std::string error;
+        BOOST_REQUIRE_MESSAGE(wallet->PreparePQKeys(0, error), error);
+        BOOST_REQUIRE(WalletBatch(wallet->GetDatabase()).WritePQSecret(CKeyingMaterial(32, 0x42)));
+        UnloadDefaultWallet(std::move(wallet));
+    }
+    auto wallet = LoadDefaultWallet(*m_node.chain);
+    PQScriptPubKeyMan* pq = WITH_LOCK(wallet->cs_wallet, return wallet->GetPQScriptPubKeyMan());
+    BOOST_REQUIRE(pq && pq->IsSetUp());
+    BOOST_REQUIRE(!pq->TopUp());
+    pq->MarkRescanPending("test");
+    pq->RecordRescanIfPending(1);
+    BOOST_REQUIRE(pq->RescanRecommended());
+    {
+        WalletRescanReserver reserver(*wallet);
+        BOOST_REQUIRE(reserver.reserve());
+        const CWallet::ScanResult result = wallet->ScanForWalletTransactions(Params().GetConsensus().hashGenesisBlock, 0, {}, reserver, true);
+        BOOST_CHECK(result.status == CWallet::ScanResult::SUCCESS);
+    }
+    BOOST_CHECK(pq->RescanRecommended());
+    UnloadDefaultWallet(std::move(wallet));
+}
+
 // A wallet file with post-quantum records but without the flag (a salvaged file keeps only key records)
 // gets the flag back when it is loaded.
 BOOST_AUTO_TEST_CASE(pq_flag_restored_at_load)

@@ -1882,7 +1882,8 @@ CWallet::ScanResult CWallet::ScanForWalletTransactions(const uint256& start_bloc
     // A rescan with the wallet unlocked can extend the post-quantum key pool as it finds used addresses. It
     // resolves a gap left while the wallet was locked if it scans its whole range, has no stop height, starts at
     // or below PQHeight, ends with the wallet still unlocked, and nothing is flagged again during it. The pool is
-    // topped up first: an earlier locked scan may have moved the address counters past the stored keys.
+    // topped up first: an earlier locked scan may have moved the address counters past the stored keys. If that
+    // fails, the keys after the counters are not looked for, so the scan cannot resolve the gap.
     Optional<uint64_t> pq_rescan_token;
     PQScriptPubKeyMan::ScanMark pq_mark; // keys derived and addresses found in use when the scan starts
     {
@@ -1890,8 +1891,11 @@ CWallet::ScanResult CWallet::ScanForWalletTransactions(const uint256& start_bloc
         PQScriptPubKeyMan* pq = GetPQScriptPubKeyMan();
         if (pq && pq->IsSetUp()) {
             if (!IsLocked()) {
-                if (!pq->TopUp()) WalletLogPrintf("Post-quantum keys: could not extend the key pool before the rescan.\n");
-                pq_rescan_token = pq->StartRescan();
+                if (pq->TopUp()) {
+                    pq_rescan_token = pq->StartRescan();
+                } else {
+                    WalletLogPrintf("Post-quantum keys: could not extend the key pool before the rescan; it will not clear a recorded need for a rescan.\n");
+                }
             }
             // Also when locked: the wallet can be unlocked during the scan and derive keys from then on.
             pq_mark = pq->GetScanMark();
