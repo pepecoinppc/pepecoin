@@ -59,9 +59,11 @@ it, the miner would have to replace more than 1,440 blocks. This is a consensus
 rule and part of the same soft fork.
 
 **Upgrade before the guard window starts** (activation height minus 1,440). A
-node that is upgraded later did not check the blocks it accepted in the
-meantime against these rules. It refuses to start and asks for the block
-database to be rebuilt (`-reindex`).
+node upgraded inside the window, before activation, checks the blocks of the
+window itself when it starts. A node upgraded at or after the activation
+height did not check the blocks it accepted in the meantime against these
+rules: it refuses to start and asks for the block database to be rebuilt
+(`-reindex`).
 
 `getblockchaininfo` reports the three stages under `softforks` (`pq`,
 `pq_phase_a`, `pq_ec_off`) with their heights and whether each is active, once
@@ -87,7 +89,8 @@ what is still valid.
   post-quantum keys existed therefore recovers them: when such a backup is
   loaded after activation, an unencrypted wallet creates the keys and scans
   for their coins by itself; an encrypted one has to be unlocked, then
-  `keypoolrefill` and `rescanblockchain`. The keys come from the HD master
+  `keypoolrefill` and `rescanblockchain` (`getwalletinfo` shows
+  `pq_rescan_needed: true` until that rescan is done). The keys come from the HD master
   key in use when they were first created and do not change afterwards. A
   backup that holds a different HD seed (made before `sethdseed`, or, for a
   legacy wallet, before it was encrypted, which replaces the seed) does not
@@ -104,24 +107,23 @@ what is still valid.
   (32 bytes, hex), for a backup outside the wallet file, together with a
   short `fingerprint` and the counters `next_receive` and `next_change`.
   `importpqsecret "secret" next_receive next_change "fingerprint"` restores
-  the keys in a wallet that has none, and rescans. Write the three values
+  the keys in a wallet that has none, or whose post-quantum keys never handed
+  out an address (such keys hold no coins and are replaced), and rescans. Write the three values
   down with the secret: the fingerprint catches a mistyped secret, and
   without the counters the restored wallet would hand out addresses that were
   already given to someone and might not see coins on later ones. Counters
   from an old export are a lower bound; if more addresses were handed out
   since, give larger numbers. Anyone who learns the secret can spend the
   wallet's post-quantum coins: keep it offline, like a seed phrase.
-- **Encrypting a wallet does not replace its post-quantum keys.** If the
-  wallet held post-quantum keys while it was unencrypted, any copy of the
-  unencrypted file (or of an exported secret) can still spend every
-  post-quantum coin the wallet receives later. If such a copy may exist
-  somewhere you do not control, create a new wallet, encrypt it first, and
-  move the coins to it.
-- An encrypted wallet has to be unlocked to derive post-quantum keys. It
-  keeps a pool of unused keys (`-pqkeypool`, 100 by default, per receive and
-  change chain), so it asks only when the pool is empty. `keypoolrefill <n>`
-  extends the pool, and, once heights are set, creates the post-quantum keys
-  if the wallet has none yet.
+- **Encrypting a wallet** replaces its post-quantum keys together with the HD
+  seed, as long as no post-quantum address was handed out yet (for example
+  when the keys were only prepared with `keypoolrefill`). Once an address was
+  handed out the keys may hold coins and are **not** replaced: any copy of
+  the unencrypted file (or of an exported secret) can then still spend every
+  post-quantum coin the wallet receives later. `encryptwallet` and the
+  graphical wallet say so when it applies. If such a copy may exist somewhere
+  you do not control, create a new wallet, encrypt it first, and move the
+  coins to it. Encrypt a wallet before using it.
 - **Restoring a backup:** a backup covers the addresses handed out before it
   was made plus the pool. If more than that many addresses were handed out
   after the backup, run `keypoolrefill` with a larger number and then
@@ -180,6 +182,13 @@ what is still valid.
   is not affected by these rules.
 - Block weight limits are unchanged. Post-quantum witnesses are large, so a
   block holds fewer post-quantum spends than classical ones.
+- Validation cost: one post-quantum input takes about 8,150 weight units, so
+  a block holds at most about 490 of them. Verifying one signature takes
+  about 0.45 ms on a 2023 desktop CPU (Apple M2, one thread; see
+  `bench/slhdsa.cpp`), so a block full of post-quantum spends verifies in
+  about 0.2 s on one thread, and verified signatures are cached between the
+  mempool and the block. This is below the worst case of classical scripts
+  under the existing signature-operation limit.
 
 ## Exchanges and services
 
@@ -191,6 +200,11 @@ what is still valid.
   post-quantum), and migrate hot and cold wallet balances before the
   switch-off. Cold storage needs the most lead time.
 - Back up wallet files again after post-quantum keys are created.
+- `getbalances` reports `classical` and `frozen` for watch-only coins too
+  (under `watchonly`); after the switch-off they are not counted as trusted.
+- `finalizepsbt` does not report a transaction complete after the switch-off
+  if it spends a classical output, and says why in `warning`; `analyzepsbt`
+  reports the same in `error`.
 - PSBT workflows are supported for post-quantum inputs when the wallet that
   signs holds the key and the PSBT carries the UTXO of every input.
 - After the switch-off, the wallet RPCs do not report a transaction or PSBT
@@ -233,6 +247,11 @@ the code alone.
   before it).
 - A public testnet run through all three stages.
 - An independent review of the consensus and cryptography code.
+- The activation height must be later than the release date plus the guard
+  window (1,440 blocks, one day) plus a margin for operators to upgrade.
+  Software that does not know the rules still relays and mines post-quantum
+  outputs, so a guard window that starts before upgraded nodes are deployed
+  could be violated by anyone and split the chain at launch.
 - Activation heights announced with enough notice for exchanges, pools and
   holders of cold storage. The minimum the node accepts between Phase A and
   the switch-off is not a recommendation: the intended window is about three

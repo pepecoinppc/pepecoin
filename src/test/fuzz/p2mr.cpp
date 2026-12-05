@@ -10,6 +10,7 @@
 #include <amount.h>
 #include <crypto/slhdsa.h>
 #include <primitives/transaction.h>
+#include <pubkey.h>
 #include <script/interpreter.h>
 #include <script/p2mr.h>
 #include <script/script.h>
@@ -70,12 +71,19 @@ void FlipBit(std::vector<unsigned char>& v, FuzzedDataProvider& provider)
 }
 } // namespace
 
+void initialize()
+{
+    // Script leaves of a P2MR tree can run OP_CHECKSIG: secp256k1 verification needs its context.
+    static const ECCVerifyHandle verify_handle;
+    const Signed& good = GetSigned();
+    assert(Verify(good.tx, 0, good.spent, PQ_FLAGS));
+    assert(Verify(good.tx, 0, good.spent, PQ_FLAGS | SCRIPT_VERIFY_NO_EC));
+}
+
 void test_one_input(const std::vector<uint8_t>& buffer)
 {
     FuzzedDataProvider provider(buffer.data(), buffer.size());
     const Signed& good = GetSigned();
-    assert(Verify(good.tx, 0, good.spent, PQ_FLAGS));
-    assert(Verify(good.tx, 0, good.spent, PQ_FLAGS | SCRIPT_VERIFY_NO_EC));
 
     // 1. One mutation of something the signature or the commitment covers must break the spend.
     {
@@ -122,6 +130,19 @@ void test_one_input(const std::vector<uint8_t>& buffer)
             } else {
                 stack.push_back(ConsumeRandomLengthByteVector(provider));
             }
+        }
+        // Half of the time, commit to the fuzzed leaf: the program is the merkle root of the last two
+        // witness items, so the leaf code runs (post-quantum leaf, script leaf, unknown leaf version,
+        // tree of depth 0) instead of stopping at the program mismatch.
+        if (provider.ConsumeBool()) {
+            std::vector<unsigned char> control{provider.PickValueInArray<unsigned char>({0xc4, 0xc0, 0xc5, 0xc1, 0xc2, 0x50})};
+            if (provider.ConsumeBool()) control[0] = provider.ConsumeIntegral<uint8_t>();
+            control.resize(1 + 32 * provider.ConsumeIntegralInRange<size_t>(0, 3), provider.ConsumeIntegral<uint8_t>());
+            std::vector<unsigned char> leaf = provider.ConsumeBool() ? good.tx.vin[0].scriptWitness.stack[1] : ConsumeRandomLengthByteVector(provider);
+            program = ToByteVector(ComputeP2MRMerkleRoot(control, ComputeTapleafHash(control[0] & TAPROOT_LEAF_MASK, leaf)));
+            spent[0].scriptPubKey = CScript() << OP_2 << program;
+            stack.push_back(std::move(leaf));
+            stack.push_back(std::move(control));
         }
         const bool plain = Verify(tx, 0, spent, PQ_FLAGS);
         const bool no_ec = Verify(tx, 0, spent, PQ_FLAGS | SCRIPT_VERIFY_NO_EC);

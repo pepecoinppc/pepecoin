@@ -522,6 +522,7 @@ void SetupServerArgs(NodeContext& node)
 
     argsman.AddArg("-checkblocks=<n>", strprintf("How many blocks to check at startup (default: %u, 0 = all)", DEFAULT_CHECKBLOCKS), ArgsManager::ALLOW_ANY | ArgsManager::DEBUG_ONLY, OptionsCategory::DEBUG_TEST);
     argsman.AddArg("-checklevel=<n>", strprintf("How thorough the block verification of -checkblocks is: %s (0-4, default: %u)", Join(CHECKLEVEL_DOC, ", "), DEFAULT_CHECKLEVEL), ArgsManager::ALLOW_ANY | ArgsManager::DEBUG_ONLY, OptionsCategory::DEBUG_TEST);
+    argsman.AddArg("-pqstrictupgrade", "Refuse to start, as on mainnet, when this regtest chain already has blocks at heights where post-quantum rules apply and they were not validated under them (default: 0)", ArgsManager::ALLOW_ANY | ArgsManager::DEBUG_ONLY, OptionsCategory::DEBUG_TEST);
     argsman.AddArg("-checkblockindex", strprintf("Do a consistency check for the block tree, chainstate, and other validation data structures occasionally. (default: %u, regtest: %u)", defaultChainParams->DefaultConsistencyChecks(), regtestChainParams->DefaultConsistencyChecks()), ArgsManager::ALLOW_ANY | ArgsManager::DEBUG_ONLY, OptionsCategory::DEBUG_TEST);
     argsman.AddArg("-checkmempool=<n>", strprintf("Run checks every <n> transactions (default: %u, regtest: %u)", defaultChainParams->DefaultConsistencyChecks(), regtestChainParams->DefaultConsistencyChecks()), ArgsManager::ALLOW_ANY | ArgsManager::DEBUG_ONLY, OptionsCategory::DEBUG_TEST);
     argsman.AddArg("-checkpoints", strprintf("Enable rejection of any forks from the known historical chain until block %s (default: %u)", defaultChainParams->Checkpoints().GetHeight(), DEFAULT_CHECKPOINTS_ENABLED), ArgsManager::ALLOW_ANY | ArgsManager::DEBUG_ONLY, OptionsCategory::DEBUG_TEST);
@@ -1749,8 +1750,27 @@ bool AppInitMain(const util::Ref& context, NodeContext& node, interfaces::BlockA
                     if (!pq_rules_enforced) {
                         const CBlockIndex* pq_tip = ::ChainActive().Tip();
                         const int first_rule_height = std::max(1, pq_consensus.PQHeight - Consensus::Params::PQ_PRE_ACTIVATION_GUARD);
-                        if (pq_tip && pq_tip->nHeight >= first_rule_height && !fReset && !fReindexChainState) {
-                            if (chainparams.MineBlocksOnDemand()) {
+                        // Below PQHeight the only rule so far is the guard window (no P2MR output): the
+                        // blocks concerned are few and can simply be checked now.
+                        bool pq_guard_clean{false};
+                        if (pq_tip && pq_tip->nHeight >= first_rule_height && pq_tip->nHeight < pq_consensus.PQHeight) {
+                            pq_guard_clean = true;
+                            for (const CBlockIndex* pindex = pq_tip; pq_guard_clean && pindex && pindex->nHeight >= first_rule_height; pindex = pindex->pprev) {
+                                CBlock block;
+                                if (!ReadBlockFromDisk(block, pindex, pq_consensus)) {
+                                    pq_guard_clean = false;
+                                    break;
+                                }
+                                for (const CTransactionRef& tx : block.vtx) {
+                                    for (const CTxOut& out : tx->vout) {
+                                        if (out.scriptPubKey.IsPayToMerkleRoot()) pq_guard_clean = false;
+                                    }
+                                }
+                            }
+                            if (pq_guard_clean) LogPrintf("Post-quantum rules: checked blocks %d to %d against the guard window rule.\n", first_rule_height, pq_tip->nHeight);
+                        }
+                        if (pq_tip && pq_tip->nHeight >= first_rule_height && !pq_guard_clean && !fReset && !fReindexChainState) {
+                            if (chainparams.MineBlocksOnDemand() && !args.GetBoolArg("-pqstrictupgrade", false)) {
                                 LogPrintf("Warning: this regtest chain already has blocks at heights where post-quantum rules apply; they were not re-validated.\n");
                             } else {
                                 strLoadError = _("This node was upgraded after the post-quantum rules started to apply. The blocks it accepted since then were not checked against them. Rebuild the block database to validate them.");

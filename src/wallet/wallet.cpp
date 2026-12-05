@@ -669,6 +669,27 @@ bool CWallet::EncryptWallet(const SecureString& strWalletPassphrase)
                 }
             }
         }
+        // Post-quantum keys: like the HD seed above, replace them, so that a copy of the unencrypted
+        // wallet cannot spend what this wallet receives from now on. Possible only while no
+        // post-quantum address was handed out: keys that may hold coins are never replaced.
+        if (PQScriptPubKeyMan* pq = GetPQScriptPubKeyMan()) {
+            if (pq->IsSetUp() && !pq->HasIssuedAddresses()) {
+                CKeyingMaterial pq_secret;
+                const bool from_hd = DerivePQSecretFromHD(pq_secret);
+                if (!from_hd) {
+                    pq_secret.resize(32);
+                    GetStrongRandBytes(pq_secret.data(), pq_secret.size());
+                }
+                if (pq->ReplaceUnusedSecret(pq_secret)) {
+                    pq->MarkHDDerived(from_hd);
+                    WalletLogPrintf("Replaced the unused post-quantum keys after encrypting the wallet.\n");
+                } else {
+                    WalletLogPrintf("Warning: the post-quantum keys could not be replaced after encrypting the wallet.\n");
+                }
+            } else if (pq->IsSetUp()) {
+                WalletLogPrintf("Warning: post-quantum addresses of this wallet were already handed out, so its post-quantum keys were not replaced. A copy of the unencrypted wallet can still spend its post-quantum coins.\n");
+            }
+        }
         Lock();
 
         // Need to completely rewrite the wallet file; if we don't, bdb might keep
@@ -1226,12 +1247,13 @@ void CWallet::blockConnected(const CBlock& block, int height)
     AbandonTransactionsInvalidAfterPQStage(height + 1);
 }
 
-void CWallet::AbandonTransactionsInvalidAfterPQStage(int next_height)
+void CWallet::AbandonTransactionsInvalidAfterPQStage(int next_height, bool at_load)
 {
     AssertLockHeld(cs_wallet);
     const Consensus::Params& params = Params().GetConsensus();
-    const bool phase_a_starts = next_height == params.PQPhaseAHeight;
-    const bool ec_off_starts = next_height == params.PQECOffHeight;
+    // at_load: the wallet may not have been running when a stage started.
+    const bool phase_a_starts = at_load ? params.IsPQPhaseA(next_height) : next_height == params.PQPhaseAHeight;
+    const bool ec_off_starts = at_load ? params.IsPQECOff(next_height) : next_height == params.PQECOffHeight;
     if (!phase_a_starts && !ec_off_starts) return;
     // The node emptied its mempool at this stage boundary. An unconfirmed wallet transaction that the
     // new rules forbid can never confirm, but it would keep its inputs marked as spent: the coins would
@@ -2220,6 +2242,7 @@ CWallet::Balance CWallet::GetBalance(const int min_depth, bool avoid_reuse) cons
                 ret.m_pq_blocks_left = ec_off ? 0 : params.PQECOffHeight - (m_last_block_processed_height + 1);
             }
             CAmount classical_trusted{0}, classical_immature{0};
+            CAmount watch_trusted{0}, watch_immature{0};
             for (const auto& entry : mapWallet) {
                 const CWalletTx& wtx = entry.second;
                 if (wtx.GetDepthInMainChain() < std::max(1, min_depth)) continue;
@@ -2227,17 +2250,26 @@ CWallet::Balance CWallet::GetBalance(const int min_depth, bool avoid_reuse) cons
                 for (unsigned int i = 0; i < wtx.tx->vout.size(); ++i) {
                     const CTxOut& out = wtx.tx->vout[i];
                     if (out.scriptPubKey.IsPayToMerkleRoot()) continue;
-                    if (!(IsMine(out) & ISMINE_SPENDABLE) || IsSpent(entry.first, i)) continue;
+                    const isminetype mine = IsMine(out);
+                    if (!(mine & ISMINE_ALL) || IsSpent(entry.first, i)) continue;
                     // The balances above leave out reused addresses when asked to: so must this.
                     if (avoid_reuse && IsSpentKey(entry.first, i)) continue;
-                    (immature ? classical_immature : classical_trusted) += out.nValue;
+                    if (mine & ISMINE_SPENDABLE) {
+                        (immature ? classical_immature : classical_trusted) += out.nValue;
+                    } else {
+                        (immature ? watch_immature : watch_trusted) += out.nValue;
+                    }
                 }
             }
             if (ec_off) {
                 ret.m_mine_frozen = classical_trusted + classical_immature;
                 ret.m_mine_trusted -= std::min(ret.m_mine_trusted, classical_trusted);
                 ret.m_mine_immature -= std::min(ret.m_mine_immature, classical_immature);
+                ret.m_watchonly_frozen = watch_trusted + watch_immature;
+                ret.m_watchonly_trusted -= std::min(ret.m_watchonly_trusted, watch_trusted);
+                ret.m_watchonly_immature -= std::min(ret.m_watchonly_immature, watch_immature);
             } else {
+                ret.m_watchonly_classical = watch_trusted + watch_immature;
                 ret.m_mine_classical = classical_trusted + classical_immature;
                 ret.m_mine_classical_immature = classical_immature;
             }
@@ -3585,6 +3617,8 @@ PQScriptPubKeyMan* CWallet::GetOrCreatePQScriptPubKeyMan(std::string& error)
         error = _("Error: could not create the post-quantum keys.").translated;
         return nullptr;
     }
+    // The chain already has post-quantum blocks: a restored wallet may have coins on these keys.
+    if (!mapWallet.empty() && Params().GetConsensus().IsPQActive(m_last_block_processed_height)) pq->SetRescanRecommended();
     if (from_hd) {
         pq->MarkHDDerived();
         WalletLogPrintf("Created post-quantum (P2MR) keys, derived from the HD master key of this wallet.\n");
@@ -3674,8 +3708,11 @@ bool CWallet::ImportPQSecret(const CKeyingMaterial& secret, uint32_t next_receiv
 {
     LOCK(cs_wallet);
     PQScriptPubKeyMan* pq = GetPQScriptPubKeyMan();
-    if (pq && pq->HasAnyState()) {
-        error = _("Error: this wallet already has post-quantum keys. Import the secret into a wallet that has none: an existing secret is never replaced.").translated;
+    // Keys that never handed out an address hold no coins and can be replaced: a restored wallet may
+    // have derived them from an HD seed that is not the one its post-quantum coins belong to.
+    const bool replace = pq && pq->IsSetUp() && !pq->HasIssuedAddresses();
+    if (pq && pq->HasAnyState() && !replace) {
+        error = _("Error: this wallet already has post-quantum keys in use. Import the secret into a wallet that has none: a secret that may hold coins is never replaced.").translated;
         return false;
     }
     if (IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS)) {
@@ -3701,10 +3738,11 @@ bool CWallet::ImportPQSecret(const CKeyingMaterial& secret, uint32_t next_receiv
     }
     SetWalletFlag(WALLET_FLAG_PQ_KEYS);
     pq = &LoadPQScriptPubKeyMan();
-    if (!pq->SetupWithSecret(secret, next_receive, next_change)) {
+    if (!(replace ? pq->ReplaceUnusedSecret(secret, next_receive, next_change) : pq->SetupWithSecret(secret, next_receive, next_change))) {
         error = _("Error: could not create the post-quantum keys.").translated;
         return false;
     }
+    pq->MarkHDDerived(false); // whatever the wallet derived before, this secret came from outside
     WalletLogPrintf("Imported a post-quantum (P2MR) secret. Back up the wallet again.\n");
     return true;
 }
@@ -4592,6 +4630,10 @@ std::shared_ptr<CWallet> CWallet::Create(interfaces::Chain& chain, const std::st
         }
         walletInstance->chainStateFlushed(chain.getTipLocator());
         walletInstance->database->IncrementUpdateCounter();
+    }
+    if (tip_height) {
+        LOCK(walletInstance->cs_wallet);
+        walletInstance->AbandonTransactionsInvalidAfterPQStage(*tip_height + 1, /* at_load */ true);
     }
 
     {

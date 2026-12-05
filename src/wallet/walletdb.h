@@ -270,6 +270,8 @@ public:
     bool WritePQKey(uint32_t account, uint32_t index, const std::vector<unsigned char>& pubkey);
     bool WritePQNextIndex(uint32_t account, uint32_t next);
     bool WritePQKeysHash(const uint256& hash);
+    bool ErasePQKey(uint32_t account, uint32_t index);
+    bool ErasePQCryptedSecret();
     bool WritePQHDDerived(bool hd_derived);
 
     DBErrors LoadWallet(CWallet* pwallet);

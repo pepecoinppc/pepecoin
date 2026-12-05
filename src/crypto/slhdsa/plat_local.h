@@ -108,6 +108,12 @@ extern "C"
 
 /* Pepecoin: an undefined macro evaluates to 0 in #if, which would silently select the big-endian
    path on a little-endian machine and change every hash. Refuse to build instead. */
+#if defined(_MSC_VER) && !defined(__BYTE_ORDER__)
+/* MSVC does not define these; every Windows target it supports is little-endian. */
+#define __ORDER_LITTLE_ENDIAN__ 1234
+#define __ORDER_BIG_ENDIAN__ 4321
+#define __BYTE_ORDER__ __ORDER_LITTLE_ENDIAN__
+#endif
 #if !defined(__BYTE_ORDER__) || !defined(__ORDER_BIG_ENDIAN__) || !defined(__ORDER_LITTLE_ENDIAN__)
 #error "SLH-DSA: the byte order of the target is not known to the compiler"
 #endif

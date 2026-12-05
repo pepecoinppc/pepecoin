@@ -40,6 +40,7 @@ bench_bench_dogecoin_SOURCES = \
   bench/util_time.cpp \
   bench/verify_script.cpp \
   bench/base58.cpp \
+  bench/slhdsa.cpp \
   bench/bech32.cpp \
   bench/lockedpool.cpp \
   bench/poly1305.cpp \

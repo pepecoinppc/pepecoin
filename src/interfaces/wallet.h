@@ -261,6 +261,9 @@ public:
     //! Whether the post-quantum keys were derived from the HD master key (earlier backups recover them).
     virtual bool pqKeysFromHD() = 0;
 
+    //! Whether a post-quantum address was ever handed out (such keys are not replaced by encryption).
+    virtual bool pqAddressesIssued() = 0;
+
     //! Return whether the post-quantum upgrade is active: new addresses are P2MR.
     virtual bool isPQActive() = 0;
 

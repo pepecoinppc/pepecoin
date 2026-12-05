@@ -20,6 +20,11 @@
     <ClCompile Include="..\..\src\crypto\sha256.cpp" />
     <ClCompile Include="..\..\src\crypto\sha256_sse4.cpp" />
     <ClCompile Include="..\..\src\crypto\sha512.cpp" />
+    <ClCompile Include="..\..\src\crypto\slhdsa.cpp" />
+    <ClCompile Include="..\..\src\crypto\slhdsa\sha2_256.c" />
+    <ClCompile Include="..\..\src\crypto\slhdsa\sha2_512.c" />
+    <ClCompile Include="..\..\src\crypto\slhdsa\slh_dsa.c" />
+    <ClCompile Include="..\..\src\crypto\slhdsa\slh_sha2.c" />
     <ClCompile Include="..\..\src\hash.cpp" />
     <ClCompile Include="..\..\src\primitives\block.cpp" />
     <ClCompile Include="..\..\src\primitives\transaction.cpp" />

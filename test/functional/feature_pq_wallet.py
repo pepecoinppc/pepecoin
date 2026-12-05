@@ -274,7 +274,7 @@ class PQWalletTest(BitcoinTestFramework):
         assert_greater_than(len(p2mr_coins(node)), 1)
         assert_equal(p2mr_coins(imported), p2mr_coins(node))  # the rescan found every post-quantum coin
         assert_equal(imported.exportpqsecret()["secret"], exported["secret"])
-        assert_raises_rpc_error(-4, "already has post-quantum keys", imported.importpqsecret, exported["secret"])
+        assert_raises_rpc_error(-4, "already has post-quantum keys in use", imported.importpqsecret, exported["secret"])
         self.log.info("The imported keys sign")
         coin = imported.listunspent()[0]
         raw_imp = imported.createrawtransaction([{"txid": coin["txid"], "vout": coin["vout"]}], [{pq1: coin["amount"] - RAW_FEE}])
@@ -334,7 +334,12 @@ class PQWalletTest(BitcoinTestFramework):
         assert "disabled" in frozen["errors"][0]["error"]
         assert_raises_rpc_error(-26, "secp256k1 signatures are disabled", node.sendrawtransaction, frozen["hex"])
         self.log.info("The same through PSBT: not complete")
-        assert not node.walletprocesspsbt(node.converttopsbt(raw))["complete"]
+        frozen_psbt = node.walletprocesspsbt(node.converttopsbt(raw))
+        assert not frozen_psbt["complete"]
+        finalized = node.finalizepsbt(frozen_psbt["psbt"])
+        assert not finalized["complete"]
+        assert "frozen" in finalized["warning"]
+        assert "hex" not in finalized
         final = node.sendtoaddress(other.getnewaddress(), 3)  # coin selection uses P2MR coins only
         for vin in node.getrawtransaction(final, True)["vin"]:
             assert self.is_p2mr(node, vin["txid"], vin["vout"])

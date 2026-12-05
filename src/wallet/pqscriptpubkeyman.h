@@ -108,6 +108,8 @@ public:
     //! a rescan with the wallet unlocked is needed to be sure no coin is missed.
     bool RescanRecommended() const;
     void ClearRescanRecommended();
+    //! The keys were created when the chain already had post-quantum blocks: coins may be waiting.
+    void SetRescanRecommended();
 
     //! Next index that will be handed out for an account.
     uint32_t GetNextIndex(uint32_t account) const;
@@ -123,7 +125,13 @@ public:
     //! Whether the secret was derived from the wallet's HD master key when the keys were created
     //! (an earlier backup of that HD seed then recovers them). Informative only.
     bool IsHDDerived() const { return m_hd_derived; }
-    bool MarkHDDerived();
+    bool MarkHDDerived(bool hd_derived = true);
+    //! Whether any address was handed out or seen in use.
+    bool HasIssuedAddresses() const;
+    //! Replace the secret and all keys of a manager that never handed out an address (wallet
+    //! encryption: a copy of the unencrypted wallet must not be able to spend future coins).
+    //! Fails, changing nothing, if an address was handed out, or if the wallet is locked.
+    bool ReplaceUnusedSecret(const CKeyingMaterial& secret, uint32_t next_receive = 0, uint32_t next_change = 0);
 
 private:
     typedef std::pair<uint32_t, uint32_t> KeyId; //!< (account, index)
@@ -156,6 +164,7 @@ private:
     //! does not match (a corrupted record must never become an address). Returns false if the secret
     //! itself does not match the check key.
     bool VerifyUnissuedKeys(const CKeyingMaterial& secret, WalletBatch& batch) EXCLUSIVE_LOCKS_REQUIRED(cs_pq);
+    bool SetupInternal(const CKeyingMaterial& secret, uint32_t next_receive, uint32_t next_change, bool replace) EXCLUSIVE_LOCKS_REQUIRED(cs_pq);
     bool NextDestination(uint32_t account, CTxDestination& dest, std::string& error, uint32_t* index_out = nullptr) EXCLUSIVE_LOCKS_REQUIRED(cs_pq);
 };
 

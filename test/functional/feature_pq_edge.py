@@ -50,13 +50,44 @@ class PQEdgeTest(BitcoinTestFramework):
     def run_test(self):
         node = self.nodes[0]
         legacy = node.getnewaddress()
+        self.frozen_address = legacy
         node.generatetoaddress(PQ_HEIGHT - 2, legacy)  # 298
         self.log.info("Guard window: a block below PQHeight cannot create a P2MR output")
         early = self.spend(node, node.listunspent()[0], encode_segwit_address("rpep", 2, bytes(range(32))))
         assert_raises_rpc_error(-26, "p2mr-not-active", node.sendrawtransaction, early)
         assert_raises_rpc_error(-25, "pq-output-premature", node.generateblock, legacy, [early])
         assert_equal(node.getblockcount(), PQ_HEIGHT - 2)
+        self.log.info("Encrypting a wallet replaces post-quantum keys that were never handed out")
+        node.createwallet(wallet_name="rot")
+        rot = node.get_wallet_rpc("rot")
+        rot.keypoolrefill()
+        before = rot.exportpqsecret()
+        assert_equal((before["hd_derived"], before["next_receive"], before["next_change"]), (True, 0, 0))
+        assert "NOT replaced" not in rot.encryptwallet("pass")
+        rot.walletpassphrase("pass", 600)
+        after = rot.exportpqsecret()
+        assert after["secret"] != before["secret"]
+        assert_equal(after["hd_derived"], True)  # from the HD seed that encryption created
+        rot.walletlock()
         node.generatetoaddress(1, legacy)  # 299: the next block is the first post-quantum one
+        self.log.info("...but not keys of addresses that were handed out: they may hold coins")
+        node.createwallet(wallet_name="norot")
+        norot = node.get_wallet_rpc("norot")
+        norot_address = norot.getnewaddress()
+        assert norot_address.startswith(P2MR_PREFIX)
+        before = norot.exportpqsecret()
+        assert "NOT replaced" in norot.encryptwallet("pass")
+        norot.walletpassphrase("pass", 600)
+        assert_equal(norot.exportpqsecret()["secret"], before["secret"])
+        assert norot.getaddressinfo(norot_address)["ismine"]
+        self.log.info("importpqsecret replaces keys that were never handed out, and only those")
+        assert_raises_rpc_error(-4, "already has post-quantum keys in use", norot.importpqsecret, after["secret"])
+        rot.walletpassphrase("pass", 600)
+        rot.importpqsecret(before["secret"], 0, 0, before["fingerprint"], False)
+        assert_equal(rot.exportpqsecret()["secret"], before["secret"])
+        assert_equal(rot.getwalletinfo()["pq_hd_derived"], False)
+        node.unloadwallet("norot")
+        node.unloadwallet("rot")
         pq = node.getnewaddress()
         assert pq.startswith(P2MR_PREFIX)
         self.log.info("getblockchaininfo reports the three stages, each active once the next block is under its rule")
@@ -159,6 +190,14 @@ class PQEdgeTest(BitcoinTestFramework):
         assert all(not u.get("solvable", False) or self.options.descriptors for u in coins)
         raw = node.createrawtransaction([{"txid": coins[0]["txid"], "vout": coins[0]["vout"]}], [{pq: coins[0]["amount"] - RAW_FEE}])
         assert not watch.signrawtransactionwithwallet(raw)["complete"]
+        if not self.options.descriptors:
+            self.log.info("Watched classical coins are reported as frozen, not as trusted balance")
+            watch.importaddress(self.frozen_address, "", True)
+            balances = watch.getbalances()["watchonly"]
+            assert balances["frozen"] > 0
+            assert_equal(balances["classical"], 0)
+            p2mr_total = sum(u["amount"] for u in watch.listunspent() if u["address"].startswith(P2MR_PREFIX))
+            assert_equal(balances["trusted"], p2mr_total)
         node.unloadwallet("watch")
 
     def damaged_records(self, node):

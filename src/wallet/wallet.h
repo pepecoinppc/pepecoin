@@ -963,6 +963,9 @@ public:
         //! The same coins once the EC switch-off is in force: they cannot be spent any more and are in
         //! none of the balances above.
         CAmount m_mine_frozen{0};
+        //! The same two for watch-only coins: still to be migrated by whoever holds their keys, and frozen.
+        CAmount m_watchonly_classical{0};
+        CAmount m_watchonly_frozen{0};
         //! Height of the EC switch-off, or -1 before the post-quantum upgrade is active or if none is set.
         int m_pq_ec_off_height{-1};
         //! Blocks that can still include a classical spend (0 once the switch-off is in force).
@@ -1266,7 +1269,8 @@ public:
     //! True if the next block is at or after PQECOffHeight: only P2MR outputs can still be spent.
     bool IsPQECOff() const EXCLUSIVE_LOCKS_REQUIRED(cs_wallet);
     //! Abandon the wallet's unconfirmed transactions that the stage starting at next_height forbids.
-    void AbandonTransactionsInvalidAfterPQStage(int next_height) EXCLUSIVE_LOCKS_REQUIRED(cs_wallet);
+    //! at_load: check against every stage that is already in force, not only one that starts at next_height.
+    void AbandonTransactionsInvalidAfterPQStage(int next_height, bool at_load = false) EXCLUSIVE_LOCKS_REQUIRED(cs_wallet);
     //! Creates the post-quantum keys if the wallet has none and tops them up, without handing out an
     //! address. Lets an operator prepare a wallet (which may be locked later) before the upgrade activates.
     bool PreparePQKeys(unsigned int size, std::string& error);

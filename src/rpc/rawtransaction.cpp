@@ -1368,6 +1368,7 @@ static RPCHelpMan finalizepsbt()
                         {RPCResult::Type::STR, "psbt", "The base64-encoded partially signed transaction if not extracted"},
                         {RPCResult::Type::STR_HEX, "hex", "The hex-encoded network transaction if extracted"},
                         {RPCResult::Type::BOOL, "complete", "If the transaction has a complete set of signatures"},
+                        {RPCResult::Type::STR, "warning", /* optional */ true, "why a fully signed transaction is not complete (post-quantum upgrade: frozen inputs)"},
                     }
                 },
                 RPCExamples{
@@ -1390,6 +1391,21 @@ static RPCHelpMan finalizepsbt()
     bool complete = FinalizeAndExtractPSBT(psbtx, mtx);
 
     UniValue result(UniValue::VOBJ);
+    // Post-quantum upgrade: once secp256k1 signatures are switched off, an input that spends a classical
+    // output cannot be valid, however well it is signed. Do not call such a transaction complete.
+    if (complete) {
+        const int next_height = WITH_LOCK(cs_main, return ::ChainActive().Height() + 1);
+        if (Params().GetConsensus().IsPQECOff(next_height)) {
+            for (unsigned int i = 0; i < psbtx.tx->vin.size(); ++i) {
+                CTxOut utxo;
+                if (psbtx.GetInputUTXO(utxo, i) && !utxo.scriptPubKey.IsPayToMerkleRoot()) {
+                    complete = false;
+                    result.pushKV("warning", "The transaction spends classical outputs, which are frozen: secp256k1 signatures are disabled by the post-quantum upgrade");
+                    break;
+                }
+            }
+        }
+    }
     CDataStream ssTx(SER_NETWORK, PROTOCOL_VERSION);
     std::string result_str;
 
@@ -1849,6 +1865,18 @@ static RPCHelpMan analyzepsbt()
     result.pushKV("next", PSBTRoleName(psbta.next));
     if (!psbta.error.empty()) {
         result.pushKV("error", psbta.error);
+    } else {
+        // Post-quantum upgrade: after the switch-off a classical input can never be valid (see finalizepsbt).
+        const int next_height = WITH_LOCK(cs_main, return ::ChainActive().Height() + 1);
+        if (Params().GetConsensus().IsPQECOff(next_height)) {
+            for (unsigned int i = 0; i < psbtx.tx->vin.size(); ++i) {
+                CTxOut utxo;
+                if (psbtx.GetInputUTXO(utxo, i) && !utxo.scriptPubKey.IsPayToMerkleRoot()) {
+                    result.pushKV("error", "The transaction spends classical outputs, which are frozen: secp256k1 signatures are disabled by the post-quantum upgrade");
+                    break;
+                }
+            }
+        }
     }
 
     return result;

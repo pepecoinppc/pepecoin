@@ -2168,8 +2168,9 @@ static RPCHelpMan encryptwallet()
     }
 
     std::string result = "wallet encrypted; The keypool has been flushed and a new HD seed was generated (if you are using HD). You need to make a new backup.";
-    if (pwallet->IsWalletFlagSet(WALLET_FLAG_PQ_KEYS)) {
-        result += " WARNING: the post-quantum keys were NOT replaced. An unencrypted backup made after they were created can still spend every post-quantum coin of this wallet, also future ones: destroy such backups, or move the coins to a new wallet.";
+    const PQScriptPubKeyMan* pq_after = WITH_LOCK(pwallet->cs_wallet, return pwallet->GetPQScriptPubKeyMan());
+    if (pq_after && pq_after->HasIssuedAddresses()) {
+        result += " WARNING: post-quantum addresses were already handed out, so the post-quantum keys were NOT replaced. An unencrypted backup made after they were created can still spend every post-quantum coin of this wallet, also future ones: destroy such backups, or move the coins to a new wallet.";
     }
     return result;
 },
@@ -2424,6 +2425,8 @@ static RPCHelpMan getbalances()
                     {RPCResult::Type::STR_AMOUNT, "trusted", "trusted balance (outputs created by the wallet or confirmed outputs)"},
                     {RPCResult::Type::STR_AMOUNT, "untrusted_pending", "untrusted pending balance (outputs created by others that are in the mempool)"},
                     {RPCResult::Type::STR_AMOUNT, "immature", "balance from immature coinbase outputs"},
+                    {RPCResult::Type::STR_AMOUNT, "classical", /* optional */ true, "(only present once the post-quantum upgrade is active) watch-only coins in classical addresses that their owner can still move"},
+                    {RPCResult::Type::STR_AMOUNT, "frozen", /* optional */ true, "(only present once the post-quantum upgrade is active) watch-only coins in classical addresses after the switch-off; not included in trusted"},
                 }},
             }
             },
@@ -2472,6 +2475,10 @@ static RPCHelpMan getbalances()
         balances_watchonly.pushKV("trusted", ValueFromAmount(bal.m_watchonly_trusted));
         balances_watchonly.pushKV("untrusted_pending", ValueFromAmount(bal.m_watchonly_untrusted_pending));
         balances_watchonly.pushKV("immature", ValueFromAmount(bal.m_watchonly_immature));
+        if (wallet.IsPQActive()) {
+            balances_watchonly.pushKV("classical", ValueFromAmount(bal.m_watchonly_classical));
+            balances_watchonly.pushKV("frozen", ValueFromAmount(bal.m_watchonly_frozen));
+        }
         balances.pushKV("watchonly", balances_watchonly);
     }
     return balances;

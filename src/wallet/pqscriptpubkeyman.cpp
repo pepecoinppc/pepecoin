@@ -175,12 +175,25 @@ uint256 PQScriptPubKeyMan::ComputeKeysHash() const
     return hasher.GetSHA256();
 }
 
-bool PQScriptPubKeyMan::MarkHDDerived()
+bool PQScriptPubKeyMan::MarkHDDerived(bool hd_derived)
 {
     WalletBatch batch(m_storage.GetDatabase());
-    if (!batch.WritePQHDDerived(true)) return false;
-    m_hd_derived = true;
+    if (!batch.WritePQHDDerived(hd_derived)) return false;
+    m_hd_derived = hd_derived;
     return true;
+}
+
+bool PQScriptPubKeyMan::HasIssuedAddresses() const
+{
+    LOCK(cs_pq);
+    return m_next[ACCOUNT_RECEIVE] != 0 || m_next[ACCOUNT_CHANGE] != 0;
+}
+
+bool PQScriptPubKeyMan::ReplaceUnusedSecret(const CKeyingMaterial& secret, uint32_t next_receive, uint32_t next_change)
+{
+    LOCK(cs_pq);
+    if (!IsSetUp() || HasIssuedAddresses()) return false;
+    return SetupInternal(secret, next_receive, next_change, /* replace */ true);
 }
 
 bool PQScriptPubKeyMan::WriteKeysHash(WalletBatch& batch)
@@ -204,8 +217,13 @@ void PQScriptPubKeyMan::LoadKeysHash(const uint256& hash)
 bool PQScriptPubKeyMan::SetupWithSecret(const CKeyingMaterial& secret, uint32_t next_receive, uint32_t next_change)
 {
     LOCK(cs_pq);
+    return SetupInternal(secret, next_receive, next_change, /* replace */ false);
+}
+
+bool PQScriptPubKeyMan::SetupInternal(const CKeyingMaterial& secret, uint32_t next_receive, uint32_t next_change, bool replace)
+{
     if (secret.size() != SECRET_SIZE) return false;
-    if (HasAnyState()) return false;
+    if (!replace && HasAnyState()) return false;
     if (m_storage.IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS)) return false;
     if (m_storage.HasEncryptionKeys() && m_storage.IsLocked()) return false;
     if (next_receive > MAX_IMPORT_INDEX || next_change > MAX_IMPORT_INDEX) return false;
@@ -230,7 +248,13 @@ bool PQScriptPubKeyMan::SetupWithSecret(const CKeyingMaterial& secret, uint32_t 
     // One transaction: either the whole initial state is on disk, or none of it.
     WalletBatch batch(m_storage.GetDatabase());
     if (!batch.TxnBegin()) return false;
-    bool ok = batch.WritePQCheckPubKey(ToBytes(check));
+    bool ok = true;
+    if (replace) {
+        // Only ever reached for keys that were never handed out (ReplaceUnusedSecret).
+        for (const auto& old : m_keys) ok = ok && batch.ErasePQKey(old.first.first, old.first.second);
+        if (crypted.empty()) ok = ok && batch.ErasePQCryptedSecret();
+    }
+    ok = ok && batch.WritePQCheckPubKey(ToBytes(check));
     ok = ok && (crypted.empty() ? batch.WritePQSecret(secret) : batch.WritePQCryptedSecret(crypted));
     for (const auto& key : keys) {
         ok = ok && batch.WritePQKey(key.first.first, key.first.second, ToBytes(key.second));
@@ -242,6 +266,13 @@ bool PQScriptPubKeyMan::SetupWithSecret(const CKeyingMaterial& secret, uint32_t 
     }
     if (!batch.TxnCommit()) return false;
 
+    if (replace) {
+        m_keys.clear();
+        m_scripts.clear();
+        CKeyingMaterial().swap(m_secret);
+        m_crypted_secret.clear();
+        m_keys_authentic = false;
+    }
     m_check_pubkey = check;
     m_have_check_pubkey = true;
     if (crypted.empty()) {
@@ -425,6 +456,12 @@ bool PQScriptPubKeyMan::RescanRecommended() const
 {
     LOCK(cs_pq);
     return m_topup_missed;
+}
+
+void PQScriptPubKeyMan::SetRescanRecommended()
+{
+    LOCK(cs_pq);
+    m_topup_missed = true;
 }
 
 void PQScriptPubKeyMan::ClearRescanRecommended()

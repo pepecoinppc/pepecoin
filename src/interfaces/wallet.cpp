@@ -454,6 +454,12 @@ public:
     bool canGetAddresses() override { return m_wallet->CanGetAddresses(); }
     bool privateKeysDisabled() override { return m_wallet->IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS); }
     bool hasPQKeys() override { return m_wallet->IsWalletFlagSet(WALLET_FLAG_PQ_KEYS); }
+    bool pqAddressesIssued() override
+    {
+        LOCK(m_wallet->cs_wallet);
+        const PQScriptPubKeyMan* pq = m_wallet->GetPQScriptPubKeyMan();
+        return pq && pq->HasIssuedAddresses();
+    }
     bool pqKeysFromHD() override
     {
         LOCK(m_wallet->cs_wallet);

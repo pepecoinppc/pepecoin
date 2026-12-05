@@ -290,6 +290,16 @@ bool WalletBatch::WritePQHDDerived(bool hd_derived)
     return WriteIC(DBKeys::PQ_HD, hd_derived);
 }
 
+bool WalletBatch::ErasePQKey(uint32_t account, uint32_t index)
+{
+    return EraseIC(std::make_pair(DBKeys::PQ_KEY, std::make_pair(account, index)));
+}
+
+bool WalletBatch::ErasePQCryptedSecret()
+{
+    return EraseIC(DBKeys::PQ_CSECRET);
+}
+
 bool WalletBatch::WritePQKeysHash(const uint256& hash)
 {
     return WriteIC(DBKeys::PQ_KEYSHASH, hash);
