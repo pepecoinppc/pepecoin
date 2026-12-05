@@ -77,6 +77,7 @@ extern const std::string PQ_CSECRET;
 extern const std::string PQ_KEY;
 extern const std::string PQ_KEYSHASH;
 extern const std::string PQ_HD;
+extern const std::string PQ_RESCAN;
 extern const std::string PQ_NEXT;
 extern const std::string PQ_SECRET;
 extern const std::string PURPOSE;
@@ -270,6 +271,9 @@ public:
     bool WritePQKey(uint32_t account, uint32_t index, const std::vector<unsigned char>& pubkey);
     bool WritePQNextIndex(uint32_t account, uint32_t next);
     bool WritePQKeysHash(const uint256& hash);
+    //! A locked wallet could not follow its post-quantum addresses (noticed at this block): a rescan is needed.
+    bool WritePQRescan(int32_t noticed_at);
+    bool ErasePQRescan();
     bool ErasePQKey(uint32_t account, uint32_t index);
     bool ErasePQCryptedSecret();
     //! Erase the "pqhd" record of earlier test builds (their secret came from the HD master key).

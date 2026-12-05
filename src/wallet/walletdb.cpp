@@ -50,6 +50,7 @@ const std::string PQ_CSECRET{"pqcsecret"};
 const std::string PQ_KEY{"pqkey"};
 const std::string PQ_KEYSHASH{"pqkeyshash"};
 const std::string PQ_HD{"pqhd"};
+const std::string PQ_RESCAN{"pqrescan"};
 const std::string PQ_NEXT{"pqnext"};
 const std::string PQ_SECRET{"pqsecret"};
 const std::string PURPOSE{"purpose"};
@@ -298,6 +299,16 @@ bool WalletBatch::ErasePQKey(uint32_t account, uint32_t index)
 bool WalletBatch::ErasePQCryptedSecret()
 {
     return EraseIC(DBKeys::PQ_CSECRET);
+}
+
+bool WalletBatch::WritePQRescan(int32_t noticed_at)
+{
+    return WriteIC(DBKeys::PQ_RESCAN, noticed_at);
+}
+
+bool WalletBatch::ErasePQRescan()
+{
+    return EraseIC(DBKeys::PQ_RESCAN);
 }
 
 bool WalletBatch::WritePQKeysHash(const uint256& hash)
@@ -743,6 +754,10 @@ ReadKeyValue(CWallet* pwallet, CDataStream& ssKey, CDataStream& ssValue,
             bool from_master;
             ssValue >> from_master;
             pwallet->LoadPQScriptPubKeyMan().LoadSecretFromMaster(from_master);
+        } else if (strType == DBKeys::PQ_RESCAN) {
+            int32_t noticed_at;
+            ssValue >> noticed_at;
+            pwallet->LoadPQScriptPubKeyMan().LoadRescanNoticedAt(noticed_at);
         } else if (strType == DBKeys::PQ_KEYSHASH) {
             uint256 hash;
             ssValue >> hash;

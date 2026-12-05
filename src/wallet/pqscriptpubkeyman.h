@@ -6,6 +6,7 @@
 #define BITCOIN_WALLET_PQSCRIPTPUBKEYMAN_H
 
 #include <crypto/slhdsa.h>
+#include <optional.h>
 #include <script/p2mr.h>
 #include <wallet/scriptpubkeyman.h>
 
@@ -102,12 +103,27 @@ public:
      *  output of every input. Returns the number of inputs signed; failures are reported in input_errors. */
     int SignInputs(CMutableTransaction& tx, const std::vector<CTxOut>& spent_outputs, std::map<int, std::string>& input_errors) const;
 
-    //! True if a used address was seen while the wallet was locked and the pool could not be extended:
-    //! a rescan with the wallet unlocked is needed to be sure no coin is missed.
+    //! True if P2MR coins may be missing until a rescan: a used address was found (by a block or a rescan)
+    //! while the wallet was locked and the pool could not be extended, or the wallet processed blocks from
+    //! PQHeight on while locked with no unused key left in an account. Pending (in memory) until a block at or
+    //! after PQHeight is processed, then recorded ("pqrescan", with that block's height), so that it survives
+    //! a restart after the wallet's locator has moved past the block.
     bool RescanRecommended() const;
-    void ClearRescanRecommended();
-    //! The keys were created when the chain already had post-quantum blocks: coins may be waiting.
-    void SetRescanRecommended();
+    //! The block at which the need was recorded (the lowest such block), if it was recorded.
+    Optional<int> RescanNoticedAt() const;
+    //! Set the pending flag (see RescanRecommended).
+    void MarkRescanPending(const std::string& reason);
+    //! If the flag is pending, record it with `height` (the lowest recorded height is kept).
+    void RecordRescanIfPending(int height);
+    //! Called when a rescan starts with the wallet unlocked (it can derive keys as it goes): clears the
+    //! pending flag and returns a token for FinishRescan.
+    uint64_t StartRescan();
+    //! Called when a rescan that started unlocked completed successfully, without a stop height, from at or
+    //! below PQHeight, with the wallet still unlocked (the caller checks these): the record is erased if
+    //! nothing was flagged during the scan. Payments in blocks before the recorded one, to keys the locked
+    //! wallet could not derive, were missed too: that is why the scan must start at or below PQHeight.
+    void FinishRescan(uint64_t token);
+    void LoadRescanNoticedAt(int height);
 
     //! Next index that will be handed out for an account.
     uint32_t GetNextIndex(uint32_t account) const;
@@ -144,7 +160,9 @@ private:
     std::map<KeyId, slhdsa::PublicKey> m_keys GUARDED_BY(cs_pq);
     std::map<CScript, KeyId> m_scripts GUARDED_BY(cs_pq);
     uint32_t m_next[2] GUARDED_BY(cs_pq){0, 0};
-    bool m_topup_missed GUARDED_BY(cs_pq){false};
+    bool m_rescan_pending GUARDED_BY(cs_pq){false};     //!< noticed, not recorded yet
+    Optional<int> m_rescan_noticed_at GUARDED_BY(cs_pq); //!< recorded ("pqrescan")
+    uint64_t m_rescan_epoch GUARDED_BY(cs_pq){0};        //!< counts MarkRescanPending calls
     //! Commitment to the stored public keys, written whenever they were derived from the secret. It
     //! lets a locked wallet tell that the keys it hands out are the ones that were derived.
     uint256 m_loaded_keys_hash GUARDED_BY(cs_pq);

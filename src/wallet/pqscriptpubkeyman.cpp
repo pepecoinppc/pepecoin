@@ -429,11 +429,10 @@ void PQScriptPubKeyMan::MarkUnusedAddresses(const CScript& script)
             LogPrintf("ERROR: could not record that post-quantum address %u/%u was used.\n", account, index);
         }
         m_next[account] = index + 1;
-        if (!TopUp() && !m_topup_missed) {
+        if (!TopUp()) {
             // Locked: the pool cannot follow the addresses that are being found in use. Coins on
             // addresses beyond the stored keys are not seen until the wallet is unlocked and rescanned.
-            m_topup_missed = true;
-            LogPrintf("WARNING: a used post-quantum address was found while the wallet is locked, and the key pool could not be extended. Unlock the wallet and run rescanblockchain: coins on later addresses may be missing.\n");
+            MarkRescanPending("a used post-quantum address was found while the wallet is locked, and the key pool could not be extended.");
         }
     }
 }
@@ -441,19 +440,59 @@ void PQScriptPubKeyMan::MarkUnusedAddresses(const CScript& script)
 bool PQScriptPubKeyMan::RescanRecommended() const
 {
     LOCK(cs_pq);
-    return m_topup_missed;
+    return m_rescan_pending || bool(m_rescan_noticed_at);
 }
 
-void PQScriptPubKeyMan::SetRescanRecommended()
+Optional<int> PQScriptPubKeyMan::RescanNoticedAt() const
 {
     LOCK(cs_pq);
-    m_topup_missed = true;
+    return m_rescan_noticed_at;
 }
 
-void PQScriptPubKeyMan::ClearRescanRecommended()
+void PQScriptPubKeyMan::MarkRescanPending(const std::string& reason)
 {
     LOCK(cs_pq);
-    m_topup_missed = false;
+    ++m_rescan_epoch;
+    if (m_rescan_pending) return;
+    m_rescan_pending = true;
+    LogPrintf("WARNING: %s Unlock the wallet and run rescanblockchain: coins on later post-quantum addresses may be missing.\n", reason);
+}
+
+void PQScriptPubKeyMan::RecordRescanIfPending(int height)
+{
+    LOCK(cs_pq);
+    if (!m_rescan_pending) return;
+    if (!m_rescan_noticed_at || height < *m_rescan_noticed_at) {
+        if (!WalletBatch(m_storage.GetDatabase()).WritePQRescan(height)) {
+            LogPrintf("ERROR: could not record that the wallet needs a rescan (noticed at block %d).\n", height);
+            return; // stays pending: tried again at the next block
+        }
+        m_rescan_noticed_at = height;
+        LogPrintf("Post-quantum keys: recorded that a rescan is needed (noticed at block %d).\n", height);
+    }
+    m_rescan_pending = false;
+}
+
+uint64_t PQScriptPubKeyMan::StartRescan()
+{
+    LOCK(cs_pq);
+    m_rescan_pending = false;
+    return m_rescan_epoch;
+}
+
+void PQScriptPubKeyMan::FinishRescan(uint64_t token)
+{
+    LOCK(cs_pq);
+    if (token != m_rescan_epoch || m_rescan_pending || !m_rescan_noticed_at) return;
+    if (!WalletBatch(m_storage.GetDatabase()).ErasePQRescan()) return;
+    LogPrintf("Post-quantum keys: the completed rescan covers the recorded need for a rescan (noticed at block %d).\n", *m_rescan_noticed_at);
+    m_rescan_noticed_at.reset();
+}
+
+void PQScriptPubKeyMan::LoadRescanNoticedAt(int height)
+{
+    LOCK(cs_pq);
+    m_rescan_noticed_at = height;
 }
 
 bool PQScriptPubKeyMan::CanGetAddresses(bool internal) const

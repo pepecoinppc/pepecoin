@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+# Copyright (c) 2026 The Pepecoin Core developers
+# Distributed under the MIT software license, see the accompanying
+# file COPYING or http://www.opensource.org/licenses/mit-license.php.
+"""A locked wallet that cannot follow its post-quantum addresses records that it needs a rescan.
+
+A locked wallet cannot derive new post-quantum keys. When a block pays its last stored key, coins on the
+addresses after it are not seen. The need for a rescan is kept in the wallet file (it must survive a restart,
+after which the wallet's locator has moved past the block), reported at every load and by getwalletinfo, and
+cleared only by a rescan that starts at or below PQHeight, has no stop height and ends with the wallet unlocked.
+"""
+from decimal import Decimal
+
+from test_framework.test_framework import BitcoinTestFramework
+from test_framework.util import assert_equal
+
+PQ_HEIGHT = 300
+P2MR_PREFIX = "rpep1z"
+PASSPHRASE = "pass"
+
+
+class PQRescanTest(BitcoinTestFramework):
+    def set_test_params(self):
+        self.setup_clean_chain = True
+        self.num_nodes = 1
+        # Two keys ahead per account: the third payment is beyond what the locked wallet stored.
+        self.extra_args = [["-pqheight=%d" % PQ_HEIGHT, "-pqkeypool=2"]]
+
+    def skip_test_if_missing_module(self):
+        self.skip_if_no_wallet()
+
+    def info(self, wallet):
+        info = wallet.getwalletinfo()
+        return info.get("pq_rescan_needed", False), info.get("pq_rescan_from"), info.get("pq_rescan_noticed_at")
+
+    def run_test(self):
+        node = self.nodes[0]
+        miner = node.get_wallet_rpc(self.default_wallet_name)
+        node.generatetoaddress(PQ_HEIGHT + 2, miner.getnewaddress())
+
+        self.log.info("An encrypted wallet with post-quantum keys, and an unencrypted twin with the same secret")
+        node.createwallet(wallet_name="locked", passphrase=PASSPHRASE)
+        locked = node.get_wallet_rpc("locked")
+        locked.walletpassphrase(PASSPHRASE, 600)
+        locked.keypoolrefill()
+        exported = locked.exportpqsecret()
+        locked.walletlock()
+        node.createwallet(wallet_name="twin")
+        twin = node.get_wallet_rpc("twin")
+        twin.importpqsecret(exported["secret"], 0, 0, exported["fingerprint"], False)
+        addrs = [twin.getnewaddress("", "p2mr") for _ in range(4)]
+        assert all(a.startswith(P2MR_PREFIX) for a in addrs)
+        assert_equal(self.info(locked), (False, None, None))
+
+        self.log.info("A block pays the locked wallet's last stored key (index 1) and a key after it (index 3)")
+        miner.sendtoaddress(addrs[1], 1)
+        miner.sendtoaddress(addrs[3], 2)
+        noticed = node.getblockcount() + 1
+        node.generatetoaddress(1, miner.getnewaddress())
+        assert_equal(locked.getbalance(), Decimal("1"))
+        assert_equal(self.info(locked), (True, PQ_HEIGHT, noticed))
+
+        self.log.info("The need for a rescan survives a restart and is reported when the wallet loads")
+        self.restart_node(0)
+        res = node.loadwallet("locked")
+        assert "may be missing" in res["warning"], res
+        assert "rescanblockchain %d" % PQ_HEIGHT in res["warning"], res
+        locked = node.get_wallet_rpc("locked")
+        assert_equal(self.info(locked), (True, PQ_HEIGHT, noticed))
+        assert_equal(locked.getbalance(), Decimal("1"))
+
+        self.log.info("A rescan while locked does not clear it")
+        locked.rescanblockchain(0)
+        # The locked rescan meets block PQHeight with no unused receive key left (the counter is past the
+        # stored keys), so the lowest block where it was noticed is now PQHeight.
+        noticed = PQ_HEIGHT
+        assert_equal(self.info(locked), (True, PQ_HEIGHT, noticed))
+
+        self.log.info("Unlocked, a rescan that starts after PQHeight or has a stop height does not clear it")
+        locked.walletpassphrase(PASSPHRASE, 600)
+        locked.rescanblockchain(PQ_HEIGHT + 1)
+        assert_equal(self.info(locked), (True, PQ_HEIGHT, noticed))
+        locked.rescanblockchain(0, node.getblockcount())
+        assert_equal(self.info(locked), (True, PQ_HEIGHT, noticed))
+        assert_equal(locked.getbalance(), Decimal("3"))  # the keys were topped up: index 3 is seen now
+
+        self.log.info("A complete unlocked rescan from PQHeight clears it, also after a restart")
+        locked.rescanblockchain(PQ_HEIGHT)
+        assert_equal(self.info(locked), (False, None, None))
+        self.restart_node(0)
+        res = node.loadwallet("locked")
+        assert "may be missing" not in res["warning"], res
+        locked = node.get_wallet_rpc("locked")
+        assert_equal(self.info(locked), (False, None, None))
+        assert_equal(locked.getbalance(), Decimal("3"))
+
+
+if __name__ == '__main__':
+    PQRescanTest().main()

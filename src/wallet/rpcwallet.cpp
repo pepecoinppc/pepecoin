@@ -2516,7 +2516,9 @@ static RPCHelpMan getwalletinfo()
                             {RPCResult::Type::NUM, "progress", "scanning progress percentage [0.0, 1.0]"},
                         }},
                         {RPCResult::Type::BOOL, "descriptors", "whether this wallet uses descriptors for scriptPubKey management"},
-                        {RPCResult::Type::BOOL, "pq_rescan_needed", /* optional */ true, "(only present when true) used post-quantum addresses were found while the wallet was locked and its key pool could not be extended: unlock the wallet and run rescanblockchain, or coins on later addresses may be missing"},
+                        {RPCResult::Type::BOOL, "pq_rescan_needed", /* optional */ true, "(only present when true) P2MR coins of this wallet may be missing: it processed blocks from PQHeight on while locked and found a used post-quantum address at the end of its key pool, or had no unused key left. Stored in the wallet until a rescan from pq_rescan_from (PQHeight) or earlier, without a stop height, completes with the wallet unlocked. Unlock the wallet and run rescanblockchain pq_rescan_from"},
+                        {RPCResult::Type::NUM, "pq_rescan_from", /* optional */ true, "(only present with pq_rescan_needed) the block height to rescan from (PQHeight)"},
+                        {RPCResult::Type::NUM, "pq_rescan_noticed_at", /* optional */ true, "(only present with pq_rescan_needed, once recorded) the block at which the locked wallet noticed it"},
                         {RPCResult::Type::BOOL, "pq_keys", "whether this wallet holds post-quantum (P2MR) keys. They come from a random secret and are NOT recoverable from the wallet's HD seed or from an older backup: back up the wallet file again after they are created, or keep the output of exportpqsecret"},
                         {RPCResult::Type::STR, "pq_secret_warning", /* optional */ true, "(only for post-quantum keys that a test build derived from the HD master key) why they are not safe, and what to do"},
                     }},
@@ -2582,7 +2584,11 @@ static RPCHelpMan getwalletinfo()
     obj.pushKV("descriptors", pwallet->IsWalletFlagSet(WALLET_FLAG_DESCRIPTORS));
     obj.pushKV("pq_keys", pwallet->IsWalletFlagSet(WALLET_FLAG_PQ_KEYS));
     if (const PQScriptPubKeyMan* pq = pwallet->GetPQScriptPubKeyMan()) {
-        if (pq->RescanRecommended()) obj.pushKV("pq_rescan_needed", true);
+        if (pq->RescanRecommended()) {
+            obj.pushKV("pq_rescan_needed", true);
+            obj.pushKV("pq_rescan_from", Params().GetConsensus().PQHeight);
+            if (const Optional<int> noticed = pq->RescanNoticedAt()) obj.pushKV("pq_rescan_noticed_at", *noticed);
+        }
         if (pq->SecretFromMaster()) obj.pushKV("pq_secret_warning", CWallet::PQSecretFromMasterWarning().original);
     }
     return obj;

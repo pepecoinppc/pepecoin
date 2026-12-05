@@ -1276,6 +1276,13 @@ public:
     bool PreparePQKeys(unsigned int size, std::string& error);
     //! Warning for a wallet whose post-quantum secret an earlier test build derived from the HD master key.
     static bilingual_str PQSecretFromMasterWarning();
+    //! After the wallet processed block `height` (connected or rescanned): from PQHeight on, a locked wallet
+    //! that has post-quantum keys but no unused one left in an account cannot see coins on its next addresses;
+    //! and a need for a rescan noticed in this block is recorded, so that it survives the wallet's locator
+    //! moving past it.
+    void NotePQBlockProcessed(int height) EXCLUSIVE_LOCKS_REQUIRED(cs_wallet);
+    //! The warning for a wallet that needs a rescan (pq_rescan_needed).
+    bilingual_str PQRescanWarning() const EXCLUSIVE_LOCKS_REQUIRED(cs_wallet);
     //! The secret of the post-quantum keys, for a backup outside the wallet file. Needs an unlocked wallet.
     bool ExportPQSecret(CKeyingMaterial& secret, uint32_t& next_receive, uint32_t& next_change, std::string& error);
     //! Set up the post-quantum keys from an exported secret. Only for a wallet that has none.

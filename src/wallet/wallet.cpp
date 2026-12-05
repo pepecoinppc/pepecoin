@@ -1239,6 +1239,7 @@ void CWallet::blockConnected(const CBlock& block, int height)
         SyncTransaction(block.vtx[index], {CWalletTx::Status::CONFIRMED, height, block_hash, (int)index});
         transactionRemovedFromMempool(block.vtx[index], MemPoolRemovalReason::BLOCK, 0 /* mempool_sequence */);
     }
+    NotePQBlockProcessed(height);
     AbandonTransactionsInvalidAfterPQStage(height + 1);
 }
 
@@ -1821,10 +1822,19 @@ CWallet::ScanResult CWallet::ScanForWalletTransactions(const uint256& start_bloc
     WalletLogPrintf("Rescan started from block %s...\n", start_block.ToString());
 
     fAbortRescan = false;
-    // A rescan with the wallet unlocked can extend the post-quantum key pool as it finds used addresses.
-    // If it is (or becomes) locked, the key manager records that again.
-    if (PQScriptPubKeyMan* pq = WITH_LOCK(cs_wallet, return GetPQScriptPubKeyMan())) {
-        if (!IsLocked()) pq->ClearRescanRecommended();
+    // A rescan with the wallet unlocked can extend the post-quantum key pool as it finds used addresses. It
+    // resolves a gap left while the wallet was locked if it completes, has no stop height, starts at or below
+    // PQHeight, ends with the wallet still unlocked, and nothing is flagged again during it (a wallet locked
+    // again during the scan flags it again). The pool is topped up first: an earlier locked scan may have
+    // moved the address counters past the stored keys.
+    Optional<uint64_t> pq_rescan_token;
+    {
+        LOCK(cs_wallet);
+        PQScriptPubKeyMan* pq = GetPQScriptPubKeyMan();
+        if (pq && pq->IsSetUp() && !IsLocked()) {
+            if (!pq->TopUp()) WalletLogPrintf("Post-quantum keys: could not extend the key pool before the rescan.\n");
+            pq_rescan_token = pq->StartRescan();
+        }
     }
     ShowProgress(strprintf("%s " + _("Rescanning...").translated, GetDisplayName()), 0); // show rescan progress in GUI as dialog or on splashscreen, if -rescan on startup
     uint256 tip_hash = WITH_LOCK(cs_wallet, return GetLastBlockHash());
@@ -1867,6 +1877,7 @@ CWallet::ScanResult CWallet::ScanForWalletTransactions(const uint256& start_bloc
             for (size_t posInBlock = 0; posInBlock < block.vtx.size(); ++posInBlock) {
                 SyncTransaction(block.vtx[posInBlock], {CWalletTx::Status::CONFIRMED, block_height, block_hash, (int)posInBlock}, fUpdate);
             }
+            NotePQBlockProcessed(block_height);
             // scan succeeded, record block as most recent successfully scanned
             result.last_scanned_block = block_hash;
             result.last_scanned_height = block_height;
@@ -1909,6 +1920,11 @@ CWallet::ScanResult CWallet::ScanForWalletTransactions(const uint256& start_bloc
         result.status = ScanResult::USER_ABORT;
     } else {
         WalletLogPrintf("Rescan completed in %15dms\n", GetTimeMillis() - start_time);
+        if (pq_rescan_token && result.status == ScanResult::SUCCESS && !max_height && start_height <= Params().GetConsensus().PQHeight) {
+            LOCK(cs_wallet);
+            PQScriptPubKeyMan* pq = GetPQScriptPubKeyMan();
+            if (pq && !IsLocked()) pq->FinishRescan(*pq_rescan_token);
+        }
     }
     return result;
 }
@@ -3622,6 +3638,30 @@ bilingual_str CWallet::PQSecretFromMasterWarning()
     return _("The post-quantum keys of this wallet were derived from its HD master key by a test build. They are not safe against a quantum attacker, because the master public key is stored in clear. Move the post-quantum coins to an address of a new wallet.");
 }
 
+void CWallet::NotePQBlockProcessed(int height)
+{
+    AssertLockHeld(cs_wallet);
+    if (height < Params().GetConsensus().PQHeight) return; // no P2MR coin can be older
+    PQScriptPubKeyMan* pq = GetPQScriptPubKeyMan();
+    if (!pq || !pq->IsSetUp()) return;
+    if (IsLocked() && (!pq->CanGetAddresses(false) || !pq->CanGetAddresses(true))) {
+        pq->MarkRescanPending(strprintf("the wallet is locked and has no post-quantum key left ahead to recognise payments in block %d.", height));
+    }
+    pq->RecordRescanIfPending(height);
+}
+
+bilingual_str CWallet::PQRescanWarning() const
+{
+    AssertLockHeld(cs_wallet);
+    const PQScriptPubKeyMan* pq = GetPQScriptPubKeyMan();
+    Optional<int> noticed;
+    if (pq) noticed = pq->RescanNoticedAt();
+    const int pq_height = Params().GetConsensus().PQHeight;
+    // The rescan must start at or below PQHeight; the block where it was noticed is only reported.
+    return strprintf(_("P2MR coins of this wallet may be missing: it processed blocks while locked (first noticed at block %d) and could not derive the post-quantum keys it needed. Unlock the wallet and run rescanblockchain %d."),
+                     noticed ? *noticed : pq_height, pq_height);
+}
+
 bool CWallet::IsPQActive() const
 {
     AssertLockHeld(cs_wallet);
@@ -4598,6 +4638,13 @@ std::shared_ptr<CWallet> CWallet::Create(interfaces::Chain& chain, const std::st
         walletInstance->AbandonTransactionsInvalidAfterPQStage(*tip_height + 1, /* at_load */ true);
     }
 
+    // A recorded need for a rescan is reported at every load (after the load's own scan) until a rescan clears it.
+    if (WITH_LOCK(walletInstance->cs_wallet, const PQScriptPubKeyMan* pq = walletInstance->GetPQScriptPubKeyMan(); return pq && pq->RescanRecommended())) {
+        const bilingual_str warning{WITH_LOCK(walletInstance->cs_wallet, return walletInstance->PQRescanWarning())};
+        walletInstance->WalletLogPrintf("WARNING: %s\n", warning.original);
+        warnings.push_back(warning);
+    }
+
     {
         LOCK(cs_wallets);
         for (auto& load_wallet : g_load_wallet_fns) {
@@ -4801,6 +4848,9 @@ bool CWallet::Unlock(const CKeyingMaterial& vMasterKeyIn, bool accept_no_keys)
             }
         }
         vMasterKey = vMasterKeyIn;
+        // Unlocked: the post-quantum key pool can follow the addresses found in use while it was locked.
+        // Coins on addresses past the old pool still need the rescan that pq_rescan_needed asks for.
+        if (PQScriptPubKeyMan* pq = GetPQScriptPubKeyMan(); pq && pq->IsSetUp()) pq->TopUp();
     }
     NotifyStatusChanged(this);
     return true;
