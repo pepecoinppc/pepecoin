@@ -239,7 +239,7 @@ static RPCHelpMan getnewaddress()
                 "so payments received with the address will be associated with 'label'.\n",
                 {
                     {"label", RPCArg::Type::STR, /* default */ "\"\"", "The label name for the address to be linked to. It can also be set to the empty string \"\" to represent the default label. The label does not need to exist, it will be created if there is no label by the given name."},
-                    {"address_type", RPCArg::Type::STR, /* default */ "set by -addresstype", "The address type to use. Options are \"legacy\", \"p2sh-segwit\", and \"bech32\"."},
+                    {"address_type", RPCArg::Type::STR, /* default */ "set by -addresstype", "The address type to use. Options are \"legacy\", \"p2sh-segwit\", \"bech32\" and \"p2mr\" (post-quantum, refused before the post-quantum upgrade is active). From the upgrade on, every new address is post-quantum (P2MR), whatever the type."},
                 },
                 RPCResult{
                     RPCResult::Type::STR, "address", "The new pepecoin address"
@@ -307,7 +307,7 @@ static RPCHelpMan getrawchangeaddress()
                 "\nReturns a new Pepecoin address, for receiving change.\n"
                 "This is for use with raw transactions, NOT normal use.\n",
                 {
-                    {"address_type", RPCArg::Type::STR, /* default */ "set by -changetype", "The address type to use. Options are \"legacy\", \"p2sh-segwit\", and \"bech32\"."},
+                    {"address_type", RPCArg::Type::STR, /* default */ "set by -changetype", "The address type to use. Options are \"legacy\", \"p2sh-segwit\", \"bech32\" and \"p2mr\" (post-quantum, refused before the post-quantum upgrade is active). From the upgrade on, every new change address is post-quantum (P2MR), whatever the type."},
                 },
                 RPCResult{
                     RPCResult::Type::STR, "address", "The address"
@@ -333,7 +333,11 @@ static RPCHelpMan getrawchangeaddress()
     }
 
     OutputType output_type = pwallet->m_default_change_type.get_value_or(pwallet->m_default_address_type);
-    if (!request.params[0].isNull()) {
+    if (!request.params[0].isNull() && request.params[0].get_str() == "p2mr") {
+        if (!pwallet->IsPQActive()) {
+            throw JSONRPCError(RPC_WALLET_ERROR, _("Post-quantum (P2MR) addresses are not available before the post-quantum upgrade activates: until then anyone could spend coins sent to one.").translated);
+        }
+    } else if (!request.params[0].isNull()) {
         if (!ParseOutputType(request.params[0].get_str(), output_type)) {
             throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY, strprintf("Unknown address type '%s'", request.params[0].get_str()));
         }
@@ -2423,11 +2427,11 @@ static RPCHelpMan getbalances()
                     {RPCResult::Type::STR_AMOUNT, "untrusted_pending", "untrusted pending balance (outputs created by others that are in the mempool)"},
                     {RPCResult::Type::STR_AMOUNT, "immature", "balance from immature coinbase outputs"},
                     {RPCResult::Type::STR_AMOUNT, "used", "(only present if avoid_reuse is set) balance from coins sent to addresses that were previously spent from (potentially privacy violating)"},
-                    {RPCResult::Type::STR_AMOUNT, "classical", "(only present once the post-quantum upgrade is active) confirmed coins in classical (not P2MR) addresses that can still be spent. They are part of the balances above and must be moved to post-quantum addresses before the switch-off, or they are frozen"},
-                    {RPCResult::Type::STR_AMOUNT, "classical_immature", "(only present once the post-quantum upgrade is active) the part of classical that is newly mined and can be moved only once it matures"},
-                    {RPCResult::Type::STR_AMOUNT, "frozen", "(only present once the post-quantum upgrade is active) coins in classical addresses after the switch-off. They cannot be spent under the current rules and are in none of the other balances. Their keys are still in this wallet: keep it"},
-                    {RPCResult::Type::NUM, "classical_switchoff_height", "(only present once the post-quantum upgrade is active and a switch-off is scheduled) the first block that no longer accepts classical signatures"},
-                    {RPCResult::Type::NUM, "classical_blocks_left", "(only present with classical_switchoff_height) blocks that can still include a spend of classical coins"},
+                    {RPCResult::Type::STR_AMOUNT, "classical", /* optional */ true, "(only present once the post-quantum upgrade is active) confirmed coins in classical (not P2MR) addresses that can still be spent. They are part of the balances above and must be moved to post-quantum addresses before the switch-off, or they are frozen"},
+                    {RPCResult::Type::STR_AMOUNT, "classical_immature", /* optional */ true, "(only present once the post-quantum upgrade is active) the part of classical that is newly mined and can be moved only once it matures"},
+                    {RPCResult::Type::STR_AMOUNT, "frozen", /* optional */ true, "(only present once the post-quantum upgrade is active) coins in classical addresses after the switch-off. They cannot be spent under the current rules and are in none of the other balances. Their keys are still in this wallet: keep it"},
+                    {RPCResult::Type::NUM, "classical_switchoff_height", /* optional */ true, "(only present once the post-quantum upgrade is active and a switch-off is scheduled) the first block that no longer accepts classical signatures"},
+                    {RPCResult::Type::NUM, "classical_blocks_left", /* optional */ true, "(only present with classical_switchoff_height) blocks that can still include a spend of classical coins"},
                 }},
                 {RPCResult::Type::OBJ, "watchonly", "watchonly balances (not present if wallet does not watch anything)",
                 {

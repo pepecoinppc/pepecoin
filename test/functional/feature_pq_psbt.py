@@ -66,8 +66,9 @@ class PQPSBTTest(BitcoinTestFramework):
         self.log.info("Signing can be declined, and only SIGHASH ALL exists for a post-quantum input")
         u = self.p2mr_utxo(node, funding[1])
         psbt = node.createpsbt([{"txid": u["txid"], "vout": u["vout"]}], [{pq: Decimal("10") - FEE}])
-        assert not node.walletprocesspsbt(psbt, False)["complete"]
-        assert not node.walletprocesspsbt(psbt, True, "SINGLE")["complete"]
+        for declined in (node.walletprocesspsbt(psbt, False), node.walletprocesspsbt(psbt, True, "SINGLE")):
+            assert not declined["complete"]
+            assert "final_scriptwitness" not in node.decodepsbt(declined["psbt"])["inputs"][0]
         processed = node.walletprocesspsbt(psbt)
         assert processed["complete"]
         self.finalize_and_send(node, processed["psbt"], [0])
@@ -107,10 +108,9 @@ class PQPSBTTest(BitcoinTestFramework):
         coin = next(x for x in node.listunspent() if x["address"].startswith(P2MR_PREFIX))
         psbt = node.createpsbt([{"txid": coin["txid"], "vout": coin["vout"]}], [{pq: coin["amount"] - FEE}])
         node.encryptwallet("pass")
-        try:
-            assert not node.walletprocesspsbt(psbt)["complete"]
-        except Exception as e:
-            assert "passphrase" in str(e), e
+        locked = node.walletprocesspsbt(psbt)
+        assert not locked["complete"]
+        assert "final_scriptwitness" not in node.decodepsbt(locked["psbt"])["inputs"][0]
         node.walletpassphrase("pass", 600)
         processed = node.walletprocesspsbt(psbt)
         assert processed["complete"]
