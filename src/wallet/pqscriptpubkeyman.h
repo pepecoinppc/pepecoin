@@ -127,6 +127,9 @@ public:
     void FinishRescan(uint64_t token);
     void LoadRescanNoticedAt(int height);
 
+    //! True if the script is one of this manager's addresses and was handed out (or seen in use): its index
+    //! is below the account's next index. A key of the pool that was not handed out yet gives false.
+    bool IsHandedOut(const CScript& script) const;
     //! Next index that will be handed out for an account.
     uint32_t GetNextIndex(uint32_t account) const;
 

@@ -498,6 +498,13 @@ void PQScriptPubKeyMan::LoadRescanNoticedAt(int height)
     m_rescan_noticed_at = height;
 }
 
+bool PQScriptPubKeyMan::IsHandedOut(const CScript& script) const
+{
+    LOCK(cs_pq);
+    const auto it = m_scripts.find(script);
+    return it != m_scripts.end() && it->second.second < m_next[it->second.first];
+}
+
 bool PQScriptPubKeyMan::CanGetAddresses(bool internal) const
 {
     LOCK(cs_pq);

@@ -1087,16 +1087,21 @@ static UniValue submitauxblock(const JSONRPCRequest& request)
     return AuxRPCSubmit(request, false);
 }
 #ifdef ENABLE_WALLET
-// The post-quantum payout script of each wallet's getauxblock templates, by wallet name. A keypool key that
-// was reserved for a template can be returned, a post-quantum address cannot: it is used up when it is
-// handed out. So one address is kept until a block that pays it is accepted, instead of a new one for every
-// call. Lock order: cs_auxrpc_pq -> wallet lock.
+// The post-quantum payout script of each wallet's getauxblock templates. A keypool key that was reserved
+// for a template can be returned, a post-quantum address cannot: it is used up when it is handed out. So one
+// address is kept until a block that pays it is accepted, instead of a new one for every call.
+// Lock order: cs_auxrpc_pq -> wallet lock.
+struct AuxPQPayout {
+    //! The wallet instance the address was handed out by. A wallet unloaded and loaded again (or another
+    //! file loaded under the same name, such as a restored backup) starts afresh: its records may not
+    //! show the address as handed out, and it would hand the same address out again.
+    std::weak_ptr<CWallet> wallet;
+    CScript script;
+    bool paid{false};   //!< paid by an accepted block: a new address is wanted
+    bool warned{false}; //!< the reuse of a paid address was logged
+};
 static Mutex cs_auxrpc_pq;
-static std::map<std::string, CScript> auxrpc_pq_payouts GUARDED_BY(cs_auxrpc_pq);
-//! Wallets whose current payout address was paid by an accepted block (a new one is wanted).
-static std::set<std::string> auxrpc_pq_paid GUARDED_BY(cs_auxrpc_pq);
-//! Wallets for which the reuse of a paid address was already logged.
-static std::set<std::string> auxrpc_pq_warned GUARDED_BY(cs_auxrpc_pq);
+static std::map<std::string, AuxPQPayout> auxrpc_pq_payouts GUARDED_BY(cs_auxrpc_pq);
 #endif
 
 static UniValue getauxblock(const JSONRPCRequest& request)
@@ -1116,32 +1121,33 @@ static UniValue getauxblock(const JSONRPCRequest& request)
                 LOCK(cs_auxrpc_pq);
                 LOCK(wallet->cs_wallet);
                 auto it = auxrpc_pq_payouts.find(wallet->GetName());
-                // Never a script of the wrong kind, and never one of another wallet that was loaded
-                // under the same name before.
-                // (Owned by this wallet's post-quantum keys: watching the script is not enough.)
+                // Only a P2MR address that this wallet instance handed out: not one of another wallet, or
+                // of an earlier load, under the same name, and not a key of the pool that this wallet's
+                // records do not show as handed out (it would be handed out again to someone else).
                 const PQScriptPubKeyMan* pq_man = wallet->GetPQScriptPubKeyMan();
-                if (it != auxrpc_pq_payouts.end() && (!it->second.IsPayToMerkleRoot() || !pq_man || pq_man->IsMine(it->second) == ISMINE_NO)) {
+                if (it != auxrpc_pq_payouts.end() && (it->second.wallet.lock() != wallet || !it->second.script.IsPayToMerkleRoot() || !pq_man || !pq_man->IsHandedOut(it->second.script))) {
                     auxrpc_pq_payouts.erase(it);
                     it = auxrpc_pq_payouts.end();
                 }
-                const bool paid = auxrpc_pq_paid.count(wallet->GetName()) > 0;
-                if (it == auxrpc_pq_payouts.end() || paid) {
+                if (it == auxrpc_pq_payouts.end() || it->second.paid) {
                     CTxDestination destination;
                     std::string error;
                     if (wallet->GetNewPQDestination("", destination, error)) {
-                        auxrpc_pq_payouts[wallet->GetName()] = GetScriptForDestination(destination);
-                        auxrpc_pq_paid.erase(wallet->GetName());
+                        AuxPQPayout& entry = auxrpc_pq_payouts[wallet->GetName()];
+                        entry = AuxPQPayout{};
+                        entry.wallet = wallet;
+                        entry.script = GetScriptForDestination(destination);
                         it = auxrpc_pq_payouts.find(wallet->GetName());
                     } else if (it == auxrpc_pq_payouts.end()) {
                         throw JSONRPCError(RPC_WALLET_KEYPOOL_RAN_OUT, error + " Mining to this wallet needs post-quantum keys: unlock it and call keypoolrefill.");
-                    } else if (!auxrpc_pq_warned.count(wallet->GetName())) {
+                    } else if (!it->second.warned) {
                         // No new address (the wallet is locked and its pool is used up). Paying the last
                         // address again is safe for a stateless hash-based key and keeps the pool mining.
-                        auxrpc_pq_warned.insert(wallet->GetName());
+                        it->second.warned = true;
                         LogPrintf("WARNING: getauxblock is reusing the last post-quantum payout address of wallet \"%s\": %s Unlock the wallet and call keypoolrefill.\n", wallet->GetName(), error);
                     }
                 }
-                payout = it->second;
+                payout = it->second.script;
             }
             return AuxRPCCreate(request, payout);
         }
@@ -1150,7 +1156,8 @@ static UniValue getauxblock(const JSONRPCRequest& request)
         if (accepted) {
             // The address was paid: the next template gets a new one, if the wallet can provide it.
             LOCK(cs_auxrpc_pq);
-            auxrpc_pq_paid.insert(wallet->GetName());
+            const auto it = auxrpc_pq_payouts.find(wallet->GetName());
+            if (it != auxrpc_pq_payouts.end() && it->second.wallet.lock() == wallet) it->second.paid = true;
         }
         return result;
     }

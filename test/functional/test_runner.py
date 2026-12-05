@@ -118,6 +118,8 @@ BASE_SCRIPTS = [
     'feature_pq_pepecoin_policy.py',
     'feature_pq_rescan.py',
     'feature_pq_rescan.py --descriptors',
+    'feature_pq_getauxblock.py',
+    'feature_pq_getauxblock.py --descriptors',
     # Scripts that are run by default.
     # Longest test should go first, to favor running tests in parallel
     'wallet_hd.py',
