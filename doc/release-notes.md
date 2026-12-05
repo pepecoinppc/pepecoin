@@ -55,4 +55,14 @@ do, is in [post-quantum.md](post-quantum.md).
   version 2 output is not relayed or mined; this applies on mainnet and
   testnet too, where it is the only relay change.
 
+Public post-quantum test network
+--------------------------------
+
+`-chain=pepetestpq` is a public test network with the whole schedule fixed in
+its chain parameters: activation at block 300, Phase A at 400 and the
+switch-off at 2080. It uses its own message start, ports (P2P 44984, RPC
+44985) and data directory, and cannot connect to any other network. It has no
+seed nodes yet; connect with `-addnode` or `-connect`. See the "Public test
+network" section of [post-quantum.md](post-quantum.md).
+
 This series adds no MimbleWimble extension block (MWEB).
