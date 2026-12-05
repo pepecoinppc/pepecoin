@@ -167,7 +167,10 @@ rebroadcast, or a restart, resubmits them later.
   (10000).
 - **A locked wallet can fall behind its own addresses.** It cannot derive new
   post-quantum keys, so when a block pays its last stored key, coins on the
-  addresses after it are not seen. The wallet records this in its file:
+  addresses after it are not seen. Because it cannot extend its pool, it
+  records a need for a rescan whenever a block pays a post-quantum address
+  it had not handed out, even one well inside a pool filled with
+  `keypoolrefill` (a cautious warning). The wallet records this in its file:
   `getwalletinfo` reports `pq_rescan_needed: true`, `pq_rescan_from` (the
   activation height) and `pq_rescan_noticed_at` (the lowest block where it was
   noticed), and the wallet warns every time it is loaded. Unlock it and run
