@@ -681,7 +681,7 @@ bool PQScriptPubKeyMan::CheckCanEncrypt(std::string& error)
     if (m_secret.empty()) return true;
     WalletBatch batch(m_storage.GetDatabase());
     if (!VerifyUnissuedKeys(m_secret, batch)) {
-        error = "the post-quantum secret does not match its check key: the wallet file may be damaged";
+        error = "the post-quantum keys could not be checked against the secret (the secret does not match its check key, or a repaired key could not be written): the wallet file may be damaged";
         return false;
     }
     return true;

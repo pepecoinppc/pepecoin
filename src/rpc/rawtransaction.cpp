@@ -704,6 +704,8 @@ static RPCHelpMan combinerawtransaction()
     // Use CTransaction for the constant parts of the
     // transaction to avoid rehashing.
     const CTransaction txConst(mergedTx);
+    // A P2MR witness is chosen by the rules of the next block (after the switch-off only post-quantum leaves).
+    const unsigned int next_block_flags = NextBlockPQScriptFlags();
     // Sign what we can:
     for (unsigned int i = 0; i < mergedTx.vin.size(); i++) {
         CTxIn& txin = mergedTx.vin[i];
@@ -726,7 +728,7 @@ static RPCHelpMan combinerawtransaction()
                 txdata.Init(candidate, std::vector<CTxOut>{spent_outputs});
                 const MutableTransactionSignatureChecker checker(&candidate, i, coin.out.nValue, txdata);
                 if (VerifyScript(candidate.vin[i].scriptSig, coin.out.scriptPubKey, &candidate.vin[i].scriptWitness,
-                                 STANDARD_SCRIPT_VERIFY_FLAGS | SCRIPT_VERIFY_P2MR, checker)) {
+                                 STANDARD_SCRIPT_VERIFY_FLAGS | SCRIPT_VERIFY_P2MR | next_block_flags, checker)) {
                     txin.scriptWitness = txv.vin[i].scriptWitness;
                     found = true;
                     break;

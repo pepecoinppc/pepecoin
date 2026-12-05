@@ -572,9 +572,9 @@ bool VerifySignedInputs(const CMutableTransaction& mtx, const std::map<COutPoint
         } else {
             if (is_p2mr) {
                 input_errors[i] = mtx.vin[i].scriptWitness.IsNull() ? PQ_INPUT_NOT_SIGNED : ScriptErrorString(serror);
-            } else if (!input_errors.count(i)) {
-                // Keep the classical signer's more specific message (for example a missing multisig signature);
-                // a classical input it found complete fails here only under the post-quantum rules.
+            } else if (!input_errors.count(i) || serror == SCRIPT_ERR_EC_DISABLED) {
+                // Keep the classical signer's more specific message (for example a missing multisig signature),
+                // unless the input cannot be spent at all any more (the switch-off).
                 input_errors[i] = ScriptErrorString(serror);
             }
             complete = false;

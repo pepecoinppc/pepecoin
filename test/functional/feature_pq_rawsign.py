@@ -114,6 +114,9 @@ class PQRawSignTest(BitcoinTestFramework):
         assert_equal(before["complete"], False)
         assert_equal(len(before["errors"]), 1)
         assert_equal(node.testmempoolaccept([before["hex"]])[0]["allowed"], False)
+        wrong_key = node.signrawtransactionwithkey(raw, [keys[0]], [classical[1]])
+        assert_equal(wrong_key["complete"], False)
+        assert "missing key" not in wrong_key["errors"][0]["error"], wrong_key  # it cannot be spent at all
         last = node.getblockhash(EC_OFF - 1)
         node.invalidateblock(last)  # the next block is EC_OFF - 1 again
         assert_equal(node.signrawtransactionwithkey(raw, [keys[1]], [classical[1]])["complete"], True)

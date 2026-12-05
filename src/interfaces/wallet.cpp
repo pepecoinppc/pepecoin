@@ -460,6 +460,11 @@ public:
         const PQScriptPubKeyMan* pq = m_wallet->GetPQScriptPubKeyMan();
         return pq && pq->HasIssuedAddresses();
     }
+    std::string pqEncryptBlocker() override
+    {
+        std::string error;
+        return m_wallet->CheckPQCanEncrypt(error) ? std::string{} : error;
+    }
     int pqEncryptOutcome() override
     {
         LOCK(m_wallet->cs_wallet);

@@ -264,6 +264,9 @@ public:
     //! What the last encryption did with the post-quantum keys: 0 none, 1 replaced, 2 kept, 3 replacement failed.
     virtual int pqEncryptOutcome() = 0;
 
+    //! Why the post-quantum records stop the wallet from being encrypted (empty if they do not).
+    virtual std::string pqEncryptBlocker() = 0;
+
     //! Return whether the post-quantum upgrade is active: new addresses are P2MR.
     virtual bool isPQActive() = 0;
 

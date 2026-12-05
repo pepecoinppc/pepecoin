@@ -3506,14 +3506,16 @@ DBErrors CWallet::LoadWallet(bool& fFirstRunRet)
         assert(m_internal_spk_managers.empty());
     }
 
+    // A wallet with post-quantum records carries the flag that makes software without them refuse it. A
+    // salvaged file keeps the records but not the flags: set it again (also when other records had errors).
+    if (nLoadWalletRet == DBErrors::LOAD_OK || nLoadWalletRet == DBErrors::NONCRITICAL_ERROR) {
+        if (const PQScriptPubKeyMan* pq = GetPQScriptPubKeyMan(); pq && pq->HasAnyState() && !IsWalletFlagSet(WALLET_FLAG_PQ_KEYS)) {
+            SetWalletFlag(WALLET_FLAG_PQ_KEYS);
+        }
+    }
+
     if (nLoadWalletRet != DBErrors::LOAD_OK)
         return nLoadWalletRet;
-
-    // A wallet with post-quantum records carries the flag that makes software without them refuse it. A
-    // salvaged file keeps the records but not the flags: set it again.
-    if (const PQScriptPubKeyMan* pq = GetPQScriptPubKeyMan(); pq && pq->HasAnyState() && !IsWalletFlagSet(WALLET_FLAG_PQ_KEYS)) {
-        SetWalletFlag(WALLET_FLAG_PQ_KEYS);
-    }
 
     return DBErrors::LOAD_OK;
 }

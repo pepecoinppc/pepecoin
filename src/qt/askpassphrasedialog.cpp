@@ -164,8 +164,10 @@ void AskPassphraseDialog::accept()
                     }
                     else
                     {
+                        const std::string pq_blocker = model->wallet().pqEncryptBlocker();
                         QMessageBox::critical(this, tr("Wallet encryption failed"),
-                                             tr("Wallet encryption failed due to an internal error. Your wallet was not encrypted."));
+                                             pq_blocker.empty() ? tr("Wallet encryption failed due to an internal error. Your wallet was not encrypted.")
+                                                                : tr("Wallet encryption failed: %1. Your wallet was not encrypted; restore it from a backup or move its coins to a new wallet.").arg(QString::fromStdString(pq_blocker)));
                     }
                 }
                 QDialog::accept(); // Success
