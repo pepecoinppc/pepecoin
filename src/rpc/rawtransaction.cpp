@@ -4,6 +4,7 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include <chain.h>
+#include <chainparams.h>
 #include <coins.h>
 #include <consensus/validation.h>
 #include <core_io.h>
@@ -65,6 +66,18 @@ static void TxToJSON(const CTransaction& tx, const uint256 hashBlock, UniValue& 
                 entry.pushKV("confirmations", 0);
         }
     }
+}
+
+/** The post-quantum script flags of the next block (0 before activation). */
+static unsigned int NextBlockPQScriptFlags()
+{
+    LOCK(cs_main);
+    const Consensus::Params& params = Params().GetConsensus();
+    const int height = ::ChainActive().Height() + 1;
+    unsigned int flags = 0;
+    if (params.IsPQActive(height)) flags |= SCRIPT_VERIFY_P2MR;
+    if (params.IsPQECOff(height)) flags |= SCRIPT_VERIFY_NO_EC;
+    return flags;
 }
 
 static RPCHelpMan getrawtransaction()
@@ -698,6 +711,17 @@ static RPCHelpMan combinerawtransaction()
         if (coin.IsSpent()) {
             throw JSONRPCError(RPC_VERIFY_ERROR, "Input not found or already spent");
         }
+        if (coin.out.scriptPubKey.IsPayToMerkleRoot()) {
+            // A post-quantum (P2MR) witness cannot be merged or rebuilt from its parts (the classical signer
+            // would clear it): keep the first one any of the transactions carries.
+            for (const CMutableTransaction& txv : txVariants) {
+                if (txv.vin.size() > i && !txv.vin[i].scriptWitness.IsNull()) {
+                    txin.scriptWitness = txv.vin[i].scriptWitness;
+                    break;
+                }
+            }
+            continue;
+        }
         SignatureData sigdata;
 
         // ... and merge in other signatures:
@@ -808,7 +832,7 @@ static RPCHelpMan signrawtransactionwithkey()
     ParsePrevouts(request.params[2], &keystore, coins);
 
     UniValue result(UniValue::VOBJ);
-    SignTransaction(mtx, &keystore, coins, request.params[3], result);
+    SignTransaction(mtx, &keystore, coins, request.params[3], result, NextBlockPQScriptFlags());
     return result;
 },
     };

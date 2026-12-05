@@ -275,7 +275,7 @@ void ParsePrevouts(const UniValue& prevTxsUnival, FillableSigningProvider* keyst
     }
 }
 
-void SignTransaction(CMutableTransaction& mtx, const SigningProvider* keystore, const std::map<COutPoint, Coin>& coins, const UniValue& hashType, UniValue& result)
+void SignTransaction(CMutableTransaction& mtx, const SigningProvider* keystore, const std::map<COutPoint, Coin>& coins, const UniValue& hashType, UniValue& result, unsigned int pq_flags)
 {
     int nHashType = ParseSighashString(hashType);
 
@@ -283,6 +283,9 @@ void SignTransaction(CMutableTransaction& mtx, const SigningProvider* keystore, 
     std::map<int, std::string> input_errors;
 
     bool complete = SignTransaction(mtx, keystore, coins, nHashType, input_errors);
+    // Once the post-quantum rules apply to the next block, judge completeness by them: P2MR inputs signed
+    // elsewhere count, and after the switch-off a classical input is never complete, however well signed.
+    if (pq_flags) complete = VerifySignedInputs(mtx, coins, pq_flags, input_errors);
     SignTransactionResultToJSON(mtx, complete, coins, input_errors, result);
 }
 

@@ -5,6 +5,7 @@
 
 #include <script/sign.h>
 
+#include <amount.h>
 #include <key.h>
 #include <policy/policy.h>
 #include <primitives/transaction.h>
@@ -487,6 +488,15 @@ bool SignTransaction(CMutableTransaction& mtx, const SigningProvider* keystore, 
         const CScript& prevPubKey = coin->second.out.scriptPubKey;
         const CAmount& amount = coin->second.out.nValue;
 
+        if (prevPubKey.IsPayToMerkleRoot()) {
+            // A post-quantum (P2MR) input is not signed here: its signature hash commits to the previous output
+            // of every input, and the classical signer would clear a witness that is already there (made by the
+            // wallet that holds its key). Keep the input as it is; VerifySignedInputs checks it.
+            input_errors[i] = txin.scriptWitness.IsNull() ? "Post-quantum (P2MR) input is not signed: sign it with the wallet that holds its key"
+                                                          : "Post-quantum (P2MR) input: not checked against the post-quantum rules";
+            continue;
+        }
+
         SignatureData sigdata = DataFromTransaction(mtx, i, coin->second.out);
         // Only sign SIGHASH_SINGLE if there's a corresponding output:
         if (!fHashSingle || (i < mtx.vout.size())) {
@@ -518,4 +528,41 @@ bool SignTransaction(CMutableTransaction& mtx, const SigningProvider* keystore, 
         }
     }
     return input_errors.empty();
+}
+
+bool VerifySignedInputs(const CMutableTransaction& mtx, const std::map<COutPoint, Coin>& coins, unsigned int flags, std::map<int, std::string>& input_errors)
+{
+    if (mtx.vin.empty()) return false;
+    // The post-quantum signature hash commits to the previous output of every input: all of them are needed.
+    std::vector<CTxOut> spent_outputs;
+    spent_outputs.reserve(mtx.vin.size());
+    for (unsigned int i = 0; i < mtx.vin.size(); ++i) {
+        const auto it = coins.find(mtx.vin[i].prevout);
+        if (it == coins.end() || it->second.IsSpent()) {
+            input_errors[i] = "Input not found or already spent";
+            return false;
+        }
+        spent_outputs.push_back(it->second.out);
+    }
+    PrecomputedTransactionData txdata;
+    txdata.Init(mtx, std::vector<CTxOut>{spent_outputs});
+    bool complete = true;
+    for (unsigned int i = 0; i < mtx.vin.size(); ++i) {
+        if (spent_outputs[i].nValue == MAX_MONEY && !mtx.vin[i].scriptWitness.IsNull()) {
+            input_errors[i] = "Missing amount";
+            complete = false;
+            continue;
+        }
+        ScriptError serror = SCRIPT_ERR_OK;
+        const MutableTransactionSignatureChecker checker(&mtx, i, spent_outputs[i].nValue, txdata);
+        if (VerifyScript(mtx.vin[i].scriptSig, spent_outputs[i].scriptPubKey, &mtx.vin[i].scriptWitness, STANDARD_SCRIPT_VERIFY_FLAGS | flags, checker, &serror)) {
+            input_errors.erase(i);
+        } else {
+            input_errors[i] = spent_outputs[i].scriptPubKey.IsPayToMerkleRoot() && mtx.vin[i].scriptWitness.IsNull()
+                                  ? "Post-quantum (P2MR) input is not signed: sign it with the wallet that holds its key"
+                                  : ScriptErrorString(serror);
+            complete = false;
+        }
+    }
+    return complete;
 }
