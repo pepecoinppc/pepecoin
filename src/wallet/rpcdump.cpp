@@ -321,8 +321,9 @@ RPCHelpMan importpqsecret()
         RescanWallet(*pwallet, reserver);
         const PQScriptPubKeyMan* pq = WITH_LOCK(pwallet->cs_wallet, return pwallet->GetPQScriptPubKeyMan());
         // A rescan that found addresses in use may ask for another one (getwalletinfo); that is not an error.
+        // If the wallet is locked by now, the user must unlock it first: say so, without guessing the cause.
         if (pq && pq->RescanRecommended() && WITH_LOCK(pwallet->cs_wallet, return pwallet->IsLocked())) {
-            throw JSONRPCError(RPC_WALLET_ERROR, "The secret was imported, but the wallet was locked before the rescan finished and the key pool could not follow the addresses in use. Unlock the wallet and run rescanblockchain.");
+            throw JSONRPCError(RPC_WALLET_ERROR, "The secret was imported, but the wallet is locked and getwalletinfo reports pq_rescan_needed: post-quantum coins may be missing. Unlock the wallet and run rescanblockchain, again until pq_rescan_needed is no longer reported.");
         }
     }
     return NullUniValue;

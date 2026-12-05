@@ -155,7 +155,8 @@ rebroadcast, or a restart, resubmits them later.
   below), also when the wallet was unlocked only during the scan: run
   `rescanblockchain` again until `getwalletinfo` no longer reports it.
   Only a rescan that finds no new address in use, under the conditions
-  below, clears it. Addresses the wallet hands out do not count. Each post-quantum key takes tens of milliseconds to derive, for
+  below, clears it. Addresses the wallet hands out, also during the scan, do
+  not count. Each post-quantum key takes tens of milliseconds to derive, for
   receive and change addresses alike, and the wallet (and the node's block
   processing, which waits for it) is busy meanwhile: `keypoolrefill 1000`
   takes about a minute; ask for what you need rather than the maximum
@@ -167,7 +168,10 @@ rebroadcast, or a restart, resubmits them later.
   activation height) and `pq_rescan_noticed_at` (the lowest block where it was
   noticed), and the wallet warns every time it is loaded. Unlock it and run
   `rescanblockchain` from the activation height or lower, without a stop
-  height; only such a rescan, finished while unlocked, clears the record.
+  height; only such a rescan, started and finished while unlocked, that
+  finds no new post-quantum address in use clears the record.
+  `pq_rescan_noticed_at` can also be the start of a rescan that found
+  addresses in use (see above).
   Unlocking also tops the keys up.
 - After a restart, a locked encrypted wallet hands out post-quantum addresses
   only if its stored public keys match a checksum written the last time it

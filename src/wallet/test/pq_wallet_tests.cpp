@@ -203,6 +203,8 @@ BOOST_AUTO_TEST_CASE(pq_found_in_use_counts_only_addresses_seen_in_use)
     PQScriptPubKeyMan* pq = WITH_LOCK(wallet.cs_wallet, return wallet.GetPQScriptPubKeyMan());
     BOOST_REQUIRE(pq);
     const uint64_t start = pq->GetFoundInUseCount();
+    // What a rescan records at its start (ScanForWalletTransactions asks for another rescan if FoundNewKeysSince).
+    const PQScriptPubKeyMan::ScanMark mark = pq->GetScanMark();
 
     // Handed out by the wallet: a new receive address, a change address kept by a transaction.
     CTxDestination dest, kept, seen;
@@ -218,6 +220,9 @@ BOOST_AUTO_TEST_CASE(pq_found_in_use_counts_only_addresses_seen_in_use)
     pq->MarkUnusedAddresses(GetScriptForDestination(dest));
     pq->MarkUnusedAddresses(GetScriptForDestination(kept));
     BOOST_CHECK_EQUAL(pq->GetFoundInUseCount(), start);
+    // The hand-outs derived keys past the mark's key ends, but nothing was found: a rescan records nothing.
+    BOOST_CHECK(pq->GetKeyEnd(PQScriptPubKeyMan::ACCOUNT_RECEIVE) > mark.receive_end);
+    BOOST_CHECK(!pq->FoundNewKeysSince(mark));
 
     // A pool address not handed out by this wallet (another copy did) found in use: counted once.
     BOOST_REQUIRE(pq->GetReservedDestination(OutputType::LEGACY, true, seen, id, keypool));
@@ -225,8 +230,12 @@ BOOST_AUTO_TEST_CASE(pq_found_in_use_counts_only_addresses_seen_in_use)
     pq->MarkUnusedAddresses(GetScriptForDestination(seen));
     BOOST_CHECK_EQUAL(pq->GetNextIndex(PQScriptPubKeyMan::ACCOUNT_CHANGE), 2U);
     BOOST_CHECK_EQUAL(pq->GetFoundInUseCount(), start + 1);
+    BOOST_CHECK(pq->FoundNewKeysSince(mark));
+    // Found again, or found with its key stored before the mark and no key derived since: nothing new.
+    const PQScriptPubKeyMan::ScanMark later = pq->GetScanMark();
     pq->MarkUnusedAddresses(GetScriptForDestination(seen));
     BOOST_CHECK_EQUAL(pq->GetFoundInUseCount(), start + 1);
+    BOOST_CHECK(!pq->FoundNewKeysSince(later));
 }
 
 // A change address reserved for a transaction is recorded as used only when it is kept; a returned one is

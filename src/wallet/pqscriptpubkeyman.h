@@ -126,7 +126,7 @@ public:
     void RecordRescanIfPending(int height);
     //! Called when a rescan starts with the wallet unlocked (it can derive keys as it goes): returns a token
     //! for FinishRescan. A need flagged but not recorded yet stays pending: it is recorded at the next block at
-    //! or after PQHeight, and keeps FinishRescan from clearing the record.
+    //! or after PQHeight that the scan processes, which a scan from at or below PQHeight then covers.
     uint64_t StartRescan();
     //! Called when a rescan that started unlocked completed successfully, without a stop height, from at or
     //! below PQHeight, with the wallet still unlocked (the caller checks these): the record is erased if
@@ -145,6 +145,17 @@ public:
     uint64_t GetFoundInUseCount() const;
     //! One past the highest index whose key is stored for an account (0 if none).
     uint32_t GetKeyEnd(uint32_t account) const;
+    //! The key ends of both accounts and the found-in-use count, taken when a rescan starts.
+    struct ScanMark {
+        uint32_t receive_end{0};
+        uint32_t change_end{0};
+        uint64_t found{0};
+    };
+    ScanMark GetScanMark() const;
+    //! True if, since `mark`, an address was found in use and keys were derived past the key ends of then.
+    //! Keys derived for addresses the wallet hands out alone do not count; neither does an address found in
+    //! use whose key was already stored.
+    bool FoundNewKeysSince(const ScanMark& mark) const;
 
     // Loading from the wallet database.
     bool LoadSecret(const std::vector<unsigned char>& secret);

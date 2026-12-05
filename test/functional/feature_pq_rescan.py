@@ -7,7 +7,9 @@
 A locked wallet cannot derive new post-quantum keys. When a block pays its last stored key, coins on the
 addresses after it are not seen. The need for a rescan is kept in the wallet file (it must survive a restart,
 after which the wallet's locator has moved past the block), reported at every load and by getwalletinfo, and
-cleared only by a rescan that starts at or below PQHeight, has no stop height and ends with the wallet unlocked.
+cleared only by a rescan that starts at or below PQHeight, has no stop height, starts and ends with the wallet
+unlocked, and finds no new post-quantum address in use. A rescan that finds addresses in use and derives keys
+as it goes records the need too (an earlier block may pay one of those keys): the user rescans again.
 """
 from decimal import Decimal
 import os
@@ -158,6 +160,7 @@ class PQRescanTest(BitcoinTestFramework):
             imported.rescanblockchain(PQ_HEIGHT)
         assert_equal(self.info(imported), (False, None, None))
         assert_equal(imported.getbalance(), Decimal("12"))
+        # Hand-outs during a scan are covered by the unit test pq_found_in_use_counts_only_addresses_seen_in_use.
         self.log.info("Payments to addresses the wallet handed out do not count as found")
         for _ in range(3):
             miner.sendtoaddress(restored.getnewaddress("", "p2mr"), 1)

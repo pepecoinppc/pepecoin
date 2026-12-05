@@ -1884,8 +1884,7 @@ CWallet::ScanResult CWallet::ScanForWalletTransactions(const uint256& start_bloc
     // or below PQHeight, ends with the wallet still unlocked, and nothing is flagged again during it. The pool is
     // topped up first: an earlier locked scan may have moved the address counters past the stored keys.
     Optional<uint64_t> pq_rescan_token;
-    std::pair<uint32_t, uint32_t> pq_keys_at_start{0, 0}; // keys derived when the scan starts, per account
-    uint64_t pq_found_at_start{0};
+    PQScriptPubKeyMan::ScanMark pq_mark; // keys derived and addresses found in use when the scan starts
     {
         LOCK(cs_wallet);
         PQScriptPubKeyMan* pq = GetPQScriptPubKeyMan();
@@ -1895,8 +1894,7 @@ CWallet::ScanResult CWallet::ScanForWalletTransactions(const uint256& start_bloc
                 pq_rescan_token = pq->StartRescan();
             }
             // Also when locked: the wallet can be unlocked during the scan and derive keys from then on.
-            pq_keys_at_start = {pq->GetKeyEnd(PQScriptPubKeyMan::ACCOUNT_RECEIVE), pq->GetKeyEnd(PQScriptPubKeyMan::ACCOUNT_CHANGE)};
-            pq_found_at_start = pq->GetFoundInUseCount();
+            pq_mark = pq->GetScanMark();
         }
     }
     ShowProgress(strprintf("%s " + _("Rescanning...").translated, GetDisplayName()), 0); // show rescan progress in GUI as dialog or on splashscreen, if -rescan on startup
@@ -1991,9 +1989,7 @@ CWallet::ScanResult CWallet::ScanForWalletTransactions(const uint256& start_bloc
         // blocks scanned before them, and an earlier block may pay one of them (addresses are not always paid
         // in the order they were handed out). Record that a rescan is needed; the next one starts with those
         // keys. Addresses the wallet hands out during the scan are not counted as found.
-        if (pq && pq->IsSetUp() && pq->GetFoundInUseCount() != pq_found_at_start &&
-            (pq->GetKeyEnd(PQScriptPubKeyMan::ACCOUNT_RECEIVE) > pq_keys_at_start.first ||
-             pq->GetKeyEnd(PQScriptPubKeyMan::ACCOUNT_CHANGE) > pq_keys_at_start.second)) {
+        if (pq && pq->IsSetUp() && pq->FoundNewKeysSince(pq_mark)) {
             pq_rescan_token.reset();
             pq->MarkRescanPending("The rescan found post-quantum addresses in use and derived new keys as it went; earlier blocks may pay them.");
             const int pq_height{Params().GetConsensus().PQHeight};

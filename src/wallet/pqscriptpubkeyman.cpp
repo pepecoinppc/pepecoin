@@ -605,6 +605,21 @@ uint64_t PQScriptPubKeyMan::GetFoundInUseCount() const
     return m_found_in_use;
 }
 
+PQScriptPubKeyMan::ScanMark PQScriptPubKeyMan::GetScanMark() const
+{
+    ScanMark mark;
+    mark.receive_end = GetKeyEnd(ACCOUNT_RECEIVE);
+    mark.change_end = GetKeyEnd(ACCOUNT_CHANGE);
+    mark.found = GetFoundInUseCount();
+    return mark;
+}
+
+bool PQScriptPubKeyMan::FoundNewKeysSince(const ScanMark& mark) const
+{
+    return GetFoundInUseCount() != mark.found &&
+           (GetKeyEnd(ACCOUNT_RECEIVE) > mark.receive_end || GetKeyEnd(ACCOUNT_CHANGE) > mark.change_end);
+}
+
 uint32_t PQScriptPubKeyMan::GetKeyEnd(uint32_t account) const
 {
     LOCK(cs_pq);
