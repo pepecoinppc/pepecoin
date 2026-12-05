@@ -178,6 +178,7 @@ JSON_TEST_FILES = \
   test/data/key_io_invalid.json \
   test/data/script_tests.json \
   test/data/sighash.json \
+  test/data/slhdsa_acvp.json \
   test/data/tx_invalid.json \
   test/data/tx_valid.json
 
@@ -280,6 +281,7 @@ BITCOIN_TESTS =\
   test/sighash_tests.cpp \
   test/sigopcount_tests.cpp \
   test/skiplist_tests.cpp \
+  test/slhdsa_acvp_tests.cpp \
   test/slhdsa_tests.cpp \
   test/streams_tests.cpp \
   test/sync_tests.cpp \
