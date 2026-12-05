@@ -1889,9 +1889,12 @@ CWallet::ScanResult CWallet::ScanForWalletTransactions(const uint256& start_bloc
     {
         LOCK(cs_wallet);
         PQScriptPubKeyMan* pq = GetPQScriptPubKeyMan();
-        if (pq && pq->IsSetUp() && !IsLocked()) {
-            if (!pq->TopUp()) WalletLogPrintf("Post-quantum keys: could not extend the key pool before the rescan.\n");
-            pq_rescan_token = pq->StartRescan();
+        if (pq && pq->IsSetUp()) {
+            if (!IsLocked()) {
+                if (!pq->TopUp()) WalletLogPrintf("Post-quantum keys: could not extend the key pool before the rescan.\n");
+                pq_rescan_token = pq->StartRescan();
+            }
+            // Also when locked: the wallet can be unlocked during the scan and derive keys from then on.
             pq_keys_at_start = {pq->GetKeyEnd(PQScriptPubKeyMan::ACCOUNT_RECEIVE), pq->GetKeyEnd(PQScriptPubKeyMan::ACCOUNT_CHANGE)};
             pq_found_at_start = pq->GetFoundInUseCount();
         }
@@ -1981,14 +1984,14 @@ CWallet::ScanResult CWallet::ScanForWalletTransactions(const uint256& start_bloc
     } else {
         WalletLogPrintf("Rescan completed in %15dms\n", GetTimeMillis() - start_time);
     }
-    if (pq_rescan_token) {
+    {
         LOCK(cs_wallet);
         PQScriptPubKeyMan* pq = GetPQScriptPubKeyMan();
         // An address found in use extends the pool: keys derived during this scan were not looked for in the
         // blocks scanned before them, and an earlier block may pay one of them (addresses are not always paid
         // in the order they were handed out). Record that a rescan is needed; the next one starts with those
         // keys. Addresses the wallet hands out during the scan are not counted as found.
-        if (pq && pq->GetFoundInUseCount() != pq_found_at_start &&
+        if (pq && pq->IsSetUp() && pq->GetFoundInUseCount() != pq_found_at_start &&
             (pq->GetKeyEnd(PQScriptPubKeyMan::ACCOUNT_RECEIVE) > pq_keys_at_start.first ||
              pq->GetKeyEnd(PQScriptPubKeyMan::ACCOUNT_CHANGE) > pq_keys_at_start.second)) {
             pq_rescan_token.reset();

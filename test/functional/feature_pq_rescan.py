@@ -143,10 +143,13 @@ class PQRescanTest(BitcoinTestFramework):
         restored.rescanblockchain(PQ_HEIGHT)
         assert_equal(restored.getbalance(), Decimal("12"))
         assert_equal(self.info(restored), (False, None, None))
-        self.log.info("Addresses handed out during or before a rescan do not count as found")
+        self.log.info("Payments to addresses the wallet handed out do not count as found")
         for _ in range(3):
-            restored.getnewaddress("", "p2mr")
+            miner.sendtoaddress(restored.getnewaddress("", "p2mr"), 1)
+        node.generatetoaddress(1, miner.getnewaddress())
+        assert_equal(restored.getbalance(), Decimal("15"))
         restored.rescanblockchain(PQ_HEIGHT)
+        assert_equal(restored.getbalance(), Decimal("15"))
         assert_equal(self.info(restored), (False, None, None))
 
 

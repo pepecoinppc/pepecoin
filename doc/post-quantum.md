@@ -152,9 +152,10 @@ rebroadcast, or a restart, resubmits them later.
   it goes, but the keys it derives on the way were not looked for in the
   blocks before them (addresses are not always paid in the order they were
   handed out). Such a rescan records that a rescan is still needed (see
-  below): run `rescanblockchain` again until `getwalletinfo` no longer
-  reports it. A rescan that finds no new address in use clears it.
-  Addresses the wallet hands out meanwhile do not count. Each post-quantum key takes tens of milliseconds to derive, for
+  below), also when the wallet was unlocked only during the scan: run
+  `rescanblockchain` again until `getwalletinfo` no longer reports it.
+  Only a rescan that finds no new address in use, under the conditions
+  below, clears it. Addresses the wallet hands out do not count. Each post-quantum key takes tens of milliseconds to derive, for
   receive and change addresses alike, and the wallet (and the node's block
   processing, which waits for it) is busy meanwhile: `keypoolrefill 1000`
   takes about a minute; ask for what you need rather than the maximum
