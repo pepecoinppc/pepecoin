@@ -2051,8 +2051,9 @@ static bool VerifyWitnessProgram(const CScriptWitness& witness, int witversion, 
             }
             return set_success(serror);
         }
-        // Other leaf versions stay spendable, so a later soft fork can give them a meaning
-        // (for example another signature scheme). Policy discourages them until then.
+        // Other leaf versions stay spendable until the switch-off, so a soft fork before it can give them
+        // a meaning (for example another signature scheme). Policy discourages them until then. From the
+        // switch-off they fail above (SCRIPT_ERR_PQ_REQUIRED): defining one later would be a hard fork.
         if (flags & SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_TAPROOT_VERSION) {
             return set_error(serror, SCRIPT_ERR_DISCOURAGE_UPGRADABLE_TAPROOT_VERSION);
         }

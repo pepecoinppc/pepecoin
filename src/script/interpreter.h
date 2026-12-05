@@ -240,7 +240,9 @@ static constexpr size_t P2MR_CONTROL_MAX_SIZE = P2MR_CONTROL_BASE_SIZE + TAPROOT
 // Leaf "script" = algorithm byte || public key. Witness = [signature, leaf, control block].
 // No script is executed: exactly one signature check over the BIP 341/342-style sighash
 // (ext_flag 1, key_version 1, SIGHASH_DEFAULT only). Unknown algorithm bytes are invalid in this
-// leaf version; a new scheme is added as a new leaf version, which stays spendable until defined.
+// leaf version. Until the EC switch-off other leaf versions are anyone-can-spend, so a soft fork can
+// give one a meaning (for example another signature scheme). From the switch-off (SCRIPT_VERIFY_NO_EC)
+// every leaf version but this one fails: a scheme defined only after the switch-off needs a hard fork.
 // Leaf version 0xc4 is used instead of 0xc2 so it does not collide with the draft
 // "Tapscript Leaf Version 0xC2" hash-based signature proposal for Bitcoin.
 static constexpr uint8_t P2MR_LEAF_PQ = 0xc4;

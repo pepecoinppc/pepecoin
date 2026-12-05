@@ -136,7 +136,9 @@ what is still valid.
   post-quantum coin the wallet receives later. `encryptwallet` and the
   graphical wallet say so when it applies. If such a copy may exist somewhere
   you do not control, create a new wallet, encrypt it first, and move the
-  coins to it. Encrypt a wallet before using it.
+  coins to it. Encrypt a wallet before using it. When the keys are replaced,
+  `encryptwallet` says so too: an earlier output of `exportpqsecret` no longer
+  covers the wallet, so run it again.
 - **Restoring a backup:** a backup covers the addresses handed out before it
   was made plus the pool. If more than that many addresses were handed out
   after the backup, run `keypoolrefill` with a larger number and then
@@ -171,7 +173,27 @@ what is still valid.
   virtual bytes per post-quantum input, so consolidate when fees are low and
   avoid creating many small outputs.
 - Watch-only wallets and wallets without private keys cannot create
-  post-quantum addresses.
+  post-quantum addresses, also not for change. A payment prepared in such a
+  wallet (for example a PSBT for an offline signer) needs a change address
+  from the wallet that holds the keys (`changeAddress` in
+  `walletcreatefundedpsbt`).
+- A blank wallet (`createwallet` with `blank=true`) that imported a secret
+  with `importpqsecret` hands out post-quantum receive and change addresses
+  once the upgrade is active.
+- A change address is used up only by a transaction that pays change. A
+  transaction without change, and the alternative the wallet builds to
+  compare fees, do not move the change counter; `fundrawtransaction` keeps its
+  change address, as a classical wallet does.
+- The checksum a locked wallet checks covers its stored post-quantum public
+  keys, not the address counters. A file whose counters were set back (by
+  damage or by someone with access to it) hands out addresses again that were
+  already given: a privacy loss, not a loss of coins.
+- `signrawtransactionwithkey` cannot sign a post-quantum input (the key is in
+  the wallet that holds the secret); it keeps the witness that wallet put
+  there and reports an unsigned post-quantum input as an error.
+  `combinerawtransaction` keeps the post-quantum witness too. Both judge
+  completeness by the rules of the next block: after the switch-off a
+  classical input is never complete, however well it is signed.
 
 ## Miners and pools
 
@@ -266,7 +288,8 @@ The functional tests `feature_pq_wallet.py`, `feature_pq_edge.py` and
 `feature_pq_psbt.py` exercise the full life cycle; `feature_pq_rescan.py`,
 `feature_pq_getauxblock.py`, `feature_pq_upgrade.py` and
 `feature_pq_rules_marker.py` cover the rescan record, the mining payout and
-the block database marker. The unit tests include the NIST ACVP known-answer
+the block database marker; `feature_pq_rawsign.py` and `feature_pq_change.py`
+cover raw-transaction signing and change addresses. The unit tests include the NIST ACVP known-answer
 vectors for SLH-DSA-SHA2-128s (`slhdsa_acvp_tests`).
 
 ## RPC summary
@@ -283,6 +306,24 @@ vectors for SLH-DSA-SHA2-128s (`slhdsa_acvp_tests`).
 | `finalizepsbt` / `analyzepsbt` | `warning` / `error` for inputs that cannot be spent after the switch-off |
 | `encryptwallet` | says when the post-quantum keys were not replaced |
 | `decodescript`, `decoderawtransaction` | output type `witness_v2_p2mr` |
+
+## Notes for wallet and protocol developers
+
+- A P2MR output commits to a Merkle tree of leaves. Never create a tree of
+  depth 0 (a single leaf whose control block has no sibling): as in BIP 360
+  such an output can be spent by anyone until the switch-off, and is frozen
+  from it on. The wallet always pairs the post-quantum leaf with a padding
+  leaf, so its trees have depth 1.
+- Leaf versions other than the post-quantum one (0xc4) are left open until
+  the switch-off, so that a soft fork can give one a meaning (for example
+  another signature scheme). From the switch-off every other leaf version
+  fails. A new scheme must therefore be defined, as a soft fork, before the
+  switch-off; adding one later is a hard fork. Whether to reserve such a leaf
+  version now is an open decision.
+- The switch-off rule (`SCRIPT_VERIFY_NO_EC`) assumes the witness rules are
+  enforced: the node only schedules it on a network where segwit is active
+  first (PQHeight is never below the segwit height). Software that builds its
+  own script flag sets must not use it without `SCRIPT_VERIFY_WITNESS`.
 
 ## Before mainnet activation
 
