@@ -461,4 +461,58 @@ BOOST_AUTO_TEST_CASE(pq_heights_in_every_era)
     check(*CreateChainParams(args, CBaseChainParams::TESTNET));
 }
 
+// The public post-quantum test network: its schedule is fixed in the chain parameters, it cannot be
+// confused with another network, and the real networks keep every post-quantum stage disabled.
+BOOST_AUTO_TEST_CASE(pepetestpq_params)
+{
+    const int never = std::numeric_limits<int>::max();
+    ArgsManager args;
+    const auto p = CreateChainParams(args, CBaseChainParams::PEPETESTPQ);
+    const Consensus::Params& c = p->GetConsensus();
+    BOOST_CHECK_EQUAL(p->NetworkIDString(), "pepetestpq");
+    BOOST_CHECK_EQUAL(c.SegwitHeight, 1);
+    BOOST_CHECK_EQUAL(c.CSVHeight, 1);
+    BOOST_CHECK_EQUAL(c.PQHeight, 300);
+    BOOST_CHECK_EQUAL(c.PQPhaseAHeight, 400);
+    BOOST_CHECK_EQUAL(c.PQECOffHeight, 400 + 240 + Consensus::Params::PQ_MIN_BLOCKS_AFTER_MATURITY);
+    BOOST_CHECK_EQUAL(c.nCoinbaseMaturity, 240);
+    BOOST_CHECK_EQUAL(c.nAuxpowChainId, 63);
+    BOOST_CHECK(c.IsPQScheduleSane(c.nCoinbaseMaturity));
+    // A schedule one block shorter would be refused.
+    Consensus::Params shorter = c;
+    shorter.PQECOffHeight -= 1;
+    BOOST_CHECK(!shorter.IsPQScheduleSane(c.nCoinbaseMaturity));
+    BOOST_CHECK_EQUAL(p->GenesisBlock().GetHash().GetHex(), "c1d5bb32bda438a3b8c51616f117ba7cbc0384a8a73e0f45574638b95326e85b");
+    BOOST_CHECK_EQUAL(HexStr(p->MessageStart()), "fac29e51");
+    BOOST_CHECK_EQUAL(p->GetDefaultPort(), 44984);
+    BOOST_CHECK_EQUAL(p->Bech32HRP(), "tpepq");
+    BOOST_CHECK(p->DNSSeeds().empty());
+    BOOST_CHECK(p->FixedSeeds().empty());
+
+    const auto base = CreateBaseChainParams(CBaseChainParams::PEPETESTPQ);
+    BOOST_CHECK_EQUAL(base->DataDir(), "pepetestpq");
+    BOOST_CHECK_EQUAL(base->RPCPort(), 44985);
+    BOOST_CHECK_EQUAL(base->OnionServiceTargetPort(), 44986);
+
+    // The regtest-only overrides do not move the public schedule.
+    ArgsManager over;
+    over.ForceSetArg("-pqheight", "600");
+    over.ForceSetArg("-segwitheight", "500");
+    const auto q = CreateChainParams(over, CBaseChainParams::PEPETESTPQ);
+    BOOST_CHECK_EQUAL(q->GetConsensus().PQHeight, 300);
+    BOOST_CHECK_EQUAL(q->GetConsensus().SegwitHeight, 1);
+
+    // Mainnet and testnet: SegWit and every post-quantum stage stay disabled, and their magic differs.
+    for (const std::string& chain : {CBaseChainParams::MAIN, CBaseChainParams::TESTNET}) {
+        const auto r = CreateChainParams(args, chain);
+        const Consensus::Params& rc = r->GetConsensus();
+        BOOST_CHECK_EQUAL(rc.SegwitHeight, never);
+        BOOST_CHECK_EQUAL(rc.PQHeight, never);
+        BOOST_CHECK_EQUAL(rc.PQPhaseAHeight, never);
+        BOOST_CHECK_EQUAL(rc.PQECOffHeight, never);
+        BOOST_CHECK(HexStr(r->MessageStart()) != "fac29e51");
+        BOOST_CHECK(r->GetDefaultPort() != 44984);
+    }
+}
+
 BOOST_AUTO_TEST_SUITE_END()

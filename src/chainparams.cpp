@@ -762,6 +762,86 @@ public:
     }
 };
 
+/**
+ * pepetestpq: a public post-quantum test network with a chain of its own (genesis, magic, ports, address
+ * prefixes and data directory differ from Pepecoin's mainnet and testnet and from the MWEB test network
+ * pepetest). No MWEB. Pepecoin's AuxPoW and difficulty rules (chain ID 63, merge mining allowed from
+ * block 1, DigiShield, one-minute blocks) as on pepetest, with an easier proof-of-work limit, SegWit and
+ * CSV from block 1, Pepecoin's coinbase maturity of 240 blocks, and the three post-quantum stages at the
+ * lowest heights the schedule check accepts, so that a small miner can walk through all of them:
+ *   - PQHeight 300: P2MR valid. The pre-activation guard (1,440 blocks) covers every block below it.
+ *   - PQPhaseAHeight 400: every new output, the block reward included, must be P2MR.
+ *   - PQECOffHeight 2080 = 400 + 240 (maturity) + 1,440: secp256k1 signatures switched off.
+ */
+class CPepeTestPQParams : public CDogecoinRegTestParams {
+public:
+    explicit CPepeTestPQParams(const ArgsManager& args) : CDogecoinRegTestParams(args) {
+        strNetworkID = CBaseChainParams::PEPETESTPQ;
+        consensus.fPepecoin = true;
+        consensus.fValidateAuxpow = true;
+        consensus.fAuxpowRequireZeroParentIndex = true;
+        consensus.fUseDeclaredCoinbaseMaturity = true;
+        consensus.nCoinbaseMaturity = 240;
+        consensus.nSubsidyHalvingInterval = 100000;
+        consensus.nAuxpowChainId = 63;
+        consensus.fStrictChainId = true;
+        consensus.nAuxPowHeight = 1;
+        consensus.fAllowLegacyBlocks = true;
+        consensus.fDigishieldDifficultyCalculation = true;
+        consensus.nHeightEffective = 0;
+        consensus.powLimit = uint256S("0x0000ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff");
+        consensus.nPowTargetSpacing = 60;
+        consensus.nPowTargetTimespan = 60;
+        consensus.fPowNoRetargeting = false;
+        consensus.fPowAllowMinDifficultyBlocks = false;
+        consensus.fSimplifiedRewards = true;
+        consensus.BIP34Height = 100000000;
+        consensus.BIP34Hash.SetNull();
+        consensus.BIP65Height = 1351;
+        consensus.BIP66Height = 1251;
+        consensus.CSVHeight = 1;
+        consensus.SegwitHeight = 1;
+        consensus.nRuleChangeActivationThreshold = 540;
+        consensus.nMinerConfirmationWindow = 720;
+        consensus.MinBIP9WarningHeight = std::numeric_limits<int>::max();
+        consensus.vDeployments[Consensus::DEPLOYMENT_TESTDUMMY].bit = 28;
+        consensus.vDeployments[Consensus::DEPLOYMENT_TESTDUMMY].nStartTime = 0;
+        consensus.vDeployments[Consensus::DEPLOYMENT_TESTDUMMY].nTimeout = 999999999999LL;
+        consensus.vDeployments[Consensus::DEPLOYMENT_TAPROOT].nStartTime = Consensus::BIP9Deployment::NEVER_ACTIVE;
+        // Fixed here, whatever -pqheight, -pqphaseadelay or -segwitheight say (those are for regtest).
+        consensus.PQHeight = 300;
+        consensus.PQPhaseAHeight = 400;
+        consensus.PQECOffHeight = consensus.PQPhaseAHeight + consensus.nCoinbaseMaturity + Consensus::Params::PQ_MIN_BLOCKS_AFTER_MATURITY;
+        assert(consensus.PQECOffHeight == 2080);
+        consensus.nMinimumChainWork.SetNull();
+        consensus.defaultAssumeValid.SetNull();
+        const char* stamp = "WSJ 1/22/24 - Fed Review Clears Central Bank Officials of Violating Rules";
+        const CScript output = CScript() << ParseHex("0436d04f40a76a1094ea10b14a513b62bfd0b47472dda1c25aa9cf8266e53f3c4353680146177f8a3b328ed2c6e02f2b8e051d9d5ffc61a4e6ccabd03409109a5a") << OP_CHECKSIG;
+        genesis = CreateGenesisBlock(stamp, output, 1796083200, 62453, 0x1f00ffff, 1, 88 * COIN);
+        consensus.hashGenesisBlock = genesis.GetHash();
+        assert(consensus.hashGenesisBlock == uint256S("c1d5bb32bda438a3b8c51616f117ba7cbc0384a8a73e0f45574638b95326e85b"));
+        assert(genesis.hashMerkleRoot == uint256S("d22a1ba59a39cbd5904624933efb822c8baa121f97060c4cc9ea2f00a4bc6512"));
+        pchMessageStart[0]=0xfa; pchMessageStart[1]=0xc2; pchMessageStart[2]=0x9e; pchMessageStart[3]=0x51;
+        nDefaultPort = 44984;
+        base58Prefixes[PUBKEY_ADDRESS] = {117}; // p
+        base58Prefixes[SCRIPT_ADDRESS] = {58};  // Q
+        base58Prefixes[SECRET_KEY] = {245};
+        base58Prefixes[EXT_PUBLIC_KEY] = {0x04,0x35,0x87,0xcf};
+        base58Prefixes[EXT_SECRET_KEY] = {0x04,0x35,0x83,0x94};
+        bech32_hrp = "tpepq"; // P2MR addresses start with tpepq1z
+        fRequireStandard = false;
+        vSeeds.clear(); vFixedSeeds.clear();
+        fDefaultConsistencyChecks = false;
+        // setmocktime is available (a node's own clock only), so that a private copy of the chain can be
+        // mined through every stage at one block a minute of block time.
+        m_is_mockable_chain = true;
+        checkpointData = {{{0, consensus.hashGenesisBlock}}};
+        chainTxData = {};
+        m_consensus_eras.clear(); m_consensus_eras[0] = consensus;
+        assert(consensus.IsPQScheduleSane(consensus.nCoinbaseMaturity));
+    }
+};
+
 static std::unique_ptr<const CChainParams> globalChainParams;
 
 const CChainParams &Params() {
@@ -779,6 +859,8 @@ std::unique_ptr<const CChainParams> CreateChainParams(const ArgsManager& args, c
         return std::unique_ptr<CChainParams>(new SigNetParams(args));
     } else if (chain == CBaseChainParams::REGTEST) {
         return std::unique_ptr<CChainParams>(new CRegTestParams(args));
+    } else if (chain == CBaseChainParams::PEPETESTPQ) {
+        return std::unique_ptr<CChainParams>(new CPepeTestPQParams(args));
     }
     throw std::runtime_error(strprintf("%s: Unknown chain %s.", __func__, chain));
 }

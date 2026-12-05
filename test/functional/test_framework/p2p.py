@@ -114,6 +114,7 @@ MAGIC_BYTES = {
     "testnet3": b"\x0b\x11\x09\x07",  # testnet3
     "regtest": b"\xfa\xbf\xb5\xda",   # regtest
     "signet": b"\x0a\x03\xcf\x40",    # signet
+    "pepetestpq": b"\xfa\xc2\x9e\x51",  # pepetestpq (Pepecoin post-quantum test network)
 }
 
 

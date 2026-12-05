@@ -382,7 +382,44 @@ The functional tests `feature_pq_wallet.py`, `feature_pq_edge.py` and
 the block database marker; `feature_pq_rawsign.py`, `feature_pq_change.py` and
 `feature_pq_resend.py` cover raw-transaction signing, change addresses and
 pending payments at a stage boundary. The unit tests include the NIST ACVP known-answer
-vectors for SLH-DSA-SHA2-128s (`slhdsa_acvp_tests`).
+vectors for SLH-DSA-SHA2-128s (`slhdsa_acvp_tests`), and
+`feature_pq_pepetestpq.py` covers the public test network's parameters.
+
+## Public test network
+
+`-chain=pepetestpq` is a public test network with the whole post-quantum
+schedule fixed in its chain parameters, so anyone can join it and see every
+stage. It has no MWEB code and cannot connect to the MWEB `pepetest`
+network or be confused with it:
+
+| | pepetestpq |
+|---|---|
+| Message start (magic) | `fa c2 9e 51` |
+| P2P / RPC / onion ports | 44984 / 44985 / 44986 |
+| Data directory | `pepetestpq/` |
+| Genesis | `c1d5bb32bda438a3b8c51616f117ba7cbc0384a8a73e0f45574638b95326e85b` (2026-12-01 00:00 UTC) |
+| Addresses | legacy `p…` (version 117), P2SH `Q…` (58), Bech32 `tpepq1…`, P2MR `tpepq1z…` |
+| Coinbase maturity | 240 blocks |
+| Merged mining | AuxPoW chain ID 63 from block 1; plain blocks are also accepted |
+| Difficulty | DigiShield, one-minute blocks, limit `0x1f00ffff` |
+
+The heights are the lowest the schedule checks allow:
+
+| Height | Stage |
+|---|---|
+| 1 | SegWit and CSV active |
+| 300 | P2MR outputs valid (`pq`) |
+| 400 | Phase A: new outputs must be P2MR (`pq_phase_a`) |
+| 2080 | Classical signatures off (`pq_ec_off`) |
+
+Every block below 300 is in the 1,440-block guard window, so no P2MR output
+can exist before activation. Coinbases from block 1 mature at block 241, so
+classical coins exist to migrate before Phase A. The switch-off is 240 + 1,440
+blocks after Phase A, the minimum `IsPQScheduleSane` accepts, so the last
+classical coinbase (block 399) is spendable for at least 1,440 blocks before classical
+signatures stop. `-pqheight`, `-pqphaseadelay`, `-pqecoffdelay` and
+`-segwitheight` have no effect on this network. The network has no seed
+nodes yet; connect with `-addnode` or `-connect`.
 
 ## RPC summary
 
