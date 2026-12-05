@@ -116,7 +116,9 @@ public:
     //! while the wallet was locked and the pool could not be extended, or the wallet processed blocks from
     //! PQHeight on while locked with no unused key left in an account. Pending (in memory) until a block at or
     //! after PQHeight is processed, then recorded ("pqrescan", with that block's height), so that it survives
-    //! a restart after the wallet's locator has moved past the block.
+    //! a restart after the wallet's locator has moved past the block. Also set by a rescan that found an address
+    //! in use and derived keys it did not hold when it started (CWallet::ScanForWalletTransactions): recorded
+    //! at once, with the rescan's start height or PQHeight if that is higher.
     bool RescanRecommended() const;
     //! The block at which the need was recorded (the lowest such block), if it was recorded.
     Optional<int> RescanNoticedAt() const;
