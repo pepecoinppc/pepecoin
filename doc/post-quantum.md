@@ -21,9 +21,10 @@ the classical ones.
 | Signature | SLH-DSA-SHA2-128s (FIPS 205), 7,856 bytes, in the witness |
 | Leaf version | `0xc4` |
 | Sighash | `SIGHASH_DEFAULT` only |
-| Requires | SegWit active |
+| Requires | SegWit active (not active on Pepecoin mainnet or testnet today) |
 
-There is no MimbleWimble extension block and none is planned.
+This series adds no MimbleWimble extension block (MWEB); MWEB is separate
+work and is not covered here.
 
 ## The three stages
 
@@ -43,8 +44,9 @@ to every block after it.
    in the owner's wallet. There is no recovery mechanism today and none is
    promised.
 
-The switch-off is always at least the coinbase maturity (240 blocks) plus 1,440
-blocks after Phase A, and the node refuses to start with a schedule that does
+The switch-off is always at least the coinbase maturity (240 blocks, Pepecoin's
+maturity since block 1,000) plus 1,440 blocks (one day of one-minute blocks)
+after Phase A, and the node refuses to start with a schedule that does
 not respect this. The last classical block reward is the one just before
 Phase A, so every mined coin matures and can be migrated before the
 switch-off.
@@ -84,7 +86,7 @@ what is still valid.
   hands out no post-quantum address at all (`getnewaddress "" p2mr` is
   refused), because coins sent to one could be spent by anyone until then.
 - **HD wallets:** the post-quantum keys are derived from the wallet's HD
-  master private key (HMAC-SHA512 with the tag `PEPE-PQ-SECRET-v1`, then the
+  master private key (HMAC-SHA512 with the tag `PEP-PQ-SECRET-v1`, then the
   per-address derivation). A backup of the wallet made before the
   post-quantum keys existed therefore recovers them: when such a backup is
   loaded after activation, an unencrypted wallet creates the keys and scans
@@ -178,8 +180,8 @@ what is still valid.
   keys are created.
 - Blocks built by `getauxblock` / `createauxblock` include SegWit and
   post-quantum transactions.
-- Merge mining (AuxPoW, chain ID 74) is unchanged. The parent chain's coinbase
-  is not affected by these rules.
+- Merge mining (AuxPoW, chain ID 63, required from block 42,000) is
+  unchanged. The parent chain's coinbase is not affected by these rules.
 - Block weight limits are unchanged. Post-quantum witnesses are large, so a
   block holds fewer post-quantum spends than classical ones.
 - Validation cost: one post-quantum input takes about 8,150 weight units, so
