@@ -2163,15 +2163,23 @@ static RPCHelpMan encryptwallet()
         throw JSONRPCError(RPC_INVALID_PARAMETER, "passphrase can not be empty");
     }
 
-    const bool pq_kept_after_activation = WITH_LOCK(pwallet->cs_wallet, return !pwallet->PQSecretReplaceableWithoutAsking());
     if (!pwallet->EncryptWallet(strWalletPass)) {
         throw JSONRPCError(RPC_WALLET_ENCRYPTION_FAILED, "Error: Failed to encrypt the wallet.");
     }
 
     std::string result = "wallet encrypted; The keypool has been flushed and a new HD seed was generated (if you are using HD). You need to make a new backup.";
-    const PQScriptPubKeyMan* pq_after = WITH_LOCK(pwallet->cs_wallet, return pwallet->GetPQScriptPubKeyMan());
-    if (pq_after && pq_after->IsSetUp() && (pq_after->HasIssuedAddresses() || pq_kept_after_activation)) {
+    switch (WITH_LOCK(pwallet->cs_wallet, return pwallet->m_pq_encrypt_outcome)) {
+    case CWallet::PQEncryptOutcome::NO_KEYS:
+        break;
+    case CWallet::PQEncryptOutcome::REPLACED:
+        result += " The post-quantum keys were replaced too: an earlier output of exportpqsecret no longer covers this wallet's post-quantum addresses. Run exportpqsecret again, or back up the wallet.";
+        break;
+    case CWallet::PQEncryptOutcome::KEPT:
         result += " WARNING: post-quantum addresses were already handed out, or the post-quantum upgrade is active, so the post-quantum keys were NOT replaced. An unencrypted backup made after they were created can still spend every post-quantum coin of this wallet, also future ones: destroy such backups, or move the coins to a new wallet.";
+        break;
+    case CWallet::PQEncryptOutcome::REPLACE_FAILED:
+        result += " WARNING: the post-quantum keys could NOT be replaced (see the log). An unencrypted backup, or an earlier output of exportpqsecret, can still spend every post-quantum coin of this wallet, also future ones: move the coins to a new wallet that is encrypted before it is used.";
+        break;
     }
     return result;
 },

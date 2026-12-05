@@ -261,6 +261,9 @@ public:
     //! Whether a post-quantum address was ever handed out (such keys are not replaced by encryption).
     virtual bool pqAddressesIssued() = 0;
 
+    //! What the last encryption did with the post-quantum keys: 0 none, 1 replaced, 2 kept, 3 replacement failed.
+    virtual int pqEncryptOutcome() = 0;
+
     //! Return whether the post-quantum upgrade is active: new addresses are P2MR.
     virtual bool isPQActive() = 0;
 

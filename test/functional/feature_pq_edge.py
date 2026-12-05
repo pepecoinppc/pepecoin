@@ -110,7 +110,9 @@ class PQEdgeTest(BitcoinTestFramework):
         rot.keypoolrefill()
         before = rot.exportpqsecret()
         assert_equal((before["next_receive"], before["next_change"]), (0, 0))
-        assert "NOT replaced" not in rot.encryptwallet("pass")
+        message = rot.encryptwallet("pass")
+        assert "NOT replaced" not in message
+        assert "post-quantum keys were replaced too" in message  # an earlier exportpqsecret is stale
         rot.walletpassphrase("pass", 600)
         after = rot.exportpqsecret()
         assert after["secret"] != before["secret"]  # a new random secret

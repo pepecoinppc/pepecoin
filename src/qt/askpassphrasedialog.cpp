@@ -91,6 +91,21 @@ void AskPassphraseDialog::setModel(WalletModel *_model)
     this->model = _model;
 }
 
+//! What encryption did with the post-quantum keys (interfaces::Wallet::pqEncryptOutcome).
+static QString PQEncryptNotice(int outcome)
+{
+    switch (outcome) {
+    case 1:
+        return "<br><br>" + QObject::tr("The post-quantum keys were replaced too: a post-quantum secret exported earlier (exportpqsecret) no longer covers this wallet's post-quantum addresses. Export it again, or back up the wallet.");
+    case 2:
+        return "<br><br><b>" + QObject::tr("This does not hold for post-quantum addresses: this wallet had already handed some out, or the post-quantum upgrade is active, so their keys were not replaced. An unencrypted backup made after this wallet got post-quantum keys can still spend all its post-quantum coins, including future ones. Destroy such backups, or move the coins to a new wallet.") + "</b>";
+    case 3:
+        return "<br><br><b>" + QObject::tr("The post-quantum keys could not be replaced. An unencrypted backup, or a post-quantum secret exported earlier, can still spend all post-quantum coins of this wallet, including future ones. Move them to a new wallet that is encrypted before it is used.") + "</b>";
+    default:
+        return QString();
+    }
+}
+
 void AskPassphraseDialog::accept()
 {
     SecureString oldpass, newpass1, newpass2;
@@ -144,8 +159,7 @@ void AskPassphraseDialog::accept()
                                              "For security reasons, previous backups of the unencrypted wallet file "
                                              "will become useless as soon as you start using the new, encrypted wallet.") +
                                              "</b>" +
-                                             (model->wallet().privateKeysDisabled() || !model->wallet().pqAddressesIssued() ? QString() :
-                                              "<br><br><b>" + tr("This does not hold for post-quantum addresses: this wallet had already handed some out, so their keys were not replaced. An unencrypted backup made after this wallet got post-quantum keys can still spend all its post-quantum coins, including future ones. Destroy such backups, or move the coins to a new wallet.") + "</b>") +
+                                             PQEncryptNotice(model->wallet().pqEncryptOutcome()) +
                                              "</qt>");
                     }
                     else

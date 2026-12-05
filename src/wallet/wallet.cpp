@@ -673,16 +673,20 @@ bool CWallet::EncryptWallet(const SecureString& strWalletPassphrase)
         // wallet cannot spend what this wallet receives from now on. Possible only while no
         // post-quantum address was handed out (keys that may hold coins are never replaced), and only
         // before activation: from then on another copy of this wallet may have handed out an address.
+        m_pq_encrypt_outcome = PQEncryptOutcome::NO_KEYS;
         if (PQScriptPubKeyMan* pq = GetPQScriptPubKeyMan()) {
             if (pq->IsSetUp() && !pq->HasIssuedAddresses() && PQSecretReplaceableWithoutAsking()) {
                 CKeyingMaterial pq_secret(32);
                 GetStrongRandBytes(pq_secret.data(), pq_secret.size());
                 if (pq->ReplaceUnusedSecret(pq_secret)) {
+                    m_pq_encrypt_outcome = PQEncryptOutcome::REPLACED;
                     WalletLogPrintf("Replaced the unused post-quantum keys after encrypting the wallet.\n");
                 } else {
+                    m_pq_encrypt_outcome = PQEncryptOutcome::REPLACE_FAILED;
                     WalletLogPrintf("Warning: the post-quantum keys could not be replaced after encrypting the wallet.\n");
                 }
             } else if (pq->IsSetUp()) {
+                m_pq_encrypt_outcome = PQEncryptOutcome::KEPT;
                 WalletLogPrintf("Warning: post-quantum addresses of this wallet were already handed out, or the upgrade is active, so its post-quantum keys were not replaced. A copy of the unencrypted wallet can still spend its post-quantum coins.\n");
             }
         }

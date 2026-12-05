@@ -900,6 +900,9 @@ public:
     bool Unlock(const SecureString& strWalletPassphrase, bool accept_no_keys = false);
     bool ChangeWalletPassphrase(const SecureString& strOldWalletPassphrase, const SecureString& strNewWalletPassphrase);
     bool EncryptWallet(const SecureString& strWalletPassphrase);
+    //! What the last EncryptWallet did with the post-quantum keys.
+    enum class PQEncryptOutcome { NO_KEYS, REPLACED, KEPT, REPLACE_FAILED };
+    PQEncryptOutcome m_pq_encrypt_outcome GUARDED_BY(cs_wallet){PQEncryptOutcome::NO_KEYS};
 
     void GetKeyBirthTimes(std::map<CKeyID, int64_t> &mapKeyBirth) const EXCLUSIVE_LOCKS_REQUIRED(cs_wallet);
     unsigned int ComputeTimeSmart(const CWalletTx& wtx) const;
