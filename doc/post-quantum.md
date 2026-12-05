@@ -189,10 +189,11 @@ rebroadcast, or a restart, resubmits them later.
 - A blank wallet (`createwallet` with `blank=true`) that imported a secret
   with `importpqsecret` hands out post-quantum receive and change addresses
   once the upgrade is active.
-- A change address is used up only by a transaction that pays change. A
-  transaction without change, and the alternative the wallet builds to
-  compare fees reuses the change address of the first one (if the alternative
-  is sent and has no change, that address stays used up); `fundrawtransaction`,
+- A post-quantum change address is used up only by a transaction that pays
+  change: a transaction without change gives it back, and the alternative the
+  wallet builds to compare fees reuses the change address of the first one (if
+  the alternative is sent and has no change, that address stays used up).
+  Classical change keys are handled as before. `fundrawtransaction`,
   `walletcreatefundedpsbt` and a payment prepared in the graphical wallet keep
   their change address even if they are never sent, as a classical wallet
   does. The wallet looks 100 addresses ahead (`-pqkeypool`): after many

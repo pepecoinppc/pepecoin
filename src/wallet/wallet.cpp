@@ -3016,6 +3016,7 @@ bool CWallet::CreateTransactionInternal(
     CAmount nValue = 0;
     const OutputType change_type = TransactionChangeType(coin_control.m_change_type ? *coin_control.m_change_type : m_default_change_type, vecSend);
     ReserveDestination reservedest(this, change_type);
+    bool pq_change = false; // the reserved change address is post-quantum
     int nChangePosRequest = nChangePosInOut;
     unsigned int nSubtractFeeFromAmount = 0;
     for (const auto& recipient : vecSend)
@@ -3079,6 +3080,7 @@ bool CWallet::CreateTransactionInternal(
                     error = _("Transaction needs a change address, but we can't generate it. Please call keypoolrefill first.");
                 }
                 scriptChange = GetScriptForDestination(dest);
+                pq_change = scriptChange.IsPayToMerkleRoot();
                 // A valid destination implies a change script (and
                 // vice-versa). An empty change script will abort later, if the
                 // change keypool ran out, but change is required.
@@ -3380,11 +3382,12 @@ bool CWallet::CreateTransactionInternal(
     }
 
     // Before we return success, we assume any change key will be used to prevent
-    // accidental re-use. A transaction without change gives the reserved address back (a post-quantum
-    // change index would otherwise be used up by every transaction built).
+    // accidental re-use. A transaction without change gives a reserved post-quantum address back (its
+    // change index would otherwise be used up by every transaction built); classical keys keep the
+    // usual behaviour.
     {
         LOCK(cs_wallet); // the post-quantum manager takes cs_wallet after its own lock: keep the usual order
-        if (nChangePosInOut == -1) {
+        if (nChangePosInOut == -1 && pq_change) {
             reservedest.ReturnDestination();
         } else {
             reservedest.KeepDestination();
@@ -3433,10 +3436,11 @@ bool CWallet::CreateTransaction(
     if (res && nFeeRet > 0 /* 0 means non-functional fee rate estimation */ && m_max_aps_fee > -1 && !coin_control.m_avoid_partial_spends) {
         CCoinControl tmp_cc = coin_control;
         tmp_cc.m_avoid_partial_spends = true;
-        // Only one of the two transactions is used: let the alternative pay change to the same address
-        // instead of reserving (and keeping) another one.
+        // Only one of the two transactions is used: let the alternative pay post-quantum change to the same
+        // address instead of reserving (and keeping) another one.
         CTxDestination first_change;
         if (nChangePosInOut != -1 && boost::get<CNoDestination>(&coin_control.destChange) &&
+            tx->vout[nChangePosInOut].scriptPubKey.IsPayToMerkleRoot() &&
             ExtractDestination(tx->vout[nChangePosInOut].scriptPubKey, first_change)) {
             tmp_cc.destChange = first_change;
         }
