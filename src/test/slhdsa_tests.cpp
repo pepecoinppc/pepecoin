@@ -1,10 +1,8 @@
-// Copyright (c) 2026 The Pepecoin developers
 // Copyright (c) 2026 The Pepecoin Core developers
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 //
 // SLH-DSA-SHA2-128s (FIPS 205) and the P2MR post-quantum leaf (P2MR_LEAF_PQ, 0xc4 in Pepecoin).
-// Ported from Pepecoin (PEPE-PQ-001 W2).
 
 #include <crypto/sha256.h>
 #include <crypto/slhdsa.h>

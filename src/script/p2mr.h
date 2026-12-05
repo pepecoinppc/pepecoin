@@ -1,4 +1,3 @@
-// Copyright (c) 2026 The Pepecoin developers
 // Copyright (c) 2026 The Pepecoin Core developers
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
@@ -15,7 +14,7 @@
 #include <cstdint>
 #include <vector>
 
-/** Single-key post-quantum output. Ported from Pepecoin (PEPE-PQ-001 W4a).
+/** Single-key post-quantum output.
  *
  *  A P2MR (witness v2) output whose script tree has exactly two leaves:
  *    - leaf version P2MR_LEAF_PQ:           0x01 || SLH-DSA-SHA2-128s public key   (the only way to spend)

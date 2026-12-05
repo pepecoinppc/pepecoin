@@ -1,9 +1,8 @@
-// Copyright (c) 2026 The Pepecoin developers
 // Copyright (c) 2026 The Pepecoin Core developers
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 //
-// BIP 360 Pay-to-Merkle-Root (P2MR) validation. Ported from Pepecoin (PEPE-PQ-001 W1).
+// BIP 360 Pay-to-Merkle-Root (P2MR) validation.
 // Pepecoin uses leaf version P2MR_LEAF_PQ (0xc4) for the post-quantum leaf; 0xc2 is an unknown version.
 
 #include <coins.h>
@@ -33,7 +32,7 @@ namespace {
 
 constexpr unsigned int P2MR_FLAGS = SCRIPT_VERIFY_P2SH | SCRIPT_VERIFY_WITNESS | SCRIPT_VERIFY_TAPROOT | SCRIPT_VERIFY_P2MR;
 
-// Leaf versions with no meaning in Pepecoin: 0xc2 (Pepecoin's PQ leaf) and 0xc6.
+// Leaf versions with no meaning in Pepecoin: 0xc2 and 0xc6.
 constexpr uint8_t UNKNOWN_LEAF_VERSIONS[] = {0xc2, 0xc6};
 
 CScript P2MRScriptPubKey(const uint256& root)
@@ -174,8 +173,8 @@ BOOST_AUTO_TEST_CASE(p2mr_depth_zero_and_leaf_versions)
     BOOST_CHECK(!Verify(P2MRScriptPubKey(h0), w0_bad, P2MR_FLAGS, err));
     BOOST_CHECK_EQUAL(err, SCRIPT_ERR_WITNESS_PROGRAM_MISMATCH);
 
-    // Unknown leaf versions are upgradable (P2MR_LEAF_PQ = 0xc4 is the PQ leaf; 0xc2, the PQ leaf of
-    // Pepecoin, has no meaning here).
+    // Unknown leaf versions are upgradable (P2MR_LEAF_PQ = 0xc4 is the PQ leaf; 0xc2 has no meaning
+    // here).
     BOOST_CHECK(P2MR_LEAF_PQ == 0xc4);
     for (const uint8_t unknown : UNKNOWN_LEAF_VERSIONS) {
         BOOST_TEST_MESSAGE("unknown leaf version " << int{unknown});
@@ -353,7 +352,7 @@ BOOST_AUTO_TEST_CASE(no_ec_flag)
         BOOST_CHECK(!VerifyScript(script_sig, spk, wit, flags, BaseSignatureChecker(), &err));
         BOOST_CHECK_EQUAL(err, SCRIPT_ERR_EC_DISABLED);
     }
-    // Pepecoin has no MWEB: a witness v8 output (Pepecoin's HogAddr) is an unknown witness version like
+    // Pepecoin has no MWEB in this series: a witness v8 output is an unknown witness version like
     // any other and is frozen as well.
     BOOST_CHECK(!VerifyScript(CScript(), CScript() << OP_8 << key32, &none, flags & ~SCRIPT_VERIFY_CLEANSTACK, BaseSignatureChecker(), &err));
     BOOST_CHECK_EQUAL(err, SCRIPT_ERR_EC_DISABLED);

@@ -1,11 +1,9 @@
-// Copyright (c) 2026 The Pepecoin developers
 // Copyright (c) 2026 The Pepecoin Core developers
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 //
-// The three height-activated post-quantum stages on a regtest chain. Ported from Pepecoin
-// (PEPE-PQ-001 W3). Pepecoin has no MWEB, and its regtest coinbase maturity is 240 blocks, so the
-// stages start after a 240-block chain (Pepecoin: 100):
+// The three height-activated post-quantum stages on a regtest chain. Pepecoin's
+// regtest coinbase maturity is 240 blocks, so the stages start after a 240-block chain:
 //   PQHeight       = 242  P2MR + SLH-DSA leaf validated
 //   PQPhaseAHeight = 244  new outputs must be P2MR
 //   PQECOffHeight  = 246  secp256k1 signatures are invalid
@@ -46,7 +44,7 @@ bool SignatureHashSchnorr(uint256& hash_out, const ScriptExecutionData& execdata
 namespace {
 
 constexpr int PQ_HEIGHT = COINBASE_MATURITY + 2;
-// Fee of every test transaction. Pepecoin used 10000; Pepecoin's minimum relay fee is 0.001 per kB plus
+// Fee of every test transaction. The minimum relay fee is 0.001 per kB plus
 // a dust fee, and a post-quantum spend is about 2 kvB.
 constexpr CAmount FEE = COIN / 10;
 

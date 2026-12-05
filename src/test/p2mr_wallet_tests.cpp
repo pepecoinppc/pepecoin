@@ -1,10 +1,9 @@
-// Copyright (c) 2026 The Pepecoin developers
 // Copyright (c) 2026 The Pepecoin Core developers
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 //
-// Single-key P2MR output, key derivation and input signing (script/p2mr.h). Ported from Pepecoin
-// (PEPE-PQ-001 W4a). Pepecoin uses leaf version P2MR_LEAF_PQ (0xc4) for the post-quantum leaf.
+// Single-key P2MR output, key derivation and input signing (script/p2mr.h).
+// Pepecoin uses leaf version P2MR_LEAF_PQ (0xc4) for the post-quantum leaf.
 
 #include <chainparams.h>
 #include <key_io.h>
