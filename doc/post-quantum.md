@@ -182,8 +182,12 @@ what is still valid.
   once the upgrade is active.
 - A change address is used up only by a transaction that pays change. A
   transaction without change, and the alternative the wallet builds to
-  compare fees, do not move the change counter; `fundrawtransaction` keeps its
-  change address, as a classical wallet does.
+  compare fees, do not move the change counter; `fundrawtransaction`,
+  `walletcreatefundedpsbt` and a payment prepared in the graphical wallet keep
+  their change address even if they are never sent, as a classical wallet
+  does. The wallet looks 100 addresses ahead (`-pqkeypool`): after many
+  prepared but unsent payments, a restored backup may need `keypoolrefill`
+  with a larger number and a rescan to see later change.
 - The checksum a locked wallet checks covers its stored post-quantum public
   keys, not the address counters. A file whose counters were set back (by
   damage or by someone with access to it) hands out addresses again that were
