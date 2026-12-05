@@ -238,6 +238,7 @@ public:
         era.nHeightEffective = 42000;
         era.fAllowLegacyBlocks = false;
         m_consensus_eras[42000] = era;
+        CopyActivationHeightsToEras();
         // No mined coin may be frozen while it is still immature.
         assert(consensus.IsPQScheduleSane(COINBASE_MATURITY));
     }
@@ -296,6 +297,7 @@ public:
         era.nHeightEffective = 42000;
         era.fAllowLegacyBlocks = false;
         m_consensus_eras[42000] = era;
+        CopyActivationHeightsToEras();
         assert(consensus.IsPQScheduleSane(COINBASE_MATURITY));
     }
 };
@@ -658,6 +660,9 @@ void CDogecoinRegTestParams::UpdateActivationParametersFromArgs(const ArgsManage
             LogPrintf("Warning: this regtest post-quantum schedule would not be accepted on mainnet: the classical switch-off must come at least %d blocks after Phase A, or newly mined classical coins are frozen before they mature.\n", COINBASE_MATURITY + Consensus::Params::PQ_MIN_BLOCKS_AFTER_MATURITY);
         }
     }
+
+    // The eras were copied from `consensus` before these heights were known.
+    CopyActivationHeightsToEras();
 
     if (!args.IsArgSet("-vbparams")) return;
 

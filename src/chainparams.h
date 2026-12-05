@@ -99,6 +99,18 @@ public:
 protected:
     CChainParams() {}
 
+    /** The segwit and post-quantum heights are the same in every era. The eras are copies of `consensus`
+     *  made when the network's parameters are set up: call this after any later change of those heights. */
+    void CopyActivationHeightsToEras()
+    {
+        for (auto& era : m_consensus_eras) {
+            era.second.SegwitHeight = consensus.SegwitHeight;
+            era.second.PQHeight = consensus.PQHeight;
+            era.second.PQPhaseAHeight = consensus.PQPhaseAHeight;
+            era.second.PQECOffHeight = consensus.PQECOffHeight;
+        }
+    }
+
     Consensus::Params consensus;
     std::map<int, Consensus::Params> m_consensus_eras;
     CMessageHeader::MessageStartChars pchMessageStart;

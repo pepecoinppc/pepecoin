@@ -423,4 +423,32 @@ BOOST_AUTO_TEST_CASE(pq_schedule_sanity)
     BOOST_CHECK(!g.IsPQPreActivationGuard(100));
 }
 
+// Every era of a network has the same activation heights as its main parameters, also when they are
+// changed after the eras were set up (regtest's -segwitheight and -pqheight).
+BOOST_AUTO_TEST_CASE(pq_heights_in_every_era)
+{
+    ArgsManager args;
+    args.ForceSetArg("-segwitheight", "5");
+    args.ForceSetArg("-pqheight", "300");
+    args.ForceSetArg("-pqphaseadelay", "10");
+    args.ForceSetArg("-pqecoffdelay", "2000");
+    const auto check = [](const CChainParams& params) {
+        const Consensus::Params& c = params.GetConsensus();
+        for (const int height : {0, 1, 9, 10, 19, 20, 299, 300, 1000, 1249, 1250, 41999, 42000, 1000000}) {
+            const Consensus::Params& era = params.GetConsensus(height);
+            BOOST_CHECK_EQUAL(era.SegwitHeight, c.SegwitHeight);
+            BOOST_CHECK_EQUAL(era.PQHeight, c.PQHeight);
+            BOOST_CHECK_EQUAL(era.PQPhaseAHeight, c.PQPhaseAHeight);
+            BOOST_CHECK_EQUAL(era.PQECOffHeight, c.PQECOffHeight);
+        }
+    };
+    const auto regtest = CreateChainParams(args, CBaseChainParams::REGTEST);
+    BOOST_CHECK_EQUAL(regtest->GetConsensus().PQHeight, 300);
+    BOOST_CHECK_EQUAL(regtest->GetConsensus(25).PQHeight, 300);
+    BOOST_CHECK_EQUAL(regtest->GetConsensus(25).SegwitHeight, 5);
+    check(*regtest);
+    check(*CreateChainParams(args, CBaseChainParams::MAIN));
+    check(*CreateChainParams(args, CBaseChainParams::TESTNET));
+}
+
 BOOST_AUTO_TEST_SUITE_END()
