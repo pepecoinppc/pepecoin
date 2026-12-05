@@ -83,6 +83,7 @@ void PQScriptPubKeyMan::AddKey(uint32_t account, uint32_t index, const slhdsa::P
 {
     m_keys[KeyId(account, index)] = pubkey;
     m_scripts[p2mr::BuildSingleKeyOutput(pubkey).script_pubkey] = KeyId(account, index);
+    ++m_keys_added;
 }
 
 bool PQScriptPubKeyMan::HasAnyState() const
@@ -302,6 +303,7 @@ bool PQScriptPubKeyMan::VerifyUnissuedKeys(const CKeyingMaterial& secret, Wallet
         if (!batch.WritePQKey(account, index, ToBytes(pk))) return false;
         it->second = pk;
         m_scripts[p2mr::BuildSingleKeyOutput(pk).script_pubkey] = KeyId(account, index);
+        ++m_keys_added;
     }
     m_unissued_keys_verified = true;
     return true;
@@ -498,7 +500,6 @@ void PQScriptPubKeyMan::MarkUnusedAddresses(const CScript& script)
             LogPrintf("ERROR: could not record that post-quantum address %u/%u was used.\n", account, index);
         }
         m_next[account] = index + 1;
-        ++m_found_in_use;
         if (!TopUp()) {
             // Locked: the pool cannot follow the addresses that are being found in use. Coins on
             // addresses beyond the stored keys are not seen until the wallet is unlocked and rescanned.
@@ -599,29 +600,10 @@ uint32_t PQScriptPubKeyMan::GetNextIndex(uint32_t account) const
     return account < 2 ? m_next[account] : 0;
 }
 
-uint64_t PQScriptPubKeyMan::GetFoundInUseCount() const
+uint64_t PQScriptPubKeyMan::GetKeysAdded() const
 {
     LOCK(cs_pq);
-    return m_found_in_use;
-}
-
-PQScriptPubKeyMan::ScanMark PQScriptPubKeyMan::GetScanMark() const
-{
-    ScanMark mark;
-    mark.receive_end = GetKeyEnd(ACCOUNT_RECEIVE);
-    mark.change_end = GetKeyEnd(ACCOUNT_CHANGE);
-    mark.found = GetFoundInUseCount();
-    return mark;
-}
-
-bool PQScriptPubKeyMan::KeysDerivedSince(const ScanMark& mark) const
-{
-    return GetKeyEnd(ACCOUNT_RECEIVE) > mark.receive_end || GetKeyEnd(ACCOUNT_CHANGE) > mark.change_end;
-}
-
-bool PQScriptPubKeyMan::FoundNewKeysSince(const ScanMark& mark) const
-{
-    return GetFoundInUseCount() != mark.found && KeysDerivedSince(mark);
+    return m_keys_added;
 }
 
 uint32_t PQScriptPubKeyMan::GetKeyEnd(uint32_t account) const

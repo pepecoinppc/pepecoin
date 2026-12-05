@@ -116,8 +116,8 @@ public:
     //! while the wallet was locked and the pool could not be extended, or the wallet processed blocks from
     //! PQHeight on while locked with no unused key left in an account. Pending (in memory) until a block at or
     //! after PQHeight is processed, then recorded ("pqrescan", with that block's height), so that it survives
-    //! a restart after the wallet's locator has moved past the block. Also set by a rescan that found an address
-    //! in use and derived keys it did not hold when it started (CWallet::ScanForWalletTransactions): recorded
+    //! a restart after the wallet's locator has moved past the block. Also set by a rescan during which keys were
+    //! added (GetKeysAdded; CWallet::ScanForWalletTransactions): recorded
     //! at once, with the rescan's start height or PQHeight if that is higher.
     bool RescanRecommended() const;
     //! The block at which the need was recorded (the lowest such block), if it was recorded.
@@ -142,27 +142,14 @@ public:
     bool IsHandedOut(const CScript& script) const;
     //! Next index that will be handed out for an account.
     uint32_t GetNextIndex(uint32_t account) const;
-    //! How many times a transaction showed an address at or after its account's next index in use (each
-    //! one moves the next index and extends the pool). Addresses handed out by the wallet are not counted.
-    uint64_t GetFoundInUseCount() const;
     //! One past the highest index whose key is stored for an account (0 if none).
     uint32_t GetKeyEnd(uint32_t account) const;
-    //! The key ends of both accounts and the found-in-use count, taken when a rescan starts.
-    struct ScanMark {
-        uint32_t receive_end{0};
-        uint32_t change_end{0};
-        uint64_t found{0};
-    };
-    ScanMark GetScanMark() const;
-    //! True if keys were derived past the mark's key ends, for any reason (an address found in use, handed
-    //! out, or a top-up). A rescan during which this happened looked for those keys only in the blocks after
-    //! it, so it does not clear a recorded need for a rescan.
-    bool KeysDerivedSince(const ScanMark& mark) const;
-    //! True if, since `mark`, an address was found in use and keys were derived past the key ends of then: the
-    //! rescan records a need for another. Keys derived for addresses the wallet hands out alone do not count
-    //! (such a rescan records nothing, but does not clear either); neither does an address found in use whose
-    //! key, and the look-ahead after it, were already stored at the mark (a pool filled with keypoolrefill).
-    bool FoundNewKeysSince(const ScanMark& mark) const;
+    //! How many keys were added or replaced in memory so far (only ever grows; memory only). A rescan reads it
+    //! when it starts: a key added while it ran was looked for only in the blocks scanned after that, whatever
+    //! the reason (an address found in use, handed out, a top-up), so such a rescan asks for another one and
+    //! never clears the recorded need. An address found among keys held at the start (a pool filled with
+    //! keypoolrefill) adds none, if the pool already reaches past it.
+    uint64_t GetKeysAdded() const;
 
     // Loading from the wallet database.
     bool LoadSecret(const std::vector<unsigned char>& secret);
@@ -196,7 +183,7 @@ private:
     std::map<KeyId, slhdsa::PublicKey> m_keys GUARDED_BY(cs_pq);
     std::map<CScript, KeyId> m_scripts GUARDED_BY(cs_pq);
     uint32_t m_next[2] GUARDED_BY(cs_pq){0, 0};
-    uint64_t m_found_in_use GUARDED_BY(cs_pq){0}; //!< see GetFoundInUseCount (memory only)
+    uint64_t m_keys_added GUARDED_BY(cs_pq){0}; //!< see GetKeysAdded
     //! Indexes at or after m_next handed out by GetReservedDestination, not kept or returned yet (memory only).
     std::set<uint32_t> m_reserved[2] GUARDED_BY(cs_pq);
     bool m_rescan_pending GUARDED_BY(cs_pq){false};     //!< noticed, not recorded yet

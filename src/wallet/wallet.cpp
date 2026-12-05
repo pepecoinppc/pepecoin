@@ -1885,7 +1885,7 @@ CWallet::ScanResult CWallet::ScanForWalletTransactions(const uint256& start_bloc
     // topped up first: an earlier locked scan may have moved the address counters past the stored keys. If that
     // fails, the keys after the counters are not looked for, so the scan cannot resolve the gap.
     Optional<uint64_t> pq_rescan_token;
-    PQScriptPubKeyMan::ScanMark pq_mark; // keys derived and addresses found in use when the scan starts
+    Optional<uint64_t> pq_keys_at_start; // GetKeysAdded when the scan starts
     {
         LOCK(cs_wallet);
         PQScriptPubKeyMan* pq = GetPQScriptPubKeyMan();
@@ -1898,7 +1898,7 @@ CWallet::ScanResult CWallet::ScanForWalletTransactions(const uint256& start_bloc
                 }
             }
             // Also when locked: the wallet can be unlocked during the scan and derive keys from then on.
-            pq_mark = pq->GetScanMark();
+            pq_keys_at_start = pq->GetKeysAdded();
         }
     }
     ShowProgress(strprintf("%s " + _("Rescanning...").translated, GetDisplayName()), 0); // show rescan progress in GUI as dialog or on splashscreen, if -rescan on startup
@@ -1989,13 +1989,14 @@ CWallet::ScanResult CWallet::ScanForWalletTransactions(const uint256& start_bloc
     {
         LOCK(cs_wallet);
         PQScriptPubKeyMan* pq = GetPQScriptPubKeyMan();
-        // An address found in use extends the pool: keys derived during this scan were not looked for in the
-        // blocks scanned before them, and an earlier block may pay one of them (addresses are not always paid
-        // in the order they were handed out). Record that a rescan is needed; the next one starts with those
-        // keys. Addresses the wallet hands out during the scan are not counted as found.
-        if (pq && pq->IsSetUp() && pq->FoundNewKeysSince(pq_mark)) {
+        // Keys added during this scan (for an address found in use, one handed out meanwhile, or a top-up) were
+        // not looked for in the blocks scanned before them, and an earlier block may pay one of them (addresses
+        // are not always paid in the order they were handed out). Record that a rescan is needed; the next one
+        // starts with those keys. A manager set up during the scan has a new random secret: no earlier block
+        // can pay it.
+        if (pq && pq->IsSetUp() && pq_keys_at_start && pq->GetKeysAdded() != *pq_keys_at_start) {
             pq_rescan_token.reset();
-            pq->MarkRescanPending("The rescan found post-quantum addresses in use and derived new keys as it went; earlier blocks may pay them.");
+            pq->MarkRescanPending("The wallet derived post-quantum keys during the rescan; earlier blocks may pay them.");
             const int pq_height{Params().GetConsensus().PQHeight};
             pq->RecordRescanIfPending(std::max(start_height, pq_height == std::numeric_limits<int>::max() ? start_height : pq_height));
         }
@@ -2005,13 +2006,7 @@ CWallet::ScanResult CWallet::ScanForWalletTransactions(const uint256& start_bloc
     if (complete && pq_rescan_token && !max_height && start_height <= Params().GetConsensus().PQHeight) {
         LOCK(cs_wallet);
         PQScriptPubKeyMan* pq = GetPQScriptPubKeyMan();
-        // Keys derived during the scan (also for addresses handed out meanwhile) were not looked for in the blocks
-        // scanned before them: an address handed out may hide a found one, so such a scan clears nothing.
-        if (pq && !IsLocked() && !pq->KeysDerivedSince(pq_mark)) {
-            pq->FinishRescan(*pq_rescan_token);
-        } else if (pq && pq->RescanRecommended()) {
-            WalletLogPrintf("Post-quantum keys: the wallet derived keys during the rescan; run rescanblockchain again to clear the need for a rescan.\n");
-        }
+        if (pq && !IsLocked()) pq->FinishRescan(*pq_rescan_token);
     }
     return result;
 }
@@ -3773,7 +3768,7 @@ bilingual_str CWallet::PQRescanWarning() const
     if (pq) noticed = pq->RescanNoticedAt();
     const int pq_height = Params().GetConsensus().PQHeight;
     // The rescan must start at or below PQHeight; the block where it was noticed is only reported.
-    return strprintf(_("P2MR coins of this wallet may be missing (first noticed at block %d): it processed blocks while locked and could not derive the post-quantum keys it needed, or a rescan found addresses in use and derived keys that earlier blocks may pay. Unlock the wallet and run rescanblockchain %d (again until getwalletinfo no longer reports pq_rescan_needed)."),
+    return strprintf(_("P2MR coins of this wallet may be missing (first noticed at block %d): it processed blocks while locked and could not derive the post-quantum keys it needed, or it derived keys during a rescan that earlier blocks may pay. Unlock the wallet and run rescanblockchain %d (again until getwalletinfo no longer reports pq_rescan_needed)."),
                      noticed ? *noticed : pq_height, pq_height);
 }
 

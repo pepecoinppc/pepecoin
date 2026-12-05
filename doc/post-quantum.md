@@ -151,15 +151,14 @@ rebroadcast, or a restart, resubmits them later.
   then. An unlocked rescan that finds addresses in use extends the pool as
   it goes, but the keys it derives on the way were not looked for in the
   blocks before them (addresses are not always paid in the order they were
-  handed out). Such a rescan records that a rescan is still needed (see
-  below), also when the wallet was unlocked only during the scan: run
-  `rescanblockchain` again until `getwalletinfo` no longer reports it.
-  Only a rescan that, under the conditions below, derives no post-quantum
-  key while it runs clears it (an address found among keys it already held,
-  for example after `keypoolrefill`, was looked for in every block).
-  Addresses the wallet hands out are not counted as found, but one handed
-  out during a rescan derives a key, so that rescan does not clear the
-  record either: run it again. A rescan that cannot extend the pool before
+  handed out). A rescan during which the wallet derives any post-quantum
+  key (for an address found in use, or one handed out while it runs)
+  records that a rescan is still needed (see below), also when the wallet
+  was unlocked only during the scan: run `rescanblockchain` again until
+  `getwalletinfo` no longer reports it. Only a rescan that, under the
+  conditions below, derives no key while it runs clears it (an address
+  found among keys it already held, for example after `keypoolrefill`, was
+  looked for in every block). A rescan that cannot extend the pool before
   it starts does not clear it. Each post-quantum key takes tens of milliseconds to derive, for
   receive and change addresses alike, and the wallet (and the node's block
   processing, which waits for it) is busy meanwhile: `keypoolrefill 1000`
