@@ -138,6 +138,7 @@ static const CRPCConvertParam vRPCConvertParams[] =
     { "importpqsecret", 1, "next_receive" },
     { "importpqsecret", 2, "next_change" },
     { "importpqsecret", 4, "rescan" },
+    { "importpqsecret", 5, "replace_unused" },
     { "importaddress", 2, "rescan" },
     { "importaddress", 3, "p2sh" },
     { "importpubkey", 2, "rescan" },

@@ -671,9 +671,10 @@ bool CWallet::EncryptWallet(const SecureString& strWalletPassphrase)
         }
         // Post-quantum keys: like the HD seed above, replace them, so that a copy of the unencrypted
         // wallet cannot spend what this wallet receives from now on. Possible only while no
-        // post-quantum address was handed out: keys that may hold coins are never replaced.
+        // post-quantum address was handed out (keys that may hold coins are never replaced), and only
+        // before activation: from then on another copy of this wallet may have handed out an address.
         if (PQScriptPubKeyMan* pq = GetPQScriptPubKeyMan()) {
-            if (pq->IsSetUp() && !pq->HasIssuedAddresses()) {
+            if (pq->IsSetUp() && !pq->HasIssuedAddresses() && PQSecretReplaceableWithoutAsking()) {
                 CKeyingMaterial pq_secret(32);
                 GetStrongRandBytes(pq_secret.data(), pq_secret.size());
                 if (pq->ReplaceUnusedSecret(pq_secret)) {
@@ -682,7 +683,7 @@ bool CWallet::EncryptWallet(const SecureString& strWalletPassphrase)
                     WalletLogPrintf("Warning: the post-quantum keys could not be replaced after encrypting the wallet.\n");
                 }
             } else if (pq->IsSetUp()) {
-                WalletLogPrintf("Warning: post-quantum addresses of this wallet were already handed out, so its post-quantum keys were not replaced. A copy of the unencrypted wallet can still spend its post-quantum coins.\n");
+                WalletLogPrintf("Warning: post-quantum addresses of this wallet were already handed out, or the upgrade is active, so its post-quantum keys were not replaced. A copy of the unencrypted wallet can still spend its post-quantum coins.\n");
             }
         }
         Lock();
@@ -3715,15 +3716,28 @@ bool CWallet::ExportPQSecret(CKeyingMaterial& secret, uint32_t& next_receive, ui
     return true;
 }
 
-bool CWallet::ImportPQSecret(const CKeyingMaterial& secret, uint32_t next_receive, uint32_t next_change, const std::string& fingerprint, std::string& error)
+bool CWallet::PQSecretReplaceableWithoutAsking() const
+{
+    AssertLockHeld(cs_wallet);
+    const int pq_height = Params().GetConsensus().PQHeight;
+    const Optional<int> chain_height = chain().getHeight();
+    return !IsPQActive() && (!chain_height || *chain_height + 1 < pq_height) && !chain().isInitialBlockDownload();
+}
+
+bool CWallet::ImportPQSecret(const CKeyingMaterial& secret, uint32_t next_receive, uint32_t next_change, const std::string& fingerprint, std::string& error, bool replace_unused)
 {
     LOCK(cs_wallet);
     PQScriptPubKeyMan* pq = GetPQScriptPubKeyMan();
-    // Keys that never handed out an address hold no coins and can be replaced: a restored wallet may
-    // have derived them from an HD seed that is not the one its post-quantum coins belong to.
+    // Keys that never handed out an address hold no coins of this wallet and can be replaced. From
+    // activation on only when asked to: another copy of this wallet (an older backup that is still in use)
+    // may have handed out one of its addresses, and this wallet would then not see those coins.
     const bool replace = pq && pq->IsSetUp() && !pq->HasIssuedAddresses();
     if (pq && pq->HasAnyState() && !replace) {
         error = _("Error: this wallet already has post-quantum keys in use. Import the secret into a wallet that has none: a secret that may hold coins is never replaced.").translated;
+        return false;
+    }
+    if (replace && !replace_unused && !PQSecretReplaceableWithoutAsking()) {
+        error = strprintf(_("Error: this wallet already holds a different post-quantum secret, and the post-quantum upgrade is active (from block %d) or the node is still syncing. A secret is replaced without asking only before activation, because another copy of this wallet may already have handed out its addresses. Import it into a new wallet (createwallet); or, only if no copy of this wallet ever handed out a post-quantum address, pass replace_unused=true.").translated, Params().GetConsensus().PQHeight);
         return false;
     }
     if (IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS)) {

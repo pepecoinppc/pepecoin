@@ -2163,14 +2163,15 @@ static RPCHelpMan encryptwallet()
         throw JSONRPCError(RPC_INVALID_PARAMETER, "passphrase can not be empty");
     }
 
+    const bool pq_kept_after_activation = WITH_LOCK(pwallet->cs_wallet, return !pwallet->PQSecretReplaceableWithoutAsking());
     if (!pwallet->EncryptWallet(strWalletPass)) {
         throw JSONRPCError(RPC_WALLET_ENCRYPTION_FAILED, "Error: Failed to encrypt the wallet.");
     }
 
     std::string result = "wallet encrypted; The keypool has been flushed and a new HD seed was generated (if you are using HD). You need to make a new backup.";
     const PQScriptPubKeyMan* pq_after = WITH_LOCK(pwallet->cs_wallet, return pwallet->GetPQScriptPubKeyMan());
-    if (pq_after && pq_after->HasIssuedAddresses()) {
-        result += " WARNING: post-quantum addresses were already handed out, so the post-quantum keys were NOT replaced. An unencrypted backup made after they were created can still spend every post-quantum coin of this wallet, also future ones: destroy such backups, or move the coins to a new wallet.";
+    if (pq_after && pq_after->IsSetUp() && (pq_after->HasIssuedAddresses() || pq_kept_after_activation)) {
+        result += " WARNING: post-quantum addresses were already handed out, or the post-quantum upgrade is active, so the post-quantum keys were NOT replaced. An unencrypted backup made after they were created can still spend every post-quantum coin of this wallet, also future ones: destroy such backups, or move the coins to a new wallet.";
     }
     return result;
 },
@@ -4658,7 +4659,7 @@ static const CRPCCommand commands[] =
     { "wallet",             "importmulti",                      &importmulti,                   {"requests","options"} },
     { "wallet",             "importprivkey",                    &importprivkey,                 {"privkey","label","rescan"} },
     { "wallet",             "exportpqsecret",                   &exportpqsecret,                {} },
-    { "wallet",             "importpqsecret",                   &importpqsecret,                {"secret","next_receive","next_change","fingerprint","rescan"} },
+    { "wallet",             "importpqsecret",                   &importpqsecret,                {"secret","next_receive","next_change","fingerprint","rescan","replace_unused"} },
     { "wallet",             "importprunedfunds",                &importprunedfunds,             {"rawtransaction","txoutproof"} },
     { "wallet",             "importpubkey",                     &importpubkey,                  {"pubkey","label","rescan"} },
     { "wallet",             "importwallet",                     &importwallet,                  {"filename"} },

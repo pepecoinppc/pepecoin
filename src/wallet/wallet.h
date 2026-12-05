@@ -1288,7 +1288,13 @@ public:
     //! Set up the post-quantum keys from an exported secret. Only for a wallet that has none.
     //! next_receive / next_change: the address counters that the export reported. fingerprint: if not
     //! empty, the secret must have it.
-    bool ImportPQSecret(const CKeyingMaterial& secret, uint32_t next_receive, uint32_t next_change, const std::string& fingerprint, std::string& error);
+    //! `replace_unused`: from activation on, replace this wallet's own secret that never handed out an address
+    //! anyway (the user states that no copy of the wallet did); before activation that is done without it.
+    bool ImportPQSecret(const CKeyingMaterial& secret, uint32_t next_receive, uint32_t next_change, const std::string& fingerprint, std::string& error, bool replace_unused = false);
+    //! True while an unused post-quantum secret may be replaced without asking: the wallet's and the node's
+    //! chain are below PQHeight and the node is not in initial sync (the network may already be past it).
+    //! From activation on, another copy of this wallet may have handed out an address of the secret.
+    bool PQSecretReplaceableWithoutAsking() const EXCLUSIVE_LOCKS_REQUIRED(cs_wallet);
     //! A new post-quantum (P2MR) receiving address. Refused until the upgrade is active for the next
     //! block: before that, anyone could spend coins sent to such an address.
     bool GetNewPQDestination(const std::string& label, CTxDestination& dest, std::string& error);

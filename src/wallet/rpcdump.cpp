@@ -254,7 +254,9 @@ RPCHelpMan importpqsecret()
 {
     return RPCHelpMan{"importpqsecret",
                 "\nSets up the post-quantum (P2MR) keys of this wallet from a secret revealed by exportpqsecret.\n"
-                "Only for a wallet that has no post-quantum keys yet: an existing secret is never replaced.\n"
+                "Only for a wallet that has no post-quantum keys in use: a secret that handed out an address is never replaced.\n"
+                "A different secret of this wallet that never handed out an address is replaced before the post-quantum\n"
+                "upgrade activates (and while the node is not syncing); from then on only with replace_unused=true.\n"
                 "Give the address counters that exportpqsecret reported: without them the wallet would hand out\n"
                 "addresses that were already given to someone, and may not see coins on later ones.\n"
                 "\nNote: This call can take a long time to complete if rescan is true, during that time, other rpc calls\n"
@@ -266,6 +268,7 @@ RPCHelpMan importpqsecret()
                     {"next_change", RPCArg::Type::NUM, /* default */ "0", "The next_change value that exportpqsecret reported (or a later one)"},
                     {"fingerprint", RPCArg::Type::STR, /* default */ "", "The fingerprint that exportpqsecret reported; if given, a secret that does not have it is refused"},
                     {"rescan", RPCArg::Type::BOOL, /* default */ "true", "Rescan the wallet for transactions"},
+                    {"replace_unused", RPCArg::Type::BOOL, /* default */ "false", "From activation on, replace a different post-quantum secret of this wallet that never handed out an address. Only if no copy of this wallet ever handed out a post-quantum address: this wallet would not see coins sent to one. Before activation such a secret is replaced without it"},
                 },
                 RPCResult{RPCResult::Type::NONE, "", ""},
                 RPCExamples{
@@ -298,6 +301,7 @@ RPCHelpMan importpqsecret()
         }
         const std::string fingerprint = request.params[3].isNull() ? "" : request.params[3].get_str();
         if (!request.params[4].isNull()) rescan = request.params[4].get_bool();
+        const bool replace_unused = !request.params[5].isNull() && request.params[5].get_bool();
         if (rescan && pwallet->chain().havePruned()) {
             throw JSONRPCError(RPC_WALLET_ERROR, "Rescan is disabled when blocks are pruned");
         }
@@ -309,7 +313,7 @@ RPCHelpMan importpqsecret()
         CKeyingMaterial secret(bytes.begin(), bytes.end());
         memory_cleanse(bytes.data(), bytes.size());
         std::string error;
-        if (!pwallet->ImportPQSecret(secret, next[0], next[1], fingerprint, error)) throw JSONRPCError(RPC_WALLET_ERROR, error);
+        if (!pwallet->ImportPQSecret(secret, next[0], next[1], fingerprint, error, replace_unused)) throw JSONRPCError(RPC_WALLET_ERROR, error);
     }
     if (rescan) {
         RescanWallet(*pwallet, reserver);
