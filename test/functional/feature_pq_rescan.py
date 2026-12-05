@@ -10,6 +10,9 @@ after which the wallet's locator has moved past the block), reported at every lo
 cleared only by a rescan that starts at or below PQHeight, has no stop height and ends with the wallet unlocked.
 """
 from decimal import Decimal
+import os
+import shutil
+import subprocess
 
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import assert_equal
@@ -68,6 +71,22 @@ class PQRescanTest(BitcoinTestFramework):
         locked = node.get_wallet_rpc("locked")
         assert_equal(self.info(locked), (True, PQ_HEIGHT, noticed))
         assert_equal(locked.getbalance(), Decimal("1"))
+
+        if not self.options.descriptors and self.is_wallet_tool_compiled():
+            self.log.info("...and a salvaged copy of the wallet file keeps it")
+            wallets = os.path.join(node.datadir, self.chain, "wallets")
+            os.makedirs(os.path.join(wallets, "salvaged"))
+            locked.backupwallet(os.path.join(wallets, "salvaged", self.wallet_data_filename))
+            tool = self.config["environment"]["BUILDDIR"] + "/src/pepecoin-wallet" + self.config["environment"]["EXEEXT"]
+            subprocess.run([tool, "-datadir=%s" % node.datadir, "-chain=%s" % self.chain, "-wallet=salvaged", "salvage"],
+                           check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            res = node.loadwallet("salvaged")
+            assert "may be missing" in res["warning"], res
+            # The salvaged file has no best-block locator, so the load rescans from the start while locked and
+            # meets PQHeight with no unused key: the earliest height where it was noticed is PQHeight.
+            assert_equal(self.info(node.get_wallet_rpc("salvaged")), (True, PQ_HEIGHT, PQ_HEIGHT))
+            node.unloadwallet("salvaged")
+            shutil.rmtree(os.path.join(wallets, "salvaged"))
 
         self.log.info("A rescan while locked does not clear it")
         locked.rescanblockchain(0)
