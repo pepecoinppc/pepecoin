@@ -178,6 +178,7 @@ JSON_TEST_FILES = \
   test/data/key_io_invalid.json \
   test/data/script_tests.json \
   test/data/sighash.json \
+  test/data/p2mr_signing_vectors.json \
   test/data/slhdsa_acvp.json \
   test/data/tx_invalid.json \
   test/data/tx_valid.json
@@ -257,6 +258,7 @@ BITCOIN_TESTS =\
   test/multisig_tests.cpp \
   test/net_tests.cpp \
   test/netbase_tests.cpp \
+  test/p2mr_signing_tests.cpp \
   test/p2mr_tests.cpp \
   test/p2mr_wallet_tests.cpp \
   test/pmt_tests.cpp \

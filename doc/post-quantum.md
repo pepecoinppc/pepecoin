@@ -250,6 +250,10 @@ rebroadcast, or a restart, resubmits them later.
   the wallet payout is classical before activation and post-quantum from
   activation on. `createauxblock` refuses a post-quantum payout address before
   activation and a classical one from Phase A.
+- **Pools and services that sign payouts with their own code:** follow
+  [p2mr-signing.md](p2mr-signing.md) and check against its test vectors.
+  A P2MR output with only the post-quantum leaf (no padding leaf) is
+  anyone-can-spend.
 - **Pools that mine to a locked wallet with `getauxblock`:** before
   activation, unlock the wallet once and run `keypoolrefill`. This creates the
   post-quantum keys, so the wallet can pay to them while locked. Without it
