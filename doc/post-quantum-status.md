@@ -5,7 +5,7 @@ itself is described in [post-quantum.md](post-quantum.md); how to run the
 tests is in [post-quantum-testing.md](post-quantum-testing.md).
 
 **Summary.** The code is a complete draft: consensus rules, wallet, RPC,
-graphical wallet and mining. It passes its tests on macOS,
+graphical wallet, mining and a test network. It passes its tests on macOS,
 Linux and Windows. It has not been reviewed by a human. No activation heights
 are set for mainnet or testnet, and none should be until the items under
 "Not done" that are marked *before activation* are closed.
@@ -15,8 +15,7 @@ are set for mainnet or testnet, and none should be until the items under
 ### Verification
 
 Results on two commits: `f39478903` (the upgrade alone) and `ac01ec1c8` (the
-same code plus a proposed public test network, which is not part of this
-branch). The commits that add this
+same code plus the `pepetestpq` test network). The commits that add this
 documentation and the `fs.cpp` build fix come after them; the checks repeated
 on those are listed below the table. Commit ids change if the commits are
 signed again; the code does not. Mac: Apple M2 Ultra, macOS 26. Linux: Ubuntu
@@ -38,19 +37,21 @@ signed again; the code does not. Mac: Apple M2 Ultra, macOS 26. Linux: Ubuntu
 | Cross-build `x86_64-w64-mingw32`, no GUI | Linux | `f39478903` | OK (with the `fs.cpp` build fix, now on the branch) |
 | Post-quantum unit suites under wine | Windows build | `f39478903` | 6 suites: 31/31 cases, including the NIST ACVP vectors |
 | Unit tests, full, under wine | Windows build | `f39478903` | 495/495, 7,163,244 assertions |
-| Proposed test network: two private nodes merge-mined through all three stages | macOS, 127.0.0.1 only | `ac01ec1c8` | 72/72 checks |
+| `pepetestpq`: two private nodes merge-mined through 300, 400 and 2080 to block 2089 | macOS, 127.0.0.1 only | `ac01ec1c8` | 72/72 checks |
 | libFuzzer, P2MR target | macOS | earlier tip, same P2MR code | 1 h, 10,536,685 runs and 30 min, 5,556,444 runs; no crash |
 | Benchmark | macOS | earlier tip | about 0.44 ms to verify one input; a block of 490 inputs in 0.41 s on one thread |
 
-Repeated on this branch's code with the `fs.cpp` build fix (the commit
-before this documentation):
+Repeated on this branch's code (the upgrade with the `fs.cpp` build fix,
+plus the test network):
 
-- macOS: build OK; `fs_tests` and the wallet unit suites 35/35;
-  post-quantum unit suites 31/31; post-quantum functional tests 18/18
-  (288 s); the regtest walkthrough of the testing guide gave the outputs it
-  shows.
-- Windows: the cross-build from the branch, with no local change, built OK;
-  under wine `p2mr_tests` 7/7 and `slhdsa_acvp_tests` 3/3.
+- macOS: build OK; post-quantum unit suites 32/32; post-quantum functional
+  tests 19/19 (263 s); the regtest walkthrough and the two-node section of
+  the testing guide gave the outputs they show.
+- The `contrib/pepetestpq/proof.py` run (72/72, 27 minutes) was on
+  `ac01ec1c8`, whose code differs from this branch only by the `fs.cpp`
+  include, which is compiled on Windows only.
+- Windows: the cross-build of the upgrade alone with the fix built OK with
+  no local change; under wine `p2mr_tests` 7/7 and `slhdsa_acvp_tests` 3/3.
 
 The four skipped functional tests are `interface_zmq.py` (built without ZMQ)
 and the three `rpc_bind.py` variants; the base code skips them too. The unit
@@ -103,9 +104,8 @@ external data (`DIR_UNIT_TEST_DATA`).
   signatures).
 - **Side channels.** Signing has not been assessed for constant time or
   other side channels.
-- **Public test network.** There is none. A network with the schedule fixed
-  in its parameters is proposed separately; it was only run as two private
-  nodes on one machine. There is no seed node and no pool. A run with independent
+- **Public test network.** `pepetestpq` was only run as two private nodes on
+  one machine. There is no seed node and no pool. A run with independent
   miners, merge mining with a real parent chain, many wallets and a real
   network is still needed. *Before activation.*
 - **SegWit.** SegWit has never been active on Pepecoin mainnet or testnet,
@@ -148,7 +148,7 @@ external data (`DIR_UNIT_TEST_DATA`).
 | Fuzzing | Run the P2MR fuzz target for days; add targets for transactions and blocks with P2MR inputs |
 | Differential testing | Compare signatures and verification results with another SLH-DSA implementation |
 | Side channels | Assess the signing code for timing leaks |
-| Test network | Help set up the proposed public test network: a seed node, a merge-mining pool, independent miners |
+| Test network | Run a public `pepetestpq` node or a merge-mining pool, and report what breaks |
 | SegWit | Write and run a test plan for SegWit with AuxPoW on this chain |
 | Release | Set up reproducible builds and signing |
 

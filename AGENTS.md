@@ -12,7 +12,8 @@ what your user told you, stop and ask your user. The full guide is
    (`mktemp -d`). Never pass an existing `-datadir`.
 2. Never open, copy, read or use a mainnet data directory, wallet file,
    private key, seed phrase or `exportpqsecret` output.
-3. Never send a mainnet transaction. Use only `-regtest`.
+3. Never send a mainnet transaction. Use only `-regtest` and
+   `-chain=pepetestpq`.
 4. Bind every node to 127.0.0.1. Do not open ports to other machines, change
    a router or firewall, or connect to public nodes, unless your user asks.
 5. Do not push, open or comment on pull requests or issues, or trigger CI,
@@ -32,9 +33,9 @@ Run from the top of the source tree. Durations are from an Apple M2 Ultra.
    ```bash
    cd src && ./test/test_dogecoin --run_test=p2mr_tests,p2mr_wallet_tests,slhdsa_tests,slhdsa_acvp_tests,validation_pq_tests,pq_wallet_tests --report_level=short; cd ..
    ```
-   Expect `31 test cases out of 31 passed` and `1757 assertions out of 1757 passed`.
+   Expect `32 test cases out of 32 passed` and `1794 assertions out of 1794 passed`.
 4. **All unit tests** (about 70 s): `cd src && ./test/test_dogecoin --log_level=test_suite; cd ..`.
-   Expect `Running 495 test cases...` and exit code 0.
+   Expect `Running 496 test cases...` and exit code 0.
    Then delete `src/wallet.dat`, `src/database/` and `src/.walletlock` if
    the run left them.
 5. **Post-quantum functional tests** (5 to 11 min):
@@ -44,13 +45,16 @@ Run from the top of the source tree. Durations are from an Apple M2 Ultra.
      "feature_pq_psbt.py --descriptors" "feature_pq_rescan.py --descriptors" \
      "feature_pq_getauxblock.py --descriptors" p2p_segwit.py rpc_signrawtransaction.py
    ```
-   Expect 18 passed (the five `--descriptors` ones are skipped without SQLite).
+   Expect 19 passed (the five `--descriptors` ones are skipped without SQLite).
 6. **Regtest walkthrough** (about 75 s): run the bash blocks of section 5 of
    the guide in one bash shell, in order. Compare each output with the
    "Expected" text; transaction ids and addresses differ, amounts must not.
-7. **Optional, full functional suite** (about 25 min):
+7. **Optional, full functional suite** (about 23 min):
    `python3 test/functional/test_runner.py --jobs=4 --portseed=61 --timeout-factor=2`.
-   Expect 205 passed, 4 skipped, 0 failed.
+   Expect 206 passed, 4 skipped, 0 failed.
+8. **Optional, `pepetestpq` proof** (about 30 min, uses all CPUs and ports
+   44984/44985 and 45984/45985): section 10.2 of the guide. Expect
+   `72 checks, 72 passed`.
 
 ## Real failure or environment problem?
 

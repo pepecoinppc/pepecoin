@@ -13,9 +13,9 @@ written for automated agents are in [../AGENTS.md](../AGENTS.md).
   models (see the status document).
 - **No mainnet or testnet heights.** On mainnet and testnet the three
   post-quantum heights are disabled (the largest possible integer). Nothing in
-  this guide changes that. The upgrade can be exercised only on regtest, with
-  command-line heights. A public test network with fixed heights is proposed
-  separately.
+  this guide changes that. The upgrade can be exercised only on regtest (with
+  command-line heights) and on the separate `pepetestpq` test network (with
+  fixed heights).
 - Test coins have no value. Never use mainnet wallets, keys or data
   directories for anything in this guide (see section 9).
 
@@ -159,8 +159,8 @@ Run all of them from `src/` (about 70 seconds on an Apple M2 Ultra):
 cd src && ./test/test_dogecoin --log_level=test_suite
 ```
 
-Expected: `Running 495 test cases...`, exit code 0, every case
-passed (the last run reported 7,159,725 assertions). One warning about
+Expected: `Running 496 test cases...`, exit code 0, every case
+passed (the last run reported 7,346,589 assertions). One warning about
 `script_assets_test` being skipped is expected: it needs
 `DIR_UNIT_TEST_DATA`, which is not set.
 
@@ -175,7 +175,8 @@ The post-quantum suites:
 | `validation_pq_tests` | block and transaction rules at each stage, the guard window, the schedule checks |
 | `pq_wallet_tests` | post-quantum key storage, encryption, export/import, the rescan record |
 
-Run only those (about 40 seconds on the M2 Ultra):
+Run only those (41 seconds on the M2 Ultra while another job used all its
+CPUs; the suites run one after another):
 
 ```bash
 cd src && ./test/test_dogecoin --run_test=p2mr_tests,p2mr_wallet_tests,slhdsa_tests,slhdsa_acvp_tests,validation_pq_tests,pq_wallet_tests --report_level=short
@@ -185,8 +186,8 @@ Expected:
 
 ```
 Test module "Bitcoin Core Test Suite" has passed with:
-  31 test cases out of 31 passed
-  1757 assertions out of 1757 passed
+  32 test cases out of 32 passed
+  1794 assertions out of 1794 passed
 ```
 
 The Qt test suites (graphical build only), from `src/`:
@@ -210,8 +211,9 @@ python3 test/functional/test_runner.py --jobs=3 --portseed=71 --timeout-factor=4
   "feature_pq_getauxblock.py --descriptors" p2p_segwit.py rpc_signrawtransaction.py
 ```
 
-Expected: 18 tests, all `✓ Passed`, then `ALL | ✓ Passed` and a
-`Runtime:` line. The runtime was 288 s on the M2 Ultra. The
+Expected: 19 tests, all `✓ Passed`, then `ALL | ✓ Passed` and a
+`Runtime:` line. The runtime was 320 s on the M2 Ultra and 670 s on the Linux
+machine above (4 cores). The
 `--descriptors` variants need a build with SQLite.
 
 | Test | What it proves |
@@ -227,6 +229,7 @@ Expected: 18 tests, all `✓ Passed`, then `ALL | ✓ Passed` and a
 | `feature_pq_upgrade.py` | A node that learns the rules after they started to apply refuses to start until `-reindex`. |
 | `feature_pq_rules_marker.py` | The block database marker that records which schedule a node enforced. |
 | `feature_pq_pepecoin_policy.py` | Post-quantum payments and spends under Pepecoin's own fee and dust defaults. |
+| `feature_pq_pepetestpq.py` | The `pepetestpq` network: fixed schedule, overrides ignored, address formats, two nodes merge-mining and syncing. |
 
 The full functional suite:
 
@@ -234,8 +237,8 @@ The full functional suite:
 python3 test/functional/test_runner.py --jobs=4 --portseed=61 --timeout-factor=2
 ```
 
-Expected (macOS, M2 Ultra): 205 passed, 4 skipped, 0 failed,
-runtime 1,511 s. The four skipped tests are `interface_zmq.py` (built
+Expected (macOS, M2 Ultra): 206 passed, 4 skipped, 0 failed,
+runtime 1,348 s. The four skipped tests are `interface_zmq.py` (built
 without ZMQ) and the three `rpc_bind.py` variants (they need special network
 setup). A test that fails because a node "failed to start" or because a port
 is in use is usually an environment problem: re-run that test alone, with
@@ -537,7 +540,7 @@ What you ran:  the exact commands
 Result:        counts (passed / failed / skipped) and the runtime lines
 Failures:      test name, the last 50 lines of its log, and whether it
                failed again when re-run alone with another --portseed
-Walkthrough:   the step (5.x) and the output that differs from this guide
+Walkthrough:   the step (5.x or 10.x) and the output that differs from this guide
 ```
 
 Useful logs: the functional test runner prints the temporary directory of a
@@ -564,8 +567,114 @@ machine, with a fresh `--portseed`, is a real failure: report it.
   Use a new, separate data directory (`-datadir`) for every run.
 - Never import a mainnet key or a mainnet `exportpqsecret` output into a test
   wallet, and never import test secrets into a mainnet wallet.
-- Test coins have no value. Do not sell, buy or trade
+- Test coins (regtest, `pepetestpq`) have no value. Do not sell, buy or trade
   them, and do not trust anyone who offers to.
 - Keep test nodes bound to 127.0.0.1 unless you intend to run a public test
   node, and then open only the P2P port, never the RPC port.
 - The code is a draft. Do not run it on mainnet with real coins.
+
+## 10. The pepetestpq network
+
+`-chain=pepetestpq` is a separate test network with the whole schedule fixed:
+
+| | |
+|---|---|
+| Message start | `fa c2 9e 51` |
+| P2P / RPC / onion ports | 44984 / 44985 / 44986 |
+| Data directory | `pepetestpq/` |
+| Genesis | `c1d5bb32bda438a3b8c51616f117ba7cbc0384a8a73e0f45574638b95326e85b` (2026-12-01 00:00 UTC) |
+| SegWit, CSV, BIP65, BIP66 | from block 1 |
+| `pq` / `pq_phase_a` / `pq_ec_off` | 300 / 400 / 2080 |
+| Guard window | blocks 0 to 299 (no P2MR output may exist before activation) |
+| Coinbase maturity | 240 |
+| Difficulty | DigiShield, one-minute blocks, limit `0x1f00ffff` |
+| Merge mining | AuxPoW chain ID 63 from block 1; plain blocks also accepted |
+| Relay policy | mainnet's (`-acceptnonstdtxn` off) |
+
+The regtest options (`-pqheight` and the others) are ignored on this network.
+
+**There is no public seed node and no public pool yet.** To try the network,
+run your own nodes and connect them with `-connect` or `-addnode`.
+
+### 10.1 Two private nodes
+
+On one machine, bound to 127.0.0.1 only, each with a new data directory:
+
+```bash
+A=$(mktemp -d); B=$(mktemp -d)
+src/pepecoind -chain=pepetestpq -datadir="$A" -port=44984 -rpcport=44985 \
+  -bind=127.0.0.1 -rpcbind=127.0.0.1 -rpcallowip=127.0.0.1 -connect=127.0.0.1:45984 \
+  -dnsseed=0 -discover=0 -listenonion=0 -maxtipage=100000000 -daemon
+src/pepecoind -chain=pepetestpq -datadir="$B" -port=45984 -rpcport=45985 \
+  -bind=127.0.0.1 -rpcbind=127.0.0.1 -rpcallowip=127.0.0.1 -connect=127.0.0.1:44984 \
+  -dnsseed=0 -discover=0 -listenonion=0 -maxtipage=100000000 -daemon
+ca() { src/pepecoin-cli -chain=pepetestpq -datadir="$A" -rpcport=44985 "$@"; }
+cb() { src/pepecoin-cli -chain=pepetestpq -datadir="$B" -rpcport=45985 "$@"; }
+ca -rpcwait createwallet w > /dev/null
+cb -rpcwait getblockhash 0
+sleep 5; ca getconnectioncount
+ca generatetoaddress 1 "$(ca -rpcwallet=w getnewaddress)" > /dev/null
+sleep 2; cb getblockcount
+ca stop; cb stop
+```
+
+Expected: the genesis hash `c1d5bb32…e85b`, `2` connections (each node
+connects to the other, so A has one outbound and one inbound), and node B at
+height `1`: node A mined a block at the network's difficulty and B accepted
+it. Remove `$A` and `$B` afterwards.
+
+While the tip is more than 24 hours old (the genesis block is from 2026-12-01)
+nodes consider themselves in initial block download and `getauxblock` refuses
+to work. `-maxtipage` (seconds) avoids that, as does mining one block with
+`generatetoaddress`.
+
+### 10.2 Mining through the stages: `contrib/pepetestpq/proof.py`
+
+The script used to check the network runs two such nodes and mines from
+genesis to past the switch-off (about 2,090 blocks), at the network's real
+difficulty, by merge mining (`createauxblock` / `submitauxblock`, chain ID
+63). Blocks are spaced 60 seconds apart with `setmocktime`, so DigiShield
+keeps the difficulty at the network's limit. Along the way it checks every
+stage with the wallet (encrypted pool wallet mined to with `getauxblock`
+while locked, migration, Phase A refusals, frozen coins, backup and
+restore, `-reindex` across the boundaries); 72 checks in total.
+
+```bash
+mkdir -p /tmp/pqproof
+c++ -O3 -std=c++17 -Isrc contrib/pepetestpq/grind.cpp src/support/cleanse.cpp \
+  src/crypto/libbitcoin_crypto_base.a -o /tmp/pqproof/grind
+python3 contrib/pepetestpq/proof.py /tmp/pqproof
+```
+
+`grind` searches the scrypt parent header with the node's own scrypt code,
+one thread per CPU. The script prints each check and ends with
+`72 checks, 72 passed`; the full log is `/tmp/pqproof/transcript.txt` and
+the node logs are in `/tmp/pqproof/nodeA` and `/tmp/pqproof/nodeB`. It took 27 and 33
+minutes in two runs on an M2 Ultra. It uses ports 44984/44985 and 45984/45985 on
+127.0.0.1 and an RPC user and password of `t`, so run it only on a machine
+whose local users you trust; it deletes and recreates the two node
+directories in the work directory on every run.
+
+### 10.3 Notes for pools (merge mining)
+
+- `getauxblock` (with the node's wallet) and `createauxblock <address>` work
+  as before on every block, with these payout rules:
+  - before activation (below 300): the payout is classical;
+    `createauxblock` refuses a post-quantum address (an output that anyone
+    could spend before activation);
+  - from activation (300) to Phase A: `getauxblock` pays a post-quantum
+    address of the wallet; `createauxblock` accepts either kind;
+  - from Phase A (400): the payout must be post-quantum; `createauxblock`
+    refuses a classical address and a block paying one is invalid
+    (`pq-output-not-p2mr`).
+- A pool wallet that stays locked: unlock it once **before activation** and
+  run `keypoolrefill`. That creates the post-quantum keys, so `getauxblock`
+  can pay them while the wallet is locked. Without it, `getauxblock` keeps
+  paying classical keys from activation (with a warning in the log) and fails
+  from Phase A. Back up the wallet file after the keys are created.
+- Each block found uses one payout address. When a locked wallet runs out of
+  keys, `getauxblock` keeps paying the last address (with a warning) until the
+  node restarts; then it stops with an error until the wallet is unlocked.
+- The parent chain's coinbase is not affected. Merge mining with a real
+  parent chain and independent pools has not been tried (see the status
+  document).
