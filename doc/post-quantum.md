@@ -7,6 +7,11 @@ each of them has to do.
 **Status: no activation heights are set on mainnet or testnet.** Until they
 are, nothing described here is in force and the node behaves as before.
 
+**Testing and status.** How to build and test the upgrade, with a regtest
+walkthrough: [post-quantum-testing.md](post-quantum-testing.md). What has been
+verified and what is still missing: [post-quantum-status.md](post-quantum-status.md).
+Instructions for automated agents: [../AGENTS.md](../AGENTS.md).
+
 ## Summary
 
 Pepecoin's classical addresses are protected by secp256k1 (ECDSA) signatures,
