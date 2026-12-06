@@ -675,6 +675,26 @@ directories in the work directory on every run.
 - Each block found uses one payout address. When a locked wallet runs out of
   keys, `getauxblock` keeps paying the last address (with a warning) until the
   node restarts; then it stops with an error until the wallet is unlocked.
+- **Join from the start, not in the middle.** The network keeps mainnet's
+  difficulty rule (DigiShield): it starts at the limit and becomes at most
+  about 13% harder per block when blocks come fast. A merge-mining pool brings
+  far more hashrate than the network has: with Litecoin-scale scrypt hashrate
+  (about 2^40 times the limit) it takes about 220 blocks for the difficulty to
+  catch up, and the pool mines them in minutes. A pool that joins at block 1
+  is matched before activation (300); a pool that joins later, or a second
+  pool that adds much more hashrate, can mine straight through activation and
+  Phase A before anyone can test them. Agree on the start with the other
+  miners, and have the pool stay until the rehearsal ends: when it leaves at a
+  high difficulty, the next block waits for comparable hashrate.
+- `createauxblock` refusing the payout address is the signal of a stage
+  change: switch the payout to a post-quantum address when it refuses a
+  classical one (Phase A), instead of watching heights.
+- **Payout tests.** Coinbase maturity is 240 blocks, so a coinbase from
+  activation (300) only matures at block 540, after Phase A. To test
+  post-quantum payouts between the stages, use P2MR coins received in an
+  ordinary transaction.
+- To sign payouts from P2MR outputs with your own code, follow
+  [p2mr-signing.md](p2mr-signing.md) and its test vectors.
 - The parent chain's coinbase is not affected. Merge mining with a real
   parent chain and independent pools has not been tried (see the status
   document).
