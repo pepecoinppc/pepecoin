@@ -588,7 +588,7 @@ machine, with a fresh `--portseed`, is a real failure: report it.
 | Guard window | blocks 0 to 299 (no P2MR output may exist before activation) |
 | Coinbase maturity | 240 |
 | Difficulty | DigiShield, one-minute blocks, limit `0x1f00ffff` |
-| Merge mining | AuxPoW chain ID 63 from block 1; plain blocks also accepted |
+| Merge mining | AuxPoW chain ID 0x5051 (20561, not mainnet's 63) from block 1; plain blocks also accepted |
 | Relay policy | mainnet's (`-acceptnonstdtxn` off) |
 
 The regtest options (`-pqheight` and the others) are ignored on this network.
@@ -633,7 +633,7 @@ to work. `-maxtipage` (seconds) avoids that, as does mining one block with
 The script used to check the network runs two such nodes and mines from
 genesis to past the switch-off (about 2,090 blocks), at the network's real
 difficulty, by merge mining (`createauxblock` / `submitauxblock`, chain ID
-63). Blocks are spaced 60 seconds apart with `setmocktime`, so DigiShield
+0x5051). Blocks are spaced 60 seconds apart with `setmocktime`, so DigiShield
 keeps the difficulty at the network's limit. Along the way it checks every
 stage with the wallet (encrypted pool wallet mined to with `getauxblock`
 while locked, migration, Phase A refusals, frozen coins, backup and

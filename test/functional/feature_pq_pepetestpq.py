@@ -6,7 +6,7 @@
 
 Checks the fixed schedule (SegWit, CSV, CHECKLOCKTIMEVERIFY and strict DER from block 1, P2MR at 300, Phase A at 400, classical signatures
 off at 2080), that the regtest overrides do not move it, the address formats, and that two nodes on the
-network merge-mine (AuxPoW chain ID 63) and sync at the network's real difficulty.
+network merge-mine (AuxPoW chain ID 0x5051) and sync at the network's real difficulty.
 
 The network retargets every block (DigiShield), so the blocks are paced 60 seconds apart with setmocktime,
 as a real miner's would be. The full life cycle on this network is too long for the test suite (2,080
@@ -21,7 +21,7 @@ from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import assert_equal
 
 GENESIS = "c1d5bb32bda438a3b8c51616f117ba7cbc0384a8a73e0f45574638b95326e85b"
-CHAIN_ID = 63
+CHAIN_ID = 0x5051
 PQ_HEIGHT = 300
 PHASE_A_HEIGHT = 400
 EC_OFF_HEIGHT = 2080

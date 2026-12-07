@@ -3,7 +3,7 @@
 to nothing else, mined through every post-quantum stage. Blocks are paced 60 seconds apart with
 setmocktime, as a real network's would be, so DigiShield keeps the difficulty at the network's limit.
 
-Blocks are merge-mined (createauxblock/submitauxblock, chain ID 63) at the network's real difficulty,
+Blocks are merge-mined (createauxblock/submitauxblock, chain ID 0x5051) at the network's real difficulty,
 the scrypt parent header ground by grind.cpp (the node's scrypt code) in one thread per CPU. Mock time starts at the clock (a mock time behind the
 clock makes peers time each other out).
 
@@ -184,7 +184,7 @@ def mine(n, address, node="A"):
         now += 60
         settime()
         blk = rpc(node, "createauxblock", address)
-        assert blk["chainid"] == 63, blk
+        assert blk["chainid"] == 0x5051, blk
         if not rpc(node, "submitauxblock", blk["hash"], auxpow(blk["hash"], blk["target"])):
             raise SystemExit("submitauxblock refused block %s" % blk["hash"])
     return sync()
@@ -196,7 +196,7 @@ def mine_aux(wallet, node="A"):
     now += 60
     settime()
     blk = rpc(node, "getauxblock", wallet=wallet)
-    assert blk["chainid"] == 63, blk
+    assert blk["chainid"] == 0x5051, blk
     if not rpc(node, "getauxblock", blk["hash"], auxpow(blk["hash"], blk["target"]), wallet=wallet):
         raise SystemExit("getauxblock refused block %s" % blk["hash"])
     tip = sync()

@@ -767,10 +767,11 @@ public:
 /**
  * pepetestpq: a public post-quantum test network with a chain of its own (genesis, magic, ports, address
  * prefixes and data directory differ from Pepecoin's mainnet and testnet and from the MWEB test network
- * pepetest). No MWEB. Pepecoin's AuxPoW and difficulty rules (chain ID 63, merge mining allowed from
- * block 1, DigiShield, one-minute blocks) as on pepetest, with an easier proof-of-work limit, SegWit and
- * CSV from block 1, Pepecoin's coinbase maturity of 240 blocks, and the three post-quantum stages at the
- * lowest heights the schedule check accepts, so that a small miner can walk through all of them:
+ * pepetest). No MWEB. Pepecoin's AuxPoW and difficulty rules (merge mining allowed from block 1,
+ * DigiShield, one-minute blocks) as on pepetest but with chain ID 0x5051 (20561) instead of 63, with an
+ * easier proof-of-work limit, SegWit and CSV from block 1, Pepecoin's coinbase maturity of 240 blocks,
+ * and the three post-quantum stages at the lowest heights the schedule check accepts, so that a small
+ * miner can walk through all of them:
  *   - PQHeight 300: P2MR valid. The pre-activation guard (1,440 blocks) covers every block below it.
  *   - PQPhaseAHeight 400: every new output, the block reward included, must be P2MR.
  *   - PQECOffHeight 2080 = 400 + 240 (maturity) + 1,440: secp256k1 signatures switched off.
@@ -786,7 +787,7 @@ public:
         consensus.fUseDeclaredCoinbaseMaturity = true;
         consensus.nCoinbaseMaturity = 240;
         consensus.nSubsidyHalvingInterval = 100000;
-        consensus.nAuxpowChainId = 63;
+        consensus.nAuxpowChainId = 0x5051; // 20561: not mainnet's 63, so pools can merge-mine both in one tree
         consensus.fStrictChainId = true;
         consensus.nAuxPowHeight = 1;
         consensus.fAllowLegacyBlocks = true;

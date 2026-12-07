@@ -476,7 +476,7 @@ BOOST_AUTO_TEST_CASE(pepetestpq_params)
     BOOST_CHECK_EQUAL(c.PQPhaseAHeight, 400);
     BOOST_CHECK_EQUAL(c.PQECOffHeight, 400 + 240 + Consensus::Params::PQ_MIN_BLOCKS_AFTER_MATURITY);
     BOOST_CHECK_EQUAL(c.nCoinbaseMaturity, 240);
-    BOOST_CHECK_EQUAL(c.nAuxpowChainId, 63);
+    BOOST_CHECK_EQUAL(c.nAuxpowChainId, 0x5051);
     BOOST_CHECK(c.IsPQScheduleSane(c.nCoinbaseMaturity));
     // A schedule one block shorter would be refused.
     Consensus::Params shorter = c;

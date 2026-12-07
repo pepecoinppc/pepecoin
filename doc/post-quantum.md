@@ -400,7 +400,7 @@ network or be confused with it:
 | Genesis | `c1d5bb32bda438a3b8c51616f117ba7cbc0384a8a73e0f45574638b95326e85b` (2026-12-01 00:00 UTC) |
 | Addresses | legacy `p…` (version 117), P2SH `Q…` (58), Bech32 `tpepq1…`, P2MR `tpepq1z…` |
 | Coinbase maturity | 240 blocks |
-| Merged mining | AuxPoW chain ID 63 from block 1 (as mainnet: a pool mines the two in separate parent jobs); plain blocks are also accepted |
+| Merged mining | AuxPoW chain ID 0x5051 (20561) from block 1, not mainnet's 63, so a pool can merge-mine both in one tree; plain blocks are also accepted |
 | Difficulty | DigiShield, one-minute blocks, limit `0x1f00ffff` |
 
 The heights are the lowest the schedule checks allow:
