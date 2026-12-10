@@ -50,6 +50,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <deque>
 #include <memory>
 #include <stdint.h>
 
@@ -961,13 +962,23 @@ protected:
 // Cache owns values. Lock order: cache -> cs_main -> mempool. Submission copies
 // under cache lock and releases it before validation/callbacks (no raw owners).
 static Mutex cs_auxrpc;
+// A template is rebuilt when it is older than this, so that the block time (and with it the difficulty
+// adjustment) follows the clock when blocks are found slowly. v1.1.0 rebuilt only when the mempool had
+// changed: with a quiet mempool a block carried the time of the first request after the previous block.
+static const int64_t AUXRPC_TEMPLATE_MAX_AGE = 60; // seconds
+// Templates kept for one tip (all payouts together). Past it the oldest superseded ones are dropped; the
+// current template of each payout is always kept. Far above what a pool has pending at any time.
+static const size_t AUXRPC_MAX_CACHED_BLOCKS = 100;
 struct AuxRPCCache {
+    struct Template {
+        uint256 hash;
+        int64_t started{0}; // when it was built
+    };
     const CBlockIndex* tip{nullptr};
-    uint64_t updated{0};
-    int64_t started{0};
     unsigned int extra_nonce{0};
-    std::map<CScript, uint256> payouts;
-    std::map<uint256, CBlock> blocks;
+    std::map<CScript, Template> payouts;   // the current template of each payout script
+    std::map<uint256, CBlock> blocks;      // every template a submission may still refer to
+    std::deque<uint256> order;             // the hashes of `blocks`, oldest first
 };
 static AuxRPCCache auxrpc_cache GUARDED_BY(cs_auxrpc);
 
@@ -992,12 +1003,16 @@ static UniValue AuxRPCCreate(const JSONRPCRequest& request, const CScript& payou
     auto& cache = auxrpc_cache;
     const CBlockIndex* tip = ::ChainActive().Tip();
     if (cache.tip != tip) {
-        cache.blocks.clear(); cache.payouts.clear();
+        cache.blocks.clear(); cache.payouts.clear(); cache.order.clear();
     }
     const CTxMemPool& pool = EnsureMemPool(request.context);
     auto found = cache.payouts.find(payout);
+    // A template older than AUXRPC_TEMPLATE_MAX_AGE is replaced whether or not the mempool changed: the new
+    // one has the current time and the current mempool. (A clock that went back also replaces it.) The
+    // replaced template stays in cache.blocks, so work already handed out can still be submitted.
+    const int64_t now = GetTime();
     if (found == cache.payouts.end() || cache.tip != tip ||
-        (cache.updated != pool.GetTransactionsUpdated() && GetTime() - cache.started > 60)) {
+        now - found->second.started > AUXRPC_TEMPLATE_MAX_AGE || now < found->second.started) {
         // The payout must fit the stage of this very template (the caller's check ran under another lock).
         const int template_height = tip->nHeight + 1;
         const Consensus::Params& consensus = Params().GetConsensus();
@@ -1012,11 +1027,22 @@ static UniValue AuxRPCCreate(const JSONRPCRequest& request, const CScript& payou
         IncrementExtraNonce(&tmpl->block, tip, cache.extra_nonce);
         tmpl->block.SetAuxpowFlag(true);
         const uint256 hash = tmpl->block.GetHash();
-        cache.blocks.emplace(hash, tmpl->block);
-        cache.payouts[payout] = hash;
-        cache.tip = tip; cache.updated = pool.GetTransactionsUpdated(); cache.started = GetTime();
+        if (cache.blocks.emplace(hash, tmpl->block).second) cache.order.push_back(hash);
+        AuxRPCCache::Template& current = cache.payouts[payout];
+        current.hash = hash;
+        current.started = now;
+        cache.tip = tip;
+        // Bound the cache while the tip does not change: drop the oldest templates that are not current.
+        for (auto it = cache.order.begin(); cache.blocks.size() > AUXRPC_MAX_CACHED_BLOCKS && it != cache.order.end();) {
+            const uint256& old_hash = *it;
+            const bool current = std::any_of(cache.payouts.begin(), cache.payouts.end(),
+                [&](const std::pair<const CScript, AuxRPCCache::Template>& p) { return p.second.hash == old_hash; });
+            if (current) { ++it; continue; }
+            cache.blocks.erase(old_hash);
+            it = cache.order.erase(it);
+        }
     }
-    const CBlock& block = cache.blocks.at(cache.payouts.at(payout));
+    const CBlock& block = cache.blocks.at(cache.payouts.at(payout).hash);
     arith_uint256 target;
     bool negative, overflow;
     target.SetCompact(block.nBits, &negative, &overflow);

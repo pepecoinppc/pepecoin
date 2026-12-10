@@ -40,7 +40,9 @@ do, is in [post-quantum.md](post-quantum.md).
 - **Mining.** `getblocktemplate`, `getauxblock` and `createauxblock` follow the
   stage of the block being built. Pools that mine to a locked wallet must
   unlock it once and run `keypoolrefill` before activation (classical keys are
-  used from activation until Phase A if they do not).
+  used from activation until Phase A if they do not). `getauxblock` and
+  `createauxblock` replace a template after 60 seconds also when the mempool
+  did not change, so that the block time follows the clock.
 - **Block database.** The node records that it enforced the post-quantum rules
   and asks for `-reindex` on mainnet and testnet if it ran without them past
   the activation height.

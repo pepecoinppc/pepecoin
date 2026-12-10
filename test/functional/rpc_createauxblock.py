@@ -7,9 +7,13 @@
 
 Ported from Pepecoin v1.1.0's qa/rpc-tests/createauxblock.py: several payout templates cached at the same
 height, mining to P2PKH and P2SH, a competing cached solution making a second chain tip, a stale template
-refused once new work was asked for, and the Namecoin API."""
+refused once new work was asked for, and the Namecoin API.
+
+Not in v1.1.0: a template older than 60 seconds is replaced even when the mempool did not change, so that
+the block time follows the clock; replaced templates can still be submitted, up to a bound."""
 
 from decimal import Decimal
+import time
 
 from test_framework.auxpow import compute_auxpow, reverse_hex
 from test_framework.test_framework import BitcoinTestFramework
@@ -108,6 +112,40 @@ class CreateAuxBlockTest(BitcoinTestFramework):
         assert node1.submitauxblock(nmc["hash"], apow)
         self.sync_all()
         self.check_mined_block(nmc, apow, DUMMY_P2PKH)
+
+        # A template is reused for 60 seconds, then replaced, with nothing new in the mempool.
+        assert_equal(node0.getrawmempool(), [])
+        now = int(time.time())
+        node0.setmocktime(now)
+        first = node0.createauxblock(DUMMY_P2PKH)
+        other = node0.createauxblock(DUMMY_P2SH)
+        node0.setmocktime(now + 60)
+        assert_equal(node0.createauxblock(DUMMY_P2PKH), first)
+        node0.setmocktime(now + 61)
+        fresh = node0.createauxblock(DUMMY_P2PKH)
+        assert fresh["hash"] != first["hash"]
+        for key in ("coinbasevalue", "bits", "height", "previousblockhash", "chainid", "target"):
+            assert_equal(first[key], fresh[key])
+        assert_equal(node0.createauxblock(DUMMY_P2PKH), fresh)
+        # Each payout has its own age: this one was built at the same time and is replaced too.
+        assert node0.createauxblock(DUMMY_P2SH)["hash"] != other["hash"]
+        # The replaced template is still known (a wrong proof is refused, the hash is not unknown)...
+        assert not node0.submitauxblock(first["hash"], self.solve(first, False))
+        # ...and the new one carries the time it was built at.
+        apow = self.solve(fresh)
+        assert node0.submitauxblock(fresh["hash"], apow)
+        self.sync_all()
+        self.check_mined_block(fresh, apow, DUMMY_P2PKH)
+        assert_equal(node1.getblock(fresh["hash"])["time"], now + 61)
+
+        # Replaced templates are kept up to a bound (100 for one tip); the current one always is.
+        oldest = node0.createauxblock(DUMMY_P2PKH)
+        for i in range(1, 102):
+            node0.setmocktime(now + 61 + 61 * i)
+            latest = node0.createauxblock(DUMMY_P2PKH)
+        assert_raises_rpc_error(-8, "block hash unknown", node0.submitauxblock, oldest["hash"], self.solve(oldest, False))
+        assert not node0.submitauxblock(latest["hash"], self.solve(latest, False))
+        node0.setmocktime(0)
 
     def check_mined_block(self, auxblock, apow, addr, txid=None):
         data = self.nodes[1].getblock(auxblock["hash"])
