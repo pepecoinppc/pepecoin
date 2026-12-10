@@ -1,98 +1,257 @@
-// Copyright (c) 2015 The Bitcoin Core developers
-// Copyright (c) 2018 The Dogecoin Core developers
-// Distributed under the MIT/X11 software license, see the accompanying
+// Copyright (c) 2015-2019 The Bitcoin Core developers
+// Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
-#include "chain.h"
-#include "chainparams.h"
-#include "pow.h"
-#include "random.h"
-#include "util.h"
-#include "test/test_bitcoin.h"
+#include <chain.h>
+#include <chainparams.h>
+#include <pow.h>
+#include <test/util/setup_common.h>
 
 #include <boost/test/unit_test.hpp>
+#include <fstream>
+#include <sstream>
+#include <test/data/pepecoin_difficulty_oracle.raw.h>
 
+#include <auxpow.h>
+#include <dogecoin.h>
+#include <cstdlib>
+#include <streams.h>
+#include <version.h>
+#include <util/strencodings.h>
 BOOST_FIXTURE_TEST_SUITE(pow_tests, BasicTestingSetup)
 
 /* Test calculation of next difficulty target with no constraints applying */
 BOOST_AUTO_TEST_CASE(get_next_work)
 {
-    SelectParams(CBaseChainParams::MAIN);
-    const Consensus::Params& params = Params().GetConsensus(0);
-
+    const auto chainParams = CreateChainParams(*m_node.args, CBaseChainParams::MAIN);
     int64_t nLastRetargetTime = 1388149872; // Block #30240
     CBlockIndex pindexLast;
     pindexLast.nHeight = 30479;
     pindexLast.nTime = 1388163922; // Block #30479
     pindexLast.nBits = 0x1c00974f;
-    BOOST_CHECK_EQUAL(CalculateNextWorkRequired(&pindexLast, nLastRetargetTime, params), 0x1c025d3c);
+    BOOST_CHECK_EQUAL(CalculateNextWorkRequired(&pindexLast, nLastRetargetTime, chainParams->GetConsensus()), 0x1c025d3cU); // Pepecoin v1.1.0 vector
 }
 
 /* Test the constraint on the upper bound for next work */
 BOOST_AUTO_TEST_CASE(get_next_work_pow_limit)
 {
-    SelectParams(CBaseChainParams::MAIN);
-    const Consensus::Params& params = Params().GetConsensus(0);
-
+    const auto chainParams = CreateChainParams(*m_node.args, CBaseChainParams::MAIN);
     int64_t nLastRetargetTime = 1231006505; // Block #0
     CBlockIndex pindexLast;
     pindexLast.nHeight = 2015;
     pindexLast.nTime = 1233061996;  // Block #2015
     pindexLast.nBits = 0x1d00ffff;
-    BOOST_CHECK_EQUAL(CalculateNextWorkRequired(&pindexLast, nLastRetargetTime, params), 0x1d03fffc);
+    BOOST_CHECK_EQUAL(CalculateNextWorkRequired(&pindexLast, nLastRetargetTime, chainParams->GetConsensus()), 0x1d03fffcU);
 }
 
 /* Test the constraint on the lower bound for actual time taken */
 BOOST_AUTO_TEST_CASE(get_next_work_lower_limit_actual)
 {
-    SelectParams(CBaseChainParams::MAIN);
-    const Consensus::Params& params = Params().GetConsensus(0);
-
+    const auto chainParams = CreateChainParams(*m_node.args, CBaseChainParams::MAIN);
     int64_t nLastRetargetTime = 1279008237; // Block #66528
     CBlockIndex pindexLast;
     pindexLast.nHeight = 66767;
     pindexLast.nTime = 1279008237 + (239 * 60 / 4 - 1); // Bitcoin Block #66528 + less than a quarter of the target timespan
     pindexLast.nBits = 0x1c05a3f4;
-    BOOST_CHECK_EQUAL(CalculateNextWorkRequired(&pindexLast, nLastRetargetTime, params), 0x1c168fd0);
+    BOOST_CHECK_EQUAL(CalculateNextWorkRequired(&pindexLast, nLastRetargetTime, chainParams->GetConsensus()), 0x1c168fd0U); // Pepecoin v1.1.0 vector
 }
 
-/* Test the constraint on the upper bound for actual time taken */
-// Replaced by Pepecoin-specific PoW test
-/* BOOST_AUTO_TEST_CASE(get_next_work_upper_limit_actual)
-{
-    SelectParams(CBaseChainParams::MAIN);
-    const Consensus::Params& params = Params().GetConsensus(0);
+/* The upper-bound test for actual time taken was replaced by Pepecoin's DigiShield vectors
+   (dogecoin_tests.cpp), as in Pepecoin v1.1.0. */
 
-    int64_t nLastRetargetTime = 1263163443; // NOTE: Not an actual block time
-    CBlockIndex pindexLast;
-    pindexLast.nHeight = 46367;
-    pindexLast.nTime = 1269211443;  // Block #46367
-    pindexLast.nBits = 0x1c387f6f;
-    BOOST_CHECK_EQUAL(CalculateNextWorkRequired(&pindexLast, nLastRetargetTime, params), 0x1d00e1fd);
-} */
+BOOST_AUTO_TEST_CASE(CheckProofOfWork_test_negative_target)
+{
+    const auto consensus = CreateChainParams(*m_node.args, CBaseChainParams::MAIN)->GetConsensus();
+    uint256 hash;
+    unsigned int nBits;
+    nBits = UintToArith256(consensus.powLimit).GetCompact(true);
+    hash.SetHex("0x1");
+    BOOST_CHECK(!CheckProofOfWork(hash, nBits, consensus));
+}
+
+BOOST_AUTO_TEST_CASE(CheckProofOfWork_test_overflow_target)
+{
+    const auto consensus = CreateChainParams(*m_node.args, CBaseChainParams::MAIN)->GetConsensus();
+    uint256 hash;
+    unsigned int nBits = ~0x00800000;
+    hash.SetHex("0x1");
+    BOOST_CHECK(!CheckProofOfWork(hash, nBits, consensus));
+}
+
+BOOST_AUTO_TEST_CASE(CheckProofOfWork_test_too_easy_target)
+{
+    const auto consensus = CreateChainParams(*m_node.args, CBaseChainParams::MAIN)->GetConsensus();
+    uint256 hash;
+    unsigned int nBits;
+    arith_uint256 nBits_arith = UintToArith256(consensus.powLimit);
+    nBits_arith *= 2;
+    nBits = nBits_arith.GetCompact();
+    hash.SetHex("0x1");
+    BOOST_CHECK(!CheckProofOfWork(hash, nBits, consensus));
+}
+
+BOOST_AUTO_TEST_CASE(CheckProofOfWork_test_biger_hash_than_target)
+{
+    const auto consensus = CreateChainParams(*m_node.args, CBaseChainParams::MAIN)->GetConsensus();
+    uint256 hash;
+    unsigned int nBits;
+    arith_uint256 hash_arith = UintToArith256(consensus.powLimit);
+    nBits = hash_arith.GetCompact();
+    hash_arith *= 2; // hash > nBits
+    hash = ArithToUint256(hash_arith);
+    BOOST_CHECK(!CheckProofOfWork(hash, nBits, consensus));
+}
+
+BOOST_AUTO_TEST_CASE(CheckProofOfWork_test_zero_target)
+{
+    const auto consensus = CreateChainParams(*m_node.args, CBaseChainParams::MAIN)->GetConsensus();
+    uint256 hash;
+    unsigned int nBits;
+    arith_uint256 hash_arith{0};
+    nBits = hash_arith.GetCompact();
+    hash = ArithToUint256(hash_arith);
+    BOOST_CHECK(!CheckProofOfWork(hash, nBits, consensus));
+}
 
 BOOST_AUTO_TEST_CASE(GetBlockProofEquivalentTime_test)
 {
-    SelectParams(CBaseChainParams::MAIN);
-    const Consensus::Params& params = Params().GetConsensus(0);
-
+    const auto chainParams = CreateChainParams(*m_node.args, CBaseChainParams::MAIN);
     std::vector<CBlockIndex> blocks(10000);
     for (int i = 0; i < 10000; i++) {
-        blocks[i].pprev = i ? &blocks[i - 1] : NULL;
+        blocks[i].pprev = i ? &blocks[i - 1] : nullptr;
         blocks[i].nHeight = i;
-        blocks[i].nTime = 1269211443 + i * params.nPowTargetSpacing;
+        blocks[i].nTime = 1269211443 + i * chainParams->GetConsensus().nPowTargetSpacing;
         blocks[i].nBits = 0x207fffff; /* target 0x7fffff000... */
         blocks[i].nChainWork = i ? blocks[i - 1].nChainWork + GetBlockProof(blocks[i - 1]) : arith_uint256(0);
     }
 
     for (int j = 0; j < 1000; j++) {
-        CBlockIndex *p1 = &blocks[GetRand(10000)];
-        CBlockIndex *p2 = &blocks[GetRand(10000)];
-        CBlockIndex *p3 = &blocks[GetRand(10000)];
+        CBlockIndex *p1 = &blocks[InsecureRandRange(10000)];
+        CBlockIndex *p2 = &blocks[InsecureRandRange(10000)];
+        CBlockIndex *p3 = &blocks[InsecureRandRange(10000)];
 
-        int64_t tdiff = GetBlockProofEquivalentTime(*p1, *p2, *p3, params);
+        int64_t tdiff = GetBlockProofEquivalentTime(*p1, *p2, *p3, chainParams->GetConsensus());
         BOOST_CHECK_EQUAL(tdiff, p1->GetBlockTime() - p2->GetBlockTime());
     }
+}
+
+void sanity_check_chainparams(const ArgsManager& args, std::string chainName)
+{
+    const auto chainParams = CreateChainParams(args, chainName);
+    const auto consensus = chainParams->GetConsensus();
+
+    // hash genesis is correct
+    BOOST_CHECK_EQUAL(consensus.hashGenesisBlock, chainParams->GenesisBlock().GetHash());
+
+    // target timespan is an even multiple of spacing
+    BOOST_CHECK_EQUAL(consensus.nPowTargetTimespan % consensus.nPowTargetSpacing, 0);
+
+    // genesis nBits is positive, doesn't overflow and is lower than powLimit
+    arith_uint256 pow_compact;
+    bool neg, over;
+    pow_compact.SetCompact(chainParams->GenesisBlock().nBits, &neg, &over);
+    BOOST_CHECK(!neg && pow_compact != 0);
+    BOOST_CHECK(!over);
+    BOOST_CHECK(UintToArith256(consensus.powLimit) >= pow_compact);
+
+    // check max target * 4*nPowTargetTimespan doesn't overflow -- see pow.cpp:CalculateNextWorkRequired()
+    if (!consensus.fPowNoRetargeting) {
+        arith_uint256 targ_max("0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF");
+        targ_max /= consensus.nPowTargetTimespan*4;
+        BOOST_CHECK(UintToArith256(consensus.powLimit) < targ_max);
+    }
+}
+
+BOOST_AUTO_TEST_CASE(ChainParams_MAIN_sanity)
+{
+    sanity_check_chainparams(*m_node.args, CBaseChainParams::MAIN);
+}
+
+BOOST_AUTO_TEST_CASE(ChainParams_REGTEST_sanity)
+{
+    sanity_check_chainparams(*m_node.args, CBaseChainParams::REGTEST);
+}
+
+BOOST_AUTO_TEST_CASE(ChainParams_TESTNET_sanity)
+{
+    sanity_check_chainparams(*m_node.args, CBaseChainParams::TESTNET);
+}
+
+BOOST_AUTO_TEST_CASE(ChainParams_SIGNET_sanity)
+{
+    sanity_check_chainparams(*m_node.args, CBaseChainParams::SIGNET);
+}
+
+
+BOOST_AUTO_TEST_CASE(pepecoin_difficulty_differential)
+{
+    const auto lab = CreateChainParams(*m_node.args, CBaseChainParams::MAIN);
+    // Differential against Pepecoin v1.1.0: rows of (height, time delta, previous bits, v1.1.0's next
+    // bits). The committed file is a sample of the 24192-row oracle that keeps every row near the era
+    // boundaries (1000, 1250, 42000) and the 145000 rule; PEPECOIN_DIFFICULTY_ORACLE names the full one.
+    const char* oracle_path = std::getenv("PEPECOIN_DIFFICULTY_ORACLE");
+    std::ifstream oracle_file;
+    std::istringstream oracle_sample(std::string(std::begin(pepecoin_difficulty_oracle_raw), std::end(pepecoin_difficulty_oracle_raw)));
+    if (oracle_path) oracle_file.open(oracle_path);
+    std::istream& oracle = oracle_path ? static_cast<std::istream&>(oracle_file) : oracle_sample;
+    BOOST_REQUIRE(oracle.good());
+    std::vector<CBlockIndex> chain(145002);
+    for (size_t i=0; i<chain.size(); ++i) {
+        chain[i].nHeight=i;
+        chain[i].nTime=1705975200+i*60;
+        chain[i].pprev=i ? &chain[i-1] : nullptr;
+        chain[i].BuildSkip();
+    }
+    int h, delta; uint32_t bits, expected; size_t count=0;
+    while (oracle >> h >> delta >> bits >> expected) {
+        BOOST_REQUIRE(h>=0 && h<static_cast<int>(chain.size()));
+        const auto& params=lab->GetConsensus(h);
+        CBlockIndex* last=h ? &chain[h-1] : nullptr;
+        uint32_t saved_time=h ? last->nTime : 0;
+        if (last) {
+            last->nBits=bits;
+            if (h>1) last->nTime=chain[h-2].nTime+delta;
+        }
+        CBlockHeader block;
+        block.nTime=last ? last->nTime+60 : 1705975200;
+        const uint32_t next=GetNextWorkRequired(last,&block,params);
+        BOOST_CHECK_MESSAGE(next==expected, "difficulty differential: height=" << h << " delta=" << delta << " bits=" << bits);
+        if (last) last->nTime=saved_time;
+        ++count;
+    }
+    BOOST_CHECK_EQUAL(count, oracle_path ? 24192U : 1399U);
+}
+
+#define AUXPOW_DIFFERENTIAL_SETUP const auto network=CreateChainParams(*m_node.args,CBaseChainParams::MAIN); const auto& params=network->GetConsensus(42034);
+#define AUXPOW_DIFFERENTIAL_HEADER_CHECKS
+#include "data/auxpow_differential/auxpow_differential.inc"
+#undef AUXPOW_DIFFERENTIAL_SETUP
+#undef AUXPOW_DIFFERENTIAL_HEADER_CHECKS
+
+BOOST_AUTO_TEST_CASE(pepecoin_auxpow_property_scope)
+{
+    const auto reg = CreateChainParams(*m_node.args, CBaseChainParams::REGTEST);
+    for (int height : {0,9,10,19,20,1501}) {
+        BOOST_CHECK(reg->GetConsensus(height).fValidateAuxpow);
+    }
+
+    {
+        const auto s=CreateChainParams(*m_node.args,CBaseChainParams::SIGNET);
+        BOOST_CHECK(!s->GetConsensus().fAuxpowRequireZeroParentIndex);
+        BOOST_CHECK(!s->GetConsensus().fValidateAuxpow);
+    }
+    const auto p=CreateChainParams(*m_node.args,CBaseChainParams::MAIN);
+    for (int height : {0,999,1000,41999,42000,42034,43000}) {
+        BOOST_CHECK(p->GetConsensus(height).fAuxpowRequireZeroParentIndex);
+        BOOST_CHECK(p->GetConsensus(height).fValidateAuxpow);
+    }
+    const char* directory=std::getenv("AUXPOW_DIFFERENTIAL_INPUTS"); if (!directory) directory="test/data/auxpow_differential"; // run from src/
+    std::ifstream input(std::string(directory)+"/index-one.hex"); std::string hex; input >> hex;
+    CDataStream stream(ParseHex(hex),SER_NETWORK,PROTOCOL_VERSION); CBlock b; stream >> b;
+    auto params=p->GetConsensus(42034);
+    BOOST_CHECK(!b.auxpow->check(b.GetHash(),b.GetChainId(),params));
+    params.fAuxpowRequireZeroParentIndex=false;
+    BOOST_CHECK(b.auxpow->check(b.GetHash(),b.GetChainId(),params));
 }
 
 BOOST_AUTO_TEST_SUITE_END()

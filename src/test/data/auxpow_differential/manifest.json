@@ -1,0 +1,212 @@
+{
+  "source_block": 42034,
+  "source_hash": "d48c51c1bcb2a5e83059a4a1cc624795d3f787bef211a4669ebdeff85563569c",
+  "source_sha256": "3a06e868197d6938462991b8e5afdd792c1dc043c6ad9b793f9f6e9ad57a916b",
+  "cases": [
+    {
+      "name": "real-valid",
+      "expected": true,
+      "reason": "unmodified real block 42034",
+      "sha256": "3a06e868197d6938462991b8e5afdd792c1dc043c6ad9b793f9f6e9ad57a916b"
+    },
+    {
+      "name": "index-one",
+      "expected": false,
+      "reason": "parent transaction index must be zero",
+      "sha256": "ee30b83315cdb5d873aebf05fc7b7d0769668bf46909a4347d2707a415a11590"
+    },
+    {
+      "name": "index-minus-one",
+      "expected": false,
+      "reason": "parent transaction index must be zero",
+      "sha256": "347632796bb143cb97ecb936b7db2924d714515826e6cfd2a783bf6924dae569"
+    },
+    {
+      "name": "parent-chain-id",
+      "expected": false,
+      "reason": "parent must not share child chain ID",
+      "sha256": "fdd133c9b25167d8968dc4f8a1ff1361f52db600fca5717a6be6c6e9ee83d4c4"
+    },
+    {
+      "name": "branch-31",
+      "expected": false,
+      "reason": "chain merkle branch maximum 30",
+      "sha256": "58e295a4bd04f781ceabb843dc506dfec2ebf9037b4da342c348ff6894ebf001"
+    },
+    {
+      "name": "parent-merkle",
+      "expected": false,
+      "reason": "parent merkle root commitment",
+      "sha256": "1df46cb98e858f6af350c2edca6361a3449845b7e5b09813b4d0f3a8cbd6c35e"
+    },
+    {
+      "name": "empty-vin",
+      "expected": false,
+      "reason": "coinbase must have input",
+      "sha256": "872b9c3d463f5f040a3a7376c5efd15ffffac8bde237ea2dd8086210afd7cba8"
+    },
+    {
+      "name": "root-missing",
+      "expected": false,
+      "reason": "chain root missing",
+      "sha256": "53373ee8508b82ac183a419c5920f9865b366956d0af915bac0cccab5f6b2e96"
+    },
+    {
+      "name": "root-reversed",
+      "expected": false,
+      "reason": "wrong commitment byte order",
+      "sha256": "095cf28343fc0a588017fb7442af30c5845c10c331065cc13b606e9ba3a7a264"
+    },
+    {
+      "name": "mm-duplicate",
+      "expected": false,
+      "reason": "merged mining header unique",
+      "sha256": "87d5a1b29399d8c879a1b3db88b0f31b11f13fa841ae011a22d9ee521d08fa97"
+    },
+    {
+      "name": "mm-gap",
+      "expected": false,
+      "reason": "merged mining header immediately precedes root",
+      "sha256": "8988026be036b35f8acb1136ce30dfeb60f769f3189e4326e139e146a45e027b"
+    },
+    {
+      "name": "legacy-root-0",
+      "expected": true,
+      "reason": "legacy root offset boundary",
+      "sha256": "57ebe4b3456e109c11e2d614703a9fa5b356897b896daa0969ba795bdcb4af89"
+    },
+    {
+      "name": "legacy-root-20",
+      "expected": true,
+      "reason": "legacy root offset boundary",
+      "sha256": "de5c365568bd8dda32295915348af0c1929d8bf1d69821d480ec3439b08eb960"
+    },
+    {
+      "name": "legacy-root-21",
+      "expected": false,
+      "reason": "legacy root offset boundary",
+      "sha256": "18228244ca4d13a0a229e9f3817d0b6840387f10fde101d0e2451f87e9ecc79a"
+    },
+    {
+      "name": "mm-late-valid",
+      "expected": true,
+      "reason": "header permits root later than byte 20",
+      "sha256": "b00742bc9a356c55a276ad3fef404575b6c37a9e2cf4a93c7f363e7580183e67"
+    },
+    {
+      "name": "metadata-short",
+      "expected": false,
+      "reason": "requires size and nonce",
+      "sha256": "9372f0649dfacb33a431b99c5cdadb5e744938a045c205c2c82b8763bdd047a5"
+    },
+    {
+      "name": "size-wrong",
+      "expected": false,
+      "reason": "tree size equals power of branch height",
+      "sha256": "5d1227b191c9f0af44c1d785d8fb0a1a059aa369de000a82743d54547f420981"
+    },
+    {
+      "name": "height-0-nonce-0-valid",
+      "expected": true,
+      "reason": "getExpectedIndex overflow and branch height",
+      "sha256": "1c94589409b4c09784b08a0d382f74ca05ccae6026df3911b2df9a27cb54eabb"
+    },
+    {
+      "name": "height-0-nonce-4294967295-valid",
+      "expected": true,
+      "reason": "getExpectedIndex overflow and branch height",
+      "sha256": "e82ceb4f3df1dfd681be0d62969259c30d16daf4e173b26ff0da67c02bf452a8"
+    },
+    {
+      "name": "height-1-nonce-0-valid",
+      "expected": true,
+      "reason": "getExpectedIndex overflow and branch height",
+      "sha256": "f758e54de82aa85d2472400a1f82fe2ac0223126b73b38f3164b80906efeb130"
+    },
+    {
+      "name": "height-1-nonce-0-index-wrong",
+      "expected": false,
+      "reason": "correct root and size but wrong deterministic leaf",
+      "sha256": "68d2260d23f0821eecfbd96bd2f7946009011291c70635fd8678ce1bab62e86b"
+    },
+    {
+      "name": "height-1-nonce-4294967295-valid",
+      "expected": true,
+      "reason": "getExpectedIndex overflow and branch height",
+      "sha256": "6da4795556cd29ea5572f778dd92a98e4c13f6be452679f130209e064a806359"
+    },
+    {
+      "name": "height-1-nonce-4294967295-index-wrong",
+      "expected": false,
+      "reason": "correct root and size but wrong deterministic leaf",
+      "sha256": "5d93a7f95db4f4a64d18b73f2a1c622c76870a74b8de1ca015e907f030e22fc0"
+    },
+    {
+      "name": "height-3-nonce-0-valid",
+      "expected": true,
+      "reason": "getExpectedIndex overflow and branch height",
+      "sha256": "340211da501e4796f45a51326d5750568170a19b6833b3dbc8e867c1d992b50c"
+    },
+    {
+      "name": "height-3-nonce-0-index-wrong",
+      "expected": false,
+      "reason": "correct root and size but wrong deterministic leaf",
+      "sha256": "eed91f5f8cf7d7a581dec3ede29eef8c4d9361a5a014e248fe3648ac0ccc86e6"
+    },
+    {
+      "name": "height-3-nonce-4294967295-valid",
+      "expected": true,
+      "reason": "getExpectedIndex overflow and branch height",
+      "sha256": "6564e52c7e3cfe7529e4da4fd27529109e2a97f361604a0e3cf0039012504127"
+    },
+    {
+      "name": "height-3-nonce-4294967295-index-wrong",
+      "expected": false,
+      "reason": "correct root and size but wrong deterministic leaf",
+      "sha256": "2abcfa35796fab329e39afaa360671ca08ad7a6f41180532de2b89a8226af1e9"
+    },
+    {
+      "name": "height-30-nonce-0-valid",
+      "expected": true,
+      "reason": "getExpectedIndex overflow and branch height",
+      "sha256": "9b36dbc776a067edf2dcb30c2fa12e0d566f69fba3bb6d600aa81ee9c9c3b105"
+    },
+    {
+      "name": "height-30-nonce-0-index-wrong",
+      "expected": false,
+      "reason": "correct root and size but wrong deterministic leaf",
+      "sha256": "0a35bb3aaeab263e68ec1ec71bad542f1590a8b47caed090aeff7c510e24209a"
+    },
+    {
+      "name": "height-30-nonce-4294967295-valid",
+      "expected": true,
+      "reason": "getExpectedIndex overflow and branch height",
+      "sha256": "8d3880a91d56be8a70c96c64e93b7b11b0bb847c9abf86590a8942ea6192c5b5"
+    },
+    {
+      "name": "height-30-nonce-4294967295-index-wrong",
+      "expected": false,
+      "reason": "correct root and size but wrong deterministic leaf",
+      "sha256": "7fb7f2321f4d1c874f7b9f007c35e8e6ac2b3db067d407145221cf14b22b46a7"
+    },
+    {
+      "name": "chain-index-minus-one",
+      "expected": false,
+      "reason": "negative chain index",
+      "sha256": "cf6f6ad2aa265c45d9da04bc4e618f5575839b097b9aa48a3baeb44d5412b1a7"
+    },
+    {
+      "name": "parent-branch-bad",
+      "expected": false,
+      "reason": "parent merkle branch altered with unchanged parent PoW",
+      "sha256": "db687ffb12093a0e65cdc6c5edbfe1dfd1c5cad96db663c8b656eb5758628375"
+    },
+    {
+      "name": "parent-pow-bad",
+      "expected": true,
+      "reason": "proof remains valid while parent nonce changes; PoW tested in C++",
+      "sha256": "5f6301e9450170fc0bac0876c1c19923c1cc2bc9ec3f8fe6511d5d83cfddc7a1"
+    }
+  ],
+  "scope": "CAuxPow::check only; recomputed parent commitments do not claim valid parent PoW"
+}
