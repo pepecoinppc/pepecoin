@@ -73,6 +73,15 @@ class PQGetAuxBlockTest(BitcoinTestFramework):
         assert_equal(coinbase["type"], "witness_v2_p2mr")
         assert coinbase["addresses"][0] != address  # the new receive address is another one
         assert_equal(m.getaddressinfo(coinbase["addresses"][0])["ismine"], True)
+        self.log.info("The RPCs that decode a script show the address of a post-quantum output (in 'addresses', as for every type)")
+        assert coinbase["addresses"][0].startswith("rpep1z")
+        assert_equal(coinbase["reqSigs"], 1)
+        coinbase_txid = node.getblock(aux2["hash"])["tx"][0]
+        assert_equal(node.getrawtransaction(coinbase_txid, True, aux2["hash"])["vout"][0]["scriptPubKey"], coinbase)
+        decoded = node.decodescript(coinbase["hex"])
+        assert_equal(decoded["type"], "witness_v2_p2mr")
+        assert_equal(decoded["addresses"], coinbase["addresses"])
+        assert_equal(node.validateaddress(coinbase["addresses"][0])["scriptPubKey"], coinbase["hex"])
 
         self.log.info("A payout address counts as paid only when a submitted block pays it")
         aux3 = m.getauxblock()

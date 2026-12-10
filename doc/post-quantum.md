@@ -270,6 +270,37 @@ rebroadcast, or a restart, resubmits them later.
   own file, so it does not hand that address out again.
 - Blocks built by `getauxblock` / `createauxblock` include SegWit and
   post-quantum transactions.
+- **Template age.** `getauxblock` / `createauxblock` return the same template
+  (same `hash`) for 60 seconds, then build a new one with the current time
+  and mempool, also when the mempool did not change. v1.1.0 built a new one
+  only when the mempool had changed, so with a quiet mempool a block carried
+  the time of the first request after the previous block, however long it
+  took to find, and that skews the difficulty adjustment. Ask for work again
+  at least once a minute. A replaced template can still be submitted while
+  the tip is the same (the node keeps the last 100 for one tip).
+- **With merge mining, the pool's share rate sets the pace of this chain.**
+  A solution is checked against this chain's target only when it reaches the
+  pool: each share gives at most one block here. When this chain's difficulty
+  is low compared with the pool's share difficulty (a new or test network, or
+  after hashrate left), blocks come at the share rate, not at this chain's
+  target spacing. In the December 2026 test run, share difficulty 4096 at
+  about 700 kH/s gave a block every 8 to 19 minutes; share difficulty 512
+  gave about one a minute.
+- **Fees of large migration transactions.** The node relays a transaction
+  that pays 0.001 PEP per kvB (`-minrelaytxfee`), but its block templates
+  (`getblocktemplate`, `getauxblock`, `createauxblock`) only take
+  transactions that pay 0.01 PEP per kvB (`-blockmintxfee`). A transaction
+  between the two waits in the mempool until a miner with a lower
+  `-blockmintxfee` takes it. This is as in v1.1.0, but migration sweeps are
+  large (about 148 vB per classical input, about 2,040 vB per post-quantum
+  input): compute the fee from the size.
+- **Signing time.** An SLH-DSA-SHA2-128s signature takes about 0.4 to 0.5 s
+  on one thread with the node's code (Apple M2 Ultra). An independent Go
+  implementation used by a pool in the December 2026 test run took 144 to
+  401 ms on one core and 25 to 108 ms on all cores, per input, depending on
+  the CPU. A payout with many post-quantum inputs takes that long for each
+  of them: sign inputs in parallel, and plan payout batches for it.
+  Verifying takes 0.15 to 0.44 ms per input.
 - Merge mining (AuxPoW, chain ID 63, required from block 42,000) is
   unchanged. The parent chain's coinbase is not affected by these rules.
 - Block weight limits are unchanged. Post-quantum witnesses are large, so a
@@ -310,8 +341,11 @@ rebroadcast, or a restart, resubmits them later.
   interface carries no previous outputs, which the signature hash needs.
   Services that verify scripts through it must use a full node for
   post-quantum inputs.
-- `decodescript` and `decoderawtransaction` report the output type
-  `witness_v2_p2mr`.
+- `decodescript`, `decoderawtransaction`, `getrawtransaction` (verbose) and
+  `getblock` (verbosity 2) report the output type `witness_v2_p2mr`, and the
+  address in the `addresses` array with `reqSigs` 1, as for every other output
+  type. There is no single `address` field (that is the format of later
+  Bitcoin Core versions): explorers and pools read `addresses[0]`.
 
 ## Relay policy
 
@@ -363,7 +397,7 @@ vectors for SLH-DSA-SHA2-128s (`slhdsa_acvp_tests`).
 | `importpqsecret` | `secret`, `next_receive`, `next_change`, `fingerprint`, `rescan`, `replace_unused` |
 | `finalizepsbt` / `analyzepsbt` | `warning` / `error` for inputs that cannot be spent after the switch-off |
 | `encryptwallet` | says when the post-quantum keys were not replaced |
-| `decodescript`, `decoderawtransaction` | output type `witness_v2_p2mr` |
+| `decodescript`, `decoderawtransaction`, `getrawtransaction`, `getblock` | output type `witness_v2_p2mr`; the address in `addresses` |
 
 ## Notes for wallet and protocol developers
 
