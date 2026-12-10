@@ -38,6 +38,7 @@ signed again; the code does not. Mac: Apple M2 Ultra, macOS 26. Linux: Ubuntu
 | Post-quantum unit suites under wine | Windows build | `f39478903` | 6 suites: 31/31 cases, including the NIST ACVP vectors |
 | Unit tests, full, under wine | Windows build | `f39478903` | 495/495, 7,163,244 assertions |
 | `pepetestpq`: two private nodes merge-mined through 300, 400 and 2080 to block 2089 | macOS, 127.0.0.1 only | `ac01ec1c8` | 72/72 checks |
+| `pepetestpq`: public run, merge-mined by an independent pool from block 1 to 2307 (8 to 10 December 2026) | the pool's seed node and two nodes (Linux), one observing node | `c5b8fc4a3` | the three stages at 300, 400 and 2080; no block or transaction rejected before the switch-off; P2MR spends signed offline by the pool's own code accepted; a classical spend after 2080 refused by three nodes |
 | libFuzzer, P2MR target | macOS | earlier tip, same P2MR code | 1 h, 10,536,685 runs and 30 min, 5,556,444 runs; no crash |
 | Benchmark | macOS | earlier tip | about 0.44 ms to verify one input; a block of 490 inputs in 0.41 s on one thread |
 
@@ -104,10 +105,14 @@ external data (`DIR_UNIT_TEST_DATA`).
   signatures).
 - **Side channels.** Signing has not been assessed for constant time or
   other side channels.
-- **Public test network.** `pepetestpq` was only run as two private nodes on
-  one machine. There is no seed node and no pool. A run with independent
-  miners, merge mining with a real parent chain, many wallets and a real
-  network is still needed. *Before activation.*
+- **Public test network.** `pepetestpq` was run once in public, with one
+  independent merge-mining pool and four nodes (section 10.4 of the testing
+  guide). That run ended and its seed node is shut down: there is no
+  permanent seed node or pool. Runs with several pools and miners, many
+  wallets, exchanges and explorers, and a longer time between the stages are
+  still needed. The network has no minimum-difficulty rule, so it stops for
+  as long as hashrate is missing; whether to add one for the next run is not
+  decided. *Before activation.*
 - **SegWit.** SegWit has never been active on Pepecoin mainnet or testnet,
   where blocks are merge-mined (AuxPoW). The upgrade requires it, so SegWit
   needs its own test plan, review and activation height. *Before activation.*

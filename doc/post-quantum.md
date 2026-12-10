@@ -419,8 +419,8 @@ blocks after Phase A, the minimum `IsPQScheduleSane` accepts, so the last
 classical coinbase (block 399) is spendable for at least 1,440 blocks before classical
 signatures stop. `-pqheight`, `-pqphaseadelay`, `-pqecoffdelay` and
 `-segwitheight` (and `-vbparams`) are not read on this network. The graphical
-wallet keeps its settings apart from the other networks (`Pepecoin-Qt-pepetestpq`). The network has no seed
-nodes yet; connect with `-addnode` or `-connect`. Its relay policy is
+wallet keeps its settings apart from the other networks (`Pepecoin-Qt-pepetestpq`). The network has no permanent seed
+nodes; connect with `-addnode` or `-connect`. Its relay policy is
 mainnet's (`-acceptnonstdtxn` is off by default). While the tip is more than
 24 hours old (at the start, or after a pause) nodes are in initial block
 download and `getauxblock` refuses to work: mine one block with

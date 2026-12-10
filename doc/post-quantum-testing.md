@@ -593,8 +593,10 @@ machine, with a fresh `--portseed`, is a real failure: report it.
 
 The regtest options (`-pqheight` and the others) are ignored on this network.
 
-**There is no public seed node and no public pool yet.** To try the network,
-run your own nodes and connect them with `-connect` or `-addnode`.
+**There is no permanent seed node or pool.** The network was run in public
+once, from 8 to 10 December 2026 (section 10.4); that chain ended at block
+2307 and its seed node is shut down. To try the network, run your own nodes
+and connect them with `-connect` or `-addnode`.
 
 ### 10.1 Two private nodes
 
@@ -695,6 +697,68 @@ directories in the work directory on every run.
   ordinary transaction.
 - To sign payouts from P2MR outputs with your own code, follow
   [p2mr-signing.md](p2mr-signing.md) and its test vectors.
-- The parent chain's coinbase is not affected. Merge mining with a real
-  parent chain and independent pools has not been tried (see the status
-  document).
+- The parent chain's coinbase is not affected.
+- **The share rate sets the pace.** Each share the pool receives gives at
+  most one block here, so with a high share difficulty and little hashrate
+  blocks come at the share rate, whatever this network's difficulty is
+  (section 10.4 has the figures of the first run).
+- **Ask for work at least once a minute.** `createauxblock` and `getauxblock`
+  replace a template after 60 seconds, so that the block time follows the
+  clock. A replaced template can still be submitted while the tip is the
+  same.
+- **Keep the hashrate until the end, or expect pauses.** There is no
+  minimum-difficulty rule: when hashrate leaves, the next block waits for it,
+  and DigiShield then eases the difficulty only step by step.
+- **A new test network needs its own chain ID.** A pool merge-mines several
+  chains in one tree and tells them apart by the chain ID, so it must differ
+  from the ID of every chain the pool may mine next to it, and avoid the
+  values that parent chains use in the high bits of their block version
+  (Litecoin and DigiByte: 0x2000 to 0x3FFF). This network first had
+  mainnet's 63; the pool operator saw the clash before the run.
+
+### 10.4 The first public run (8 to 10 December 2026)
+
+An independent pool merge-mined the network from block 1 to block 2307 with
+the build `c5b8fc4a3`. The pool operator ran the seed node, the pool and two
+nodes; one more node only observed. What was seen:
+
+| | |
+|---|---|
+| Stages | P2MR valid at 300, Phase A at 400, switch-off at 2080, each at its height on every node |
+| Rejected blocks, and transactions before the switch-off | 0 |
+| Chain tips | one at all times |
+| Phase A | `createauxblock` refused the classical payout (error -8) for block 400; the pool changed to its P2MR payout without losing a block |
+| Offline signing | six transactions built and signed by the pool operator's own Go code from [p2mr-signing.md](p2mr-signing.md): classical coinbases moved to P2MR (3, 167, 114 and 114 inputs) and P2MR to P2MR spends with 1 and 2 inputs (2,120 and 4,143 vB). All were accepted; the witnesses had the documented layout (7,856, 33 and 33 bytes) |
+| Switch-off | a correctly signed ECDSA spend of the block 399 coinbase was refused by three nodes: `mandatory-script-verify-flag-failed (secp256k1 signatures are disabled (post-quantum upgrade); output is frozen)` |
+| Time | block 1 to block 2080 in about 39 hours; 50 to 60 blocks an hour outside the pauses |
+
+What it taught:
+
+- **Pauses.** The chain stopped three times when rented hashrate left: 36
+  minutes at block 508, 3 hours at block 1723 and 31 minutes at block 1741.
+  This network has `fPowAllowMinDifficultyBlocks = false`, as mainnet. A
+  testnet-style rule (a minimum-difficulty block allowed after about 20
+  minutes without a block) would avoid the pauses; it is a consensus change
+  for this network, to decide before the next public run, and never for
+  mainnet.
+- **Share difficulty.** At about 700 kH/s, share difficulty 4096 gave a block
+  every 8 to 19 minutes; after the pool lowered it to 512 (around block 13)
+  blocks came about once a minute.
+- **Block times.** Block 1 carried a time 20 hours before it was found and
+  block 2 a time 19 minutes before: the node handed out the same template
+  until the mempool changed. Templates are now replaced after 60 seconds.
+- **Fees.** A sweep of 167 classical coinbases (24.7 kvB) paid 0.004 PEP per
+  kvB: above the relay minimum (0.001) and below what block templates take
+  by default (0.01, `-blockmintxfee`). It waited in the mempool until it was
+  mined.
+- **Signing and verifying, per input.** The pool operator's Go code: 25 to
+  108 ms to sign on all cores (144 to 401 ms on one core), 0.15 to 0.40 ms to
+  verify, on three machines (Ryzen 7 4700U, EPYC 4244P, Xeon E-2236). The
+  node's code on an Apple M2 Ultra, one thread: 422 to 496 ms to sign, 0.44 ms
+  to verify.
+- **RPC.** The address of a P2MR output (`tpepq1z…`) is in the `addresses`
+  array of `getblock` (verbosity 2), `getrawtransaction` and `decodescript`,
+  as for every output type. There is no single `address` field.
+
+Not covered by this run: more than one pool, a pool joining late, reorgs
+across a stage, many wallets, exchanges and explorers.
